@@ -1,4 +1,4 @@
-# BlindPilot 0.64.2
+# BlindPilot 0.64.3
 
 This release fixes GitHub Copilot CLI on Windows. Sending a message to a Copilot tab could fail straight away with "BlindPilot stopped reading GitHub Copilot CLI: The path cannot be traversed because it contains an untrusted mount point".
 

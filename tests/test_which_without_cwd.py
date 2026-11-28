@@ -136,7 +136,8 @@ def test_the_extensionless_npm_shim_is_not_chosen_on_windows(tmp_path, monkeypat
     _binary(npm, "copilot")
     expected = _binary(npm, "copilot.cmd")
     monkeypatch.setenv("PATH", str(npm))
-    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+    # Joined with this host's separator: Windows is faked, os.pathsep is not.
+    monkeypatch.setenv("PATHEXT", os.pathsep.join([".EXE", ".CMD"]))
 
     assert Path(process_utils.which_without_cwd("copilot")).name.lower() == "copilot.cmd"
     assert Path(process_utils.which_without_cwd("copilot")).parent == expected.parent

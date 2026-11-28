@@ -2,9 +2,9 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.64.2 - 2026-11-28
+## v0.64.3 - 2026-11-28
 
-GitHub Copilot CLI turns start again: on Python 3.12, which the packaged build runs, `Path.is_file` re-raises errors outside its short ignore list, and a PATH entry behind an untrusted mount point (the Codex app's `bin`, WinError 448) escaped the CLI search, so every turn ended "BlindPilot stopped reading GitHub Copilot CLI". `process_utils.which_without_cwd` and `find_backend_cli` now use `os.path.isfile`, which never raises. On Windows a bare name is no longer matched to an extensionless file (npm's sh shim `copilot` beside `copilot.cmd`, WinError 193); it resolves through PATHEXT. Regression tests in tests/test_which_without_cwd.py.
+GitHub Copilot CLI turns start again: on Python 3.12, which the packaged build runs, `Path.is_file` re-raises errors outside its short ignore list, and a PATH entry behind an untrusted mount point (the Codex app's `bin`, WinError 448) escaped the CLI search, so every turn ended "BlindPilot stopped reading GitHub Copilot CLI". `process_utils.which_without_cwd` and `find_backend_cli` now use `os.path.isfile`, which never raises. On Windows a bare name is no longer matched to an extensionless file (npm's sh shim `copilot` beside `copilot.cmd`, WinError 193); it resolves through PATHEXT. Regression tests in tests/test_which_without_cwd.py. The v0.64.2 tag was never published: its Linux job failed the new shim test, which faked Windows but split PATHEXT with the Linux `os.pathsep`.
 
 ## v0.64.1 - 2026-11-28
 
