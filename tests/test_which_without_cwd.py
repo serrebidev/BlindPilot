@@ -99,3 +99,44 @@ def test_a_relative_path_entry_is_not_resolved_from_the_current_directory(tmp_pa
         assert process_utils.which_without_cwd(_name()) is None
     finally:
         os.chdir(original)
+
+
+def test_an_unreadable_path_entry_is_skipped_not_fatal(tmp_path, monkeypatch):
+    """The Codex app's bin folder sits behind an untrusted mount point.
+
+    On Python 3.12, which the packaged build runs, `Path.is_file` re-raises
+    WinError 448 for it, and every Copilot turn ended with "BlindPilot stopped
+    reading GitHub Copilot CLI". The search must step over such a folder.
+    """
+    blocked = tmp_path / "blocked"
+    good = tmp_path / "good"
+    blocked.mkdir()
+    good.mkdir()
+    expected = _binary(good, _name())
+
+    def untrusted(self, *args, **kwargs):
+        raise OSError(22, "untrusted mount point", str(self), 448)
+
+    monkeypatch.setattr(Path, "is_file", untrusted)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(blocked), str(good)]))
+    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+
+    assert process_utils.which_without_cwd(_name()) == str(expected)
+
+
+def test_the_extensionless_npm_shim_is_not_chosen_on_windows(tmp_path, monkeypatch):
+    """npm puts an sh script named `copilot` beside `copilot.cmd`.
+
+    Windows cannot start the sh script (WinError 193), so a bare name must
+    resolve through PATHEXT to the .cmd.
+    """
+    monkeypatch.setattr(process_utils.platform, "system", lambda: "Windows")
+    npm = tmp_path / "npm"
+    npm.mkdir()
+    _binary(npm, "copilot")
+    expected = _binary(npm, "copilot.cmd")
+    monkeypatch.setenv("PATH", str(npm))
+    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+
+    assert Path(process_utils.which_without_cwd("copilot")).name.lower() == "copilot.cmd"
+    assert Path(process_utils.which_without_cwd("copilot")).parent == expected.parent

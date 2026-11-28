@@ -1,3 +1,13 @@
+# BlindPilot 0.64.2
+
+This release fixes GitHub Copilot CLI on Windows. Sending a message to a Copilot tab could fail straight away with "BlindPilot stopped reading GitHub Copilot CLI: The path cannot be traversed because it contains an untrusted mount point".
+
+## GitHub Copilot CLI
+
+**Copilot tabs work again.** To find Copilot, BlindPilot looks through every folder on your PATH. The ChatGPT app adds a folder of its own there that Windows does not let other programs look inside, and BlindPilot treated that refusal as a failure of the whole turn. A folder it cannot look in is now simply skipped, so the search goes on to the Copilot you installed.
+
+**The right Copilot file is started.** npm installs Copilot as two files side by side: a Windows launcher, copilot.cmd, and a script for other systems called just copilot, which Windows cannot run. BlindPilot could pick the second one and fail to start Copilot. It now always picks the Windows launcher. The same applies to every backend found this way.
+
 # BlindPilot 0.64.1
 
 This release fixes updating on Windows. Choosing Restart now after an update closed BlindPilot, and nothing came back.

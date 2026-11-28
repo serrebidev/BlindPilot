@@ -112,7 +112,11 @@ def which_without_cwd(name: str) -> Optional[str]:
     extensions = [""]
     if on_windows:
         listed = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep)
-        extensions += [each.strip().lower() for each in listed if each.strip()]
+        pathext = [each.strip().lower() for each in listed if each.strip()]
+        # The bare name only when it already names a runnable file: beside
+        # copilot.cmd npm puts an extensionless sh script called copilot, which
+        # Windows cannot start (WinError 193).
+        extensions = ([""] if Path(name).suffix.lower() in pathext else []) + pathext
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         entry = entry.strip()
         # Relative entries resolve from the working directory too, so a PATH
@@ -125,7 +129,11 @@ def which_without_cwd(name: str) -> Optional[str]:
             continue
         for extension in extensions:
             candidate = Path(entry) / f"{name}{extension}"
-            if candidate.is_file() and os.access(candidate, os.X_OK):
+            # os.path.isfile, not Path.is_file: on Python 3.12 Path.is_file
+            # re-raises errors such as WinError 448 (a folder behind an
+            # untrusted mount point, as the Codex app's bin is), and one
+            # unreadable PATH entry then failed every turn.
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return str(candidate)
     return None
 

@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.64.2 - 2026-11-28
+
+GitHub Copilot CLI turns start again: on Python 3.12, which the packaged build runs, `Path.is_file` re-raises errors outside its short ignore list, and a PATH entry behind an untrusted mount point (the Codex app's `bin`, WinError 448) escaped the CLI search, so every turn ended "BlindPilot stopped reading GitHub Copilot CLI". `process_utils.which_without_cwd` and `find_backend_cli` now use `os.path.isfile`, which never raises. On Windows a bare name is no longer matched to an extensionless file (npm's sh shim `copilot` beside `copilot.cmd`, WinError 193); it resolves through PATHEXT. Regression tests in tests/test_which_without_cwd.py.
+
 ## v0.64.1 - 2026-11-28
 
 Updates restart again: on Windows `faulthandler` runs on handled exceptions too (the RPC_E_CANTCALLOUT_ININPUTSYNCCALL 0x8001010d a screen reader's in-process COM helper raises), and with `all_threads=True` it walked the frames of threads still running, so a thread busy importing made it read freed memory and kill the process (`python312.dll` in `_Py_DumpTracebackThreads`, three crash dumps at the same offset). The copy an update restarted died a second after starting, so choosing Restart now closed BlindPilot and nothing came back; `diagnostics.start_logging` now dumps only the faulting thread on Windows. v0.64.0 was published with `APP_VERSION` still 0.63.0, so the installed copy kept offering itself the same update; `release.yml` now fails a tag build whose tag is not `v` + `APP_VERSION`. Two updater tests no longer leave a helper `.ps1` in the real temp folder.

@@ -539,7 +539,8 @@ def _fallback_cli_paths(name: str) -> tuple[Path, ...]:
         candidates: list[Path] = []
         # No .ps1: Popen cannot run one (WinError 193), so offering it would
         # fail every turn where finding nothing lets the wizard offer to install.
-        for suffix in (".exe", ".cmd", ""):
+        # No bare name either: npm's extensionless sh shim is not runnable.
+        for suffix in (".exe", ".cmd"):
             filename = name + suffix
             candidates.extend(
                 [
@@ -589,16 +590,17 @@ def find_backend_cli(backend: str) -> Optional[str]:
     # copy that happens to occur earlier on PATH.
     managed = blindpilot_data_dir() / "npm"
     managed_bin = managed if platform.system() == "Windows" else managed / "bin"
-    suffixes = (".exe", ".cmd", "") if platform.system() == "Windows" else ("",)
+    suffixes = (".exe", ".cmd") if platform.system() == "Windows" else ("",)
+    # os.path.isfile never raises; Path.is_file on Python 3.12 does (WinError 448).
     for suffix in suffixes:
         candidate = managed_bin / f"{info.executable}{suffix}"
-        if candidate.is_file():
+        if os.path.isfile(candidate):
             return str(candidate)
     found = process_utils.which_without_cwd(info.executable)
     if found:
         return found
     for candidate in _fallback_cli_paths(info.executable):
-        if candidate.is_file():
+        if os.path.isfile(candidate):
             return str(candidate)
     if platform.system() != "Windows":
         shell = os.environ.get("SHELL")
