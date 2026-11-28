@@ -162,7 +162,16 @@ def start_logging() -> Optional[Path]:
         crash_path = directory / CRASH_NAME
         _trim_crash_log(crash_path)
         _crash_file = open(crash_path, "a", encoding="utf-8", errors="replace")
-        faulthandler.enable(file=_crash_file)
+        # On Windows faulthandler also fires on *handled* exceptions -- every
+        # COM call a screen reader's in-process helper answers with
+        # RPC_E_CANTCALLOUT_ININPUTSYNCCALL (0x8001010d) -- and the process
+        # carries on. Dumping every thread then walks the frames of threads
+        # that are still running, and when one of them is busy importing, the
+        # walk reads freed memory and kills a healthy BlindPilot. That is what
+        # closed the restarted copy a second after each update. The faulting
+        # thread's own stack is stable while it is being dumped, so that one is
+        # safe to keep; elsewhere the handler only runs on a real crash.
+        faulthandler.enable(file=_crash_file, all_threads=platform.system() != "Windows")
     except (OSError, ValueError, RuntimeError):
         # A native crash going unrecorded is a smaller problem than refusing
         # to start. wxPython and ConPTY are the reason it is tried.

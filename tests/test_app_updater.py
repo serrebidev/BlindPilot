@@ -489,6 +489,7 @@ def test_the_update_helper_is_never_started_detached(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "executable", str(install_dir / "BlindPilot.exe"))
     monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
     monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr("app_updater.tempfile.tempdir", str(tmp_path))
 
     schedule_install(archive)
 
@@ -519,6 +520,7 @@ def test_a_helper_that_cannot_leave_its_job_object_still_starts(monkeypatch, tmp
     monkeypatch.setattr(sys, "executable", str(install_dir / "BlindPilot.exe"))
     monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
     monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr("app_updater.tempfile.tempdir", str(tmp_path))
 
     schedule_install(archive)
 

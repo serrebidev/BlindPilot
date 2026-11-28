@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.64.1 - 2026-11-28
+
+Updates restart again: on Windows `faulthandler` runs on handled exceptions too (the RPC_E_CANTCALLOUT_ININPUTSYNCCALL 0x8001010d a screen reader's in-process COM helper raises), and with `all_threads=True` it walked the frames of threads still running, so a thread busy importing made it read freed memory and kill the process (`python312.dll` in `_Py_DumpTracebackThreads`, three crash dumps at the same offset). The copy an update restarted died a second after starting, so choosing Restart now closed BlindPilot and nothing came back; `diagnostics.start_logging` now dumps only the faulting thread on Windows. v0.64.0 was published with `APP_VERSION` still 0.63.0, so the installed copy kept offering itself the same update; `release.yml` now fails a tag build whose tag is not `v` + `APP_VERSION`. Two updater tests no longer leave a helper `.ps1` in the real temp folder.
+
 ## v0.64.0 - 2026-11-28
 
 Usage limits, answered like the ChatGPT app: Codex banked rate-limit reset credits are read from `account/rateLimits/read` and named in Session Status with count and expiry (`/usage reset` reads them aloud and asks before spending one with `account/rateLimitResetCredit/consume`, a fresh idempotency key per spend; reset history stays on the web at chatgpt.com/settings/usage). Claude Code has no manual reset on any surface, so nothing is offered there. A turn a five-hour or weekly usage limit stops is held and sent again when the limit resets (Preferences "Auto-continue...", on by default; Stop, a new conversation or a manual send cancels the hold), with `limit_resume.py` holding the wait, failure recognition and the ten-percent gate for automatic banked spending (Preferences "Let the assistant spend...", off by default).

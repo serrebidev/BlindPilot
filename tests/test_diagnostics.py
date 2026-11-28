@@ -164,6 +164,20 @@ def test_the_crash_log_is_held_to_the_same_budget(tmp_path, monkeypatch, logs_in
     assert crash.read_bytes().startswith(b"crash record ")
 
 
+@pytest.mark.parametrize(("system", "expected"), [("Windows", False), ("Linux", True)])
+def test_windows_dumps_only_the_faulting_thread(monkeypatch, logs_in_tmp_path, system, expected):
+    """Windows runs faulthandler on handled COM exceptions too, and dumping
+    the other, still-running threads then crashed BlindPilot a second after
+    every update restarted it (python312.dll, in _Py_DumpTracebackThreads)."""
+    calls = []
+    monkeypatch.setattr(diagnostics.platform, "system", lambda: system)
+    monkeypatch.setattr(diagnostics.faulthandler, "enable", lambda **kw: calls.append(kw))
+
+    diagnostics.start_logging()
+
+    assert calls and calls[0]["all_threads"] is expected
+
+
 # ----- failures that used to vanish -----
 def test_an_uncaught_exception_reaches_the_log(tmp_path, monkeypatch, logs_in_tmp_path):
     """In the packaged windowed build there is no stderr, so an uncaught

@@ -1,3 +1,15 @@
+# BlindPilot 0.64.1
+
+This release fixes updating on Windows. Choosing Restart now after an update closed BlindPilot, and nothing came back.
+
+## Updates
+
+**BlindPilot comes back after an update.** The update itself was installed every time. The copy it restarted then closed about a second later, before its window appeared. BlindPilot keeps a record of native crashes, and on Windows that recorder also wakes up for small errors that are handled and harmless, such as the ones a screen reader's helper raises while it talks to the application. Each time, it wrote out what every part of BlindPilot was doing, including parts still busy starting up, and reading those mid-change crashed the program. Starting fresh after an update is exactly when the most is starting up, so that is when it hit. The recorder now writes out only the part that actually failed, which is safe.
+
+**0.64.0 no longer offers itself again.** Version 0.64.0 went out still calling itself 0.63.0 inside, so once installed it kept offering the same update. 0.64.1 has the right number, and a release can no longer be built when its number and its tag disagree.
+
+If BlindPilot did not come back after updating, open it from the Start menu as usual. The next update installs 0.64.1 and restarts properly.
+
 # BlindPilot 0.64.0
 
 This release makes usage limits something you can act on without leaving BlindPilot: banked Codex resets can be read and spent in the app, and a turn a usage limit stops is held and sent again when the limit is back.

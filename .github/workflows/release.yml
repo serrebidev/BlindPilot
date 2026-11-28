@@ -45,6 +45,18 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Check the tag matches APP_VERSION
+        # v0.64.0 shipped calling itself 0.63.0, so every copy that installed
+        # it went on offering itself the same update.
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(sed -n 's/^APP_VERSION = "\([^"]*\)"$/\1/p' blindpilot_app.py)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but APP_VERSION is $version"
+            exit 1
+          fi
+
       - name: Set up Python
         # Linux uses Ubuntu's own Python 3.12, the one the wxPython wheel that
         # requirements.txt points at is built against (as in ci.yml).
