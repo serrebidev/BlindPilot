@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 import process_utils
 
 
@@ -124,20 +126,21 @@ def test_an_unreadable_path_entry_is_skipped_not_fatal(tmp_path, monkeypatch):
     assert process_utils.which_without_cwd(_name()) == str(expected)
 
 
+# Windows only: faking platform.system on POSIX also trips the drive-letter
+# check, which then skips every "/" PATH entry.
+@pytest.mark.skipif(os.name != "nt", reason="PATHEXT lookup is Windows-only")
 def test_the_extensionless_npm_shim_is_not_chosen_on_windows(tmp_path, monkeypatch):
     """npm puts an sh script named `copilot` beside `copilot.cmd`.
 
     Windows cannot start the sh script (WinError 193), so a bare name must
     resolve through PATHEXT to the .cmd.
     """
-    monkeypatch.setattr(process_utils.platform, "system", lambda: "Windows")
     npm = tmp_path / "npm"
     npm.mkdir()
     _binary(npm, "copilot")
     expected = _binary(npm, "copilot.cmd")
     monkeypatch.setenv("PATH", str(npm))
-    # Joined with this host's separator: Windows is faked, os.pathsep is not.
-    monkeypatch.setenv("PATHEXT", os.pathsep.join([".EXE", ".CMD"]))
+    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
 
     assert Path(process_utils.which_without_cwd("copilot")).name.lower() == "copilot.cmd"
     assert Path(process_utils.which_without_cwd("copilot")).parent == expected.parent
