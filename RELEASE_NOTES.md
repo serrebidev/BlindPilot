@@ -1,3 +1,9 @@
+# BlindPilot 0.64.5
+
+This release updates how BlindPilot restores keyboard focus when you switch back to its window. With JAWS, Alt+Tab could land on Attach even when you left the cursor in the Agent prompt.
+
+BlindPilot now restores the last focused control after the window finishes activating and checks focus again after a short delay. If there is no control to restore, focus goes to the Agent prompt or the Chat message field, depending on your mode.
+
 # BlindPilot 0.64.4
 
 This release fixes GitHub Copilot CLI on Windows. Sending a message to a Copilot tab could fail straight away with "BlindPilot stopped reading GitHub Copilot CLI: The path cannot be traversed because it contains an untrusted mount point".

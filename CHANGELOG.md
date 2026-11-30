@@ -2,9 +2,9 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## Unreleased
+## v0.64.5 - 2026-11-30
 
-Fix for issue #25, reopened: switching back to the BlindPilot window could still land focus on the Attach button under JAWS (verified failing on 0.64.4, JAWS 2027), though the v0.61.1 fix held under NVDA. The activation restore no longer runs inside the activation handler — wx finishes the activation after the handler returns and puts focus where it last saw it, overwriting the restore. The restore now runs after the activation has been fully processed, and once more after a 150 ms settle so JAWS's own asynchronous focus handling cannot overwrite it either; the settle only corrects focus that is still inside the window. Regression tests cover the ordering and the settle's guards. Awaiting a JAWS test-build verdict before release.
+Switching back to BlindPilot could still land focus on Attach under JAWS 2027 (Forgejo #25, GitHub #157). wx finishes activation after the activation handler returns and can overwrite the focus restored by that handler. BlindPilot now restores focus after activation and checks it again after 150 ms to account for delayed focus changes. The restore runs only while BlindPilot is active, and repeated activation events share a single queued restore. Regression tests cover the ordering, repeated activation, and the delayed focus check.
 
 ## v0.64.4 - 2026-11-28
 
