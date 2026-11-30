@@ -106,6 +106,41 @@ def test_the_restore_runs_after_wx_puts_focus_where_it_remembers(monkeypatch, tm
             frame.Destroy()
 
 
+def test_focus_is_restored_when_the_platform_clears_it_before_deactivation(monkeypatch, tmp_path):
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            active = True
+            focused = page.prompt
+            frame.IsActive = lambda: active
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: focused))
+            page.prompt.GetEventHandler().ProcessEvent(wx.ChildFocusEvent(page.prompt))
+
+            active = False
+            focused = None
+            frame._on_window_activate(_activate(frame, False))
+
+            active = True
+            frame._on_window_activate(_activate(frame, True))
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            frame.focus_for_mode = lambda: taken.append("fallback")
+            app.ProcessPendingEvents()
+
+            # A late focus change on return must still have a target to restore.
+            taken.clear()
+            focused = page.attach_btn
+            frame._activation_focus_timer.Stop()
+            frame._settle_activation_focus()
+
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
 def test_a_second_activation_while_a_restore_is_queued_queues_no_second_restore(
     monkeypatch, tmp_path
 ):

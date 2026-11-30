@@ -1,3 +1,9 @@
+# BlindPilot 0.64.6
+
+BlindPilot remembers the last focused control before Windows can clear focus during a window switch. This addresses a case where Alt+Tab back to BlindPilot could land on Attach even though you left the cursor in the Agent prompt.
+
+The prompt restore was checked with NVDA on Windows. Confirmation with JAWS 2027 is pending in [issue #157](https://github.com/serrebidev/BlindPilot/issues/157).
+
 # BlindPilot 0.64.5
 
 This release updates how BlindPilot restores keyboard focus when you switch back to its window. With JAWS, Alt+Tab could land on Attach even when you left the cursor in the Agent prompt.

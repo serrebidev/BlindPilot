@@ -422,7 +422,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.64.5"
+APP_VERSION = "0.64.6"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -14341,10 +14341,12 @@ class MainFrame(wx.Frame):
         # so switching back to the window returns there instead of wherever
         # the platform decides to put focus (issue #25: the Attach button).
         self._focus_before_deactivate: Optional[wx.Window] = None
+        self._last_focused_child: Optional[wx.Window] = None
         self._activation_focus_timer: Optional[wx.CallLater] = None
         self._activation_focus_target: Optional[wx.Window] = None
         self._activation_restore_pending: bool = False
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
+        self.Bind(wx.EVT_CHILD_FOCUS, self._on_child_focus)
         # Re-reads every tab's model catalog on a timer, so a model retired
         # upstream drops out of the picker on a window left open. Watched only
         # once the window is shown, like the links timer above.
@@ -15192,6 +15194,15 @@ class MainFrame(wx.Frame):
         if announce_change:
             self._announce_setting(f"{APP_MODE_LABELS[mode]} mode" if saved else _SAVE_FAILED)
 
+    def _on_child_focus(self, event: wx.ChildFocusEvent) -> None:
+        """Remember the focused child before deactivation can clear it."""
+        event.Skip()
+        if self._activation_restore_pending or not self.IsActive():
+            return
+        focused = wx.Window.FindFocus()
+        if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
+            self._last_focused_child = focused
+
     def _on_window_activate(self, event: wx.ActivateEvent) -> None:
         """Give focus back to whoever had it when the window was left.
 
@@ -15222,7 +15233,8 @@ class MainFrame(wx.Frame):
                 self._activation_focus_timer = None
             focused = wx.Window.FindFocus()
             if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
-                self._focus_before_deactivate = focused
+                self._last_focused_child = focused
+            self._focus_before_deactivate = self._last_focused_child
             return
         target = self._focus_before_deactivate
         self._focus_before_deactivate = None

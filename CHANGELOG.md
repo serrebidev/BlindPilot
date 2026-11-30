@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.64.6 - 2026-11-30
+
+Remember the last focused child while BlindPilot is active. If Windows has cleared keyboard focus by the time deactivation arrives, the delayed restore can still return focus to the Agent prompt instead of leaving it on Attach (Forgejo #25, GitHub #157).
+
 ## v0.64.5 - 2026-11-30
 
 Switching back to BlindPilot could still land focus on Attach under JAWS 2027 (Forgejo #25, GitHub #157). wx finishes activation after the activation handler returns and can overwrite the focus restored by that handler. BlindPilot now restores focus after activation and checks it again after 150 ms to account for delayed focus changes. The restore runs only while BlindPilot is active, and repeated activation events share a single queued restore. Regression tests cover the ordering, repeated activation, and the delayed focus check.
