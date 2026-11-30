@@ -5,6 +5,13 @@ prompt, so every message started with a hunt for the field it is typed in.
 The frame now remembers which of its controls had focus when it was
 deactivated and restores that control on activation, falling back to the
 mode's starting control (the prompt) when there is nothing to restore.
+
+The restore is deferred: doing it inside the activation handler (the
+v0.61.1 shape) lost to whatever wx and the screen reader did with focus
+after the handler returned — #25 reopened under JAWS 2027, where focus
+still landed on Attach. The restore now runs after the activation has
+been fully processed, and once more after a short settle for JAWS's own
+asynchronous focus handling.
 """
 
 from __future__ import annotations
@@ -41,6 +48,12 @@ def _activate(frame, active: bool) -> wx.ActivateEvent:
     return wx.ActivateEvent(wx.wxEVT_ACTIVATE, active, frame.GetId())
 
 
+def _fake_prompt(page, taken: list[str]) -> None:
+    # The test frame is never shown; on a real screen the prompt is.
+    page.prompt.IsShownOnScreen = lambda: True
+    page.prompt.SetFocus = lambda: taken.append("prompt")
+
+
 def test_activation_restores_the_control_that_had_focus(monkeypatch, tmp_path):
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
@@ -52,14 +65,41 @@ def test_activation_restores_the_control_that_had_focus(monkeypatch, tmp_path):
             frame._on_window_activate(_activate(frame, False))
 
             taken: list[str] = []
-            # The test frame is never shown; on a real screen the prompt is.
-            page.prompt.IsShownOnScreen = lambda: True
-            page.prompt.SetFocus = lambda: taken.append("prompt")
+            _fake_prompt(page, taken)
             frame.focus_for_mode = lambda: taken.append("fallback")
 
             frame._on_window_activate(_activate(frame, True))
+            app.ProcessPendingEvents()
 
             assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_the_restore_runs_after_wx_puts_focus_where_it_remembers(monkeypatch, tmp_path):
+    """The reopen: wx finishes activation after the handler and moves
+    focus to its own remembered control (Attach under JAWS). The deferred
+    restore must land after that move, not before it."""
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            frame._on_window_activate(_activate(frame, False))
+
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            page.attach_btn.SetFocus = lambda: taken.append("attach")
+            frame.focus_for_mode = lambda: taken.append("fallback")
+
+            frame._on_window_activate(_activate(frame, True))
+            # wx's own post-activation focus restore, landing on Attach.
+            page.attach_btn.SetFocus()
+            app.ProcessPendingEvents()
+
+            assert taken == ["attach", "prompt"]
         finally:
             frame.Destroy()
 
@@ -73,6 +113,7 @@ def test_activation_without_a_remembered_control_starts_in_the_prompt(monkeypatc
             frame.focus_for_mode = lambda: taken.append("fallback")
 
             frame._on_window_activate(_activate(frame, True))
+            app.ProcessPendingEvents()
 
             assert taken == ["fallback"]
         finally:
@@ -100,7 +141,69 @@ def test_a_remembered_control_that_is_gone_falls_back(monkeypatch, tmp_path):
             frame.focus_for_mode = lambda: taken.append("fallback")
 
             frame._on_window_activate(_activate(frame, True))
+            app.ProcessPendingEvents()
 
             assert taken == ["fallback"]
+        finally:
+            frame.Destroy()
+
+
+class _Elsewhere:
+    """A focused control, in this window or another one."""
+
+    def __init__(self, top_level: object) -> None:
+        self._top_level = top_level
+
+    def GetTopLevelParent(self) -> object:
+        return self._top_level
+
+
+def _settle_setup(monkeypatch, tmp_path, taken: list[str]):
+    frame = _frame(monkeypatch, tmp_path)
+    # The test frame is never shown, so it never reports itself active;
+    # on a real screen the window the user Alt+Tabbed back to is.
+    frame.IsActive = lambda: True
+    page = frame.notebook.GetCurrentPage()
+    assert isinstance(page, blindpilot_app.SessionPanel)
+    _fake_prompt(page, taken)
+    return frame, page
+
+
+def test_the_settle_reasserts_focus_that_landed_on_attach(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _settle_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: _Elsewhere(frame)))
+            frame._settle_activation_focus(page.prompt)
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_the_settle_leaves_focus_that_is_already_on_the_prompt(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _settle_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            frame._settle_activation_focus(page.prompt)
+            assert taken == []
+        finally:
+            frame.Destroy()
+
+
+def test_the_settle_never_steals_focus_from_another_window(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _settle_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            other = _Elsewhere(object())
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: other))
+            frame._settle_activation_focus(page.prompt)
+            assert taken == []
         finally:
             frame.Destroy()

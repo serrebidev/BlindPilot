@@ -14256,6 +14256,28 @@ def _start_legacy_chat_import() -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+# How long after activation the focus restore is asserted once more. JAWS
+# applies its own focus handling asynchronously after a window activates;
+# a restore done inside the activation handler, or even just after it, can
+# still be overwritten by that pass (issue #25, reopened under JAWS). The
+# settle delay only has to outlast it, not the user: nobody Alt+Tabs back
+# and deliberately moves focus within this window.
+_ACTIVATION_FOCUS_SETTLE_MS = 150
+
+
+def _activation_target_usable(target: wx.Window) -> bool:
+    """A remembered focus target can still take focus.
+
+    The control may have been destroyed while the window was away (a
+    session tab closed from elsewhere), which wx reports as RuntimeError
+    rather than a false answer.
+    """
+    try:
+        return target.IsShownOnScreen() and target.IsEnabled()
+    except RuntimeError:
+        return False
+
+
 class MainFrame(wx.Frame):
     def __init__(self, initial_cwd: str):
         super().__init__(None, title=APP_NAME)
@@ -14319,6 +14341,7 @@ class MainFrame(wx.Frame):
         # so switching back to the window returns there instead of wherever
         # the platform decides to put focus (issue #25: the Attach button).
         self._focus_before_deactivate: Optional[wx.Window] = None
+        self._activation_focus_timer: Optional[wx.CallLater] = None
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
         # Re-reads every tab's model catalog on a timer, so a model retired
         # upstream drops out of the picker on a window left open. Watched only
@@ -15175,21 +15198,61 @@ class MainFrame(wx.Frame):
         started with a hunt for the prompt. Remember the focused control on
         the way out and restore it on the way back in; with nothing worth
         restoring, the prompt is where work starts.
+
+        The restore is deferred, twice. Doing it inside this handler (the
+        v0.61.1 shape) loses the moment the handler returns: wx finishes
+        the activation by putting focus where it last saw it, and under
+        JAWS that is the Attach button — #25 reopened on 0.64.4 with
+        JAWS 2027, while the same restore held under NVDA. So the restore
+        runs once the activation has been fully processed (CallAfter),
+        and once more after a short settle, because JAWS applies its own
+        focus handling asynchronously after activation. The settle only
+        ever corrects focus that is still inside this window; a dialog,
+        another window, or focus already on the remembered control is
+        left alone.
         """
         event.Skip()
         if _STARTUP_CHECK:
             return
         if not event.GetActive():
+            if self._activation_focus_timer is not None:
+                self._activation_focus_timer.Stop()
+                self._activation_focus_timer = None
             focused = wx.Window.FindFocus()
             if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
                 self._focus_before_deactivate = focused
             return
         target = self._focus_before_deactivate
         self._focus_before_deactivate = None
-        if target is not None and target.IsShownOnScreen() and target.IsEnabled():
+        _call_after_alive(self._restore_activation_focus, target)
+        if self._activation_focus_timer is not None:
+            self._activation_focus_timer.Stop()
+        self._activation_focus_timer = wx.CallLater(
+            _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus, target
+        )
+
+    def _restore_activation_focus(self, target: Optional[wx.Window]) -> None:
+        """Put focus back on the control remembered at deactivation."""
+        if not self:
+            return
+        if target is not None and _activation_target_usable(target):
             target.SetFocus()
             return
         self.focus_for_mode()
+
+    def _settle_activation_focus(self, target: Optional[wx.Window]) -> None:
+        """Re-assert the activation restore once JAWS has had its turn."""
+        self._activation_focus_timer = None
+        if not self or not self.IsActive():
+            return
+        if target is None or not _activation_target_usable(target):
+            return
+        focused = wx.Window.FindFocus()
+        if focused is target:
+            return
+        if focused is not None and focused.GetTopLevelParent() is not self:
+            return
+        target.SetFocus()
 
     def focus_for_mode(self) -> None:
         """Put focus where the mode that is showing actually starts.

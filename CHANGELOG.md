@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## Unreleased
+
+Fix for issue #25, reopened: switching back to the BlindPilot window could still land focus on the Attach button under JAWS (verified failing on 0.64.4, JAWS 2027), though the v0.61.1 fix held under NVDA. The activation restore no longer runs inside the activation handler — wx finishes the activation after the handler returns and puts focus where it last saw it, overwriting the restore. The restore now runs after the activation has been fully processed, and once more after a 150 ms settle so JAWS's own asynchronous focus handling cannot overwrite it either; the settle only corrects focus that is still inside the window. Regression tests cover the ordering and the settle's guards. Awaiting a JAWS test-build verdict before release.
+
 ## v0.64.4 - 2026-11-28
 
 GitHub Copilot CLI turns start again: on Python 3.12, which the packaged build runs, `Path.is_file` re-raises errors outside its short ignore list, and a PATH entry behind an untrusted mount point (the Codex app's `bin`, WinError 448) escaped the CLI search, so every turn ended "BlindPilot stopped reading GitHub Copilot CLI". `process_utils.which_without_cwd` and `find_backend_cli` now use `os.path.isfile`, which never raises. On Windows a bare name is no longer matched to an extensionless file (npm's sh shim `copilot` beside `copilot.cmd`, WinError 193); it resolves through PATHEXT. Regression tests in tests/test_which_without_cwd.py. The v0.64.2 and v0.64.3 tags were never published: the new shim test faked `platform.system` on Linux and macOS, where the drive-letter check then skips every `/` PATH entry; it now runs on Windows only.
