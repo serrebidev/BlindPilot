@@ -58,6 +58,7 @@ def test_activation_restores_the_control_that_had_focus(monkeypatch, tmp_path):
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
         try:
+            frame.IsActive = lambda: True
             app.ProcessPendingEvents()
             page = frame.notebook.GetCurrentPage()
             assert isinstance(page, blindpilot_app.SessionPanel)
@@ -83,6 +84,7 @@ def test_the_restore_runs_after_wx_puts_focus_where_it_remembers(monkeypatch, tm
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
         try:
+            frame.IsActive = lambda: True
             app.ProcessPendingEvents()
             page = frame.notebook.GetCurrentPage()
             assert isinstance(page, blindpilot_app.SessionPanel)
@@ -104,10 +106,40 @@ def test_the_restore_runs_after_wx_puts_focus_where_it_remembers(monkeypatch, tm
             frame.Destroy()
 
 
+def test_a_second_activation_while_a_restore_is_queued_queues_no_second_restore(
+    monkeypatch, tmp_path
+):
+    """The Windows hang: SetFocus into a not-foreground window queues
+    another activation. Activations must coalesce into the restore that
+    is already queued, never feed it."""
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            frame._on_window_activate(_activate(frame, False))
+
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            frame.focus_for_mode = lambda: taken.append("fallback")
+
+            frame._on_window_activate(_activate(frame, True))
+            frame._on_window_activate(_activate(frame, True))
+            app.ProcessPendingEvents()
+
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
 def test_activation_without_a_remembered_control_starts_in_the_prompt(monkeypatch, tmp_path):
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
         try:
+            frame.IsActive = lambda: True
             app.ProcessPendingEvents()
             taken: list[str] = []
             frame.focus_for_mode = lambda: taken.append("fallback")
@@ -124,6 +156,7 @@ def test_a_remembered_control_that_is_gone_falls_back(monkeypatch, tmp_path):
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
         try:
+            frame.IsActive = lambda: True
             app.ProcessPendingEvents()
 
             class Gone:
@@ -176,7 +209,8 @@ def test_the_settle_reasserts_focus_that_landed_on_attach(monkeypatch, tmp_path)
         try:
             app.ProcessPendingEvents()
             monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: _Elsewhere(frame)))
-            frame._settle_activation_focus(page.prompt)
+            frame._activation_focus_target = page.prompt
+            frame._settle_activation_focus()
             assert taken == ["prompt"]
         finally:
             frame.Destroy()
@@ -189,7 +223,8 @@ def test_the_settle_leaves_focus_that_is_already_on_the_prompt(monkeypatch, tmp_
         try:
             app.ProcessPendingEvents()
             monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
-            frame._settle_activation_focus(page.prompt)
+            frame._activation_focus_target = page.prompt
+            frame._settle_activation_focus()
             assert taken == []
         finally:
             frame.Destroy()
@@ -203,7 +238,8 @@ def test_the_settle_never_steals_focus_from_another_window(monkeypatch, tmp_path
             app.ProcessPendingEvents()
             other = _Elsewhere(object())
             monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: other))
-            frame._settle_activation_focus(page.prompt)
+            frame._activation_focus_target = page.prompt
+            frame._settle_activation_focus()
             assert taken == []
         finally:
             frame.Destroy()

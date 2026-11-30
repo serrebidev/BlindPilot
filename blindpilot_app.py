@@ -14342,6 +14342,8 @@ class MainFrame(wx.Frame):
         # the platform decides to put focus (issue #25: the Attach button).
         self._focus_before_deactivate: Optional[wx.Window] = None
         self._activation_focus_timer: Optional[wx.CallLater] = None
+        self._activation_focus_target: Optional[wx.Window] = None
+        self._activation_restore_pending: bool = False
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
         # Re-reads every tab's model catalog on a timer, so a model retired
         # upstream drops out of the picker on a window left open. Watched only
@@ -15224,27 +15226,46 @@ class MainFrame(wx.Frame):
             return
         target = self._focus_before_deactivate
         self._focus_before_deactivate = None
-        _call_after_alive(self._restore_activation_focus, target)
+        # A bounce activation carries no new memory; it must not erase the
+        # target the still-queued restore is about to use.
+        if target is not None or not self._activation_restore_pending:
+            self._activation_focus_target = target
+        if not self._activation_restore_pending:
+            self._activation_restore_pending = True
+            _call_after_alive(self._restore_activation_focus)
         if self._activation_focus_timer is not None:
             self._activation_focus_timer.Stop()
         self._activation_focus_timer = wx.CallLater(
-            _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus, target
+            _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus
         )
 
-    def _restore_activation_focus(self, target: Optional[wx.Window]) -> None:
-        """Put focus back on the control remembered at deactivation."""
-        if not self:
+    def _restore_activation_focus(self) -> None:
+        """Put focus back on the control remembered at deactivation.
+
+        Only for a window that is actually active. On Windows a SetFocus
+        into a shown but not foreground window makes wx queue another
+        activation, whose restore sets focus again — a self-feeding loop
+        that hung the Windows test suite (test_chat_startup_focus) until
+        it timed out. A window the user has not switched to has no focus
+        to restore anyway; the next real activation restores it then.
+        Activations arriving while a restore is already queued coalesce
+        into it, so the loop cannot sustain itself either.
+        """
+        self._activation_restore_pending = False
+        if not self or not self.IsActive():
             return
+        target = self._activation_focus_target
         if target is not None and _activation_target_usable(target):
             target.SetFocus()
             return
         self.focus_for_mode()
 
-    def _settle_activation_focus(self, target: Optional[wx.Window]) -> None:
+    def _settle_activation_focus(self) -> None:
         """Re-assert the activation restore once JAWS has had its turn."""
         self._activation_focus_timer = None
         if not self or not self.IsActive():
             return
+        target = self._activation_focus_target
         if target is None or not _activation_target_usable(target):
             return
         focused = wx.Window.FindFocus()
