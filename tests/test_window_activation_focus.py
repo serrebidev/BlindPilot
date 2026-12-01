@@ -10,13 +10,19 @@ The restore is deferred: doing it inside the activation handler (the
 v0.61.1 shape) lost to whatever wx and the screen reader did with focus
 after the handler returned — #25 reopened under JAWS 2027, where focus
 still landed on Attach. The restore now runs after the activation has
-been fully processed, and once more after a short settle for JAWS's own
-asynchronous focus handling.
+been fully processed, and the settle then re-asserts it repeatedly for
+about a second, because JAWS's pass after activation lands at a variable
+time — one check was not enough, which is why the failure looked random.
+A wake from sleep re-runs the restore too, with a longer settle, since a
+Modern Standby wake does not always deliver a fresh activation event.
+Focus changes can be recorded in the log (Preferences, off by default)
+so the next failure leaves a trace instead of a guess.
 """
 
 from __future__ import annotations
 
 import contextlib
+import logging
 
 import wx
 
@@ -278,3 +284,77 @@ def test_the_settle_never_steals_focus_from_another_window(monkeypatch, tmp_path
             assert taken == []
         finally:
             frame.Destroy()
+
+
+def test_the_settle_keeps_trying_until_focus_is_on_the_prompt(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _settle_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: _Elsewhere(frame)))
+            frame._activation_focus_target = page.prompt
+            frame._settle_activation_focus()
+            frame._settle_activation_focus()
+            frame._settle_activation_focus()
+            assert taken == ["prompt", "prompt", "prompt"]
+
+            # Once focus is on the prompt, the next check stops on its own.
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            frame._settle_activation_focus()
+            assert taken == ["prompt", "prompt", "prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_the_settle_stops_after_its_attempts(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _settle_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: _Elsewhere(frame)))
+            frame._activation_focus_target = page.prompt
+            frame._activation_settle_attempts = blindpilot_app._ACTIVATION_FOCUS_SETTLE_ATTEMPTS - 1
+            frame._settle_activation_focus()
+            assert taken == ["prompt"]
+            # The last attempt schedules no further check.
+            assert frame._activation_focus_timer is None
+        finally:
+            frame.Destroy()
+
+
+def test_waking_from_sleep_re_runs_the_restore_with_a_longer_settle(monkeypatch, tmp_path):
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            frame._last_focused_child = page.prompt
+
+            frame._on_power_resumed(wx.PowerEvent(wx.wxEVT_POWER_RESUME))
+            app.ProcessPendingEvents()
+
+            assert taken == ["prompt"]
+            assert frame._activation_settle_max == blindpilot_app._ACTIVATION_FOCUS_RESUME_ATTEMPTS
+        finally:
+            frame.Destroy()
+
+
+def test_focus_changes_are_logged_only_when_the_setting_is_on(monkeypatch, caplog):
+    monkeypatch.setattr(blindpilot_app.SETTINGS, "debug_focus", True)
+    blindpilot_app._apply_focus_logging()
+    with caplog.at_level(logging.DEBUG, logger="blindpilot.focus"):
+        blindpilot_app._log_focus("focus test line")
+    assert "focus test line" in caplog.text
+
+    caplog.clear()
+    monkeypatch.setattr(blindpilot_app.SETTINGS, "debug_focus", False)
+    blindpilot_app._apply_focus_logging()
+    with caplog.at_level(logging.DEBUG, logger="blindpilot.focus"):
+        blindpilot_app._log_focus("focus test line")
+    assert "focus test line" not in caplog.text

@@ -424,7 +424,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.65.0"
+APP_VERSION = "0.65.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2965,6 +2965,10 @@ class _Settings:
         self.model_refresh_minutes = _valid_model_refresh_minutes(
             cfg.get("model_refresh_minutes", MODEL_REFRESH_MINUTES_DEFAULT)
         )
+        # Record focus changes in the log, for troubleshooting a focus
+        # problem with a screen reader. Off by default: a line per focus
+        # change would fill the capped log of a user who never asked for it.
+        self.debug_focus = bool(cfg.get("debug_focus", False))
         # Read again in main() before the first window, which is the only
         # point wxWidgets lets it be set. Kept here so Preferences can show
         # and save it like the rest.
@@ -2995,6 +2999,7 @@ class _Settings:
         cfg["progress_cue"] = self.progress_cue
         cfg["progress_cue_seconds"] = self.progress_cue_seconds
         cfg["model_refresh_minutes"] = self.model_refresh_minutes
+        cfg["debug_focus"] = self.debug_focus
         cfg["appearance"] = self.appearance
         return _save_config(cfg)
 
@@ -14079,6 +14084,10 @@ class PreferencesDialog(wx.Dialog):
             ),
         )
         self._spend_resets.SetValue(SETTINGS.spend_codex_resets)
+        self._debug_focus = wx.CheckBox(
+            panel, label="Record focus changes in the log (for troubleshooting focus problems)"
+        )
+        self._debug_focus.SetValue(SETTINGS.debug_focus)
         for check in (
             self._live_rows,
             self._speak_live,
@@ -14093,6 +14102,7 @@ class PreferencesDialog(wx.Dialog):
             self._suggestions,
             self._auto_continue,
             self._spend_resets,
+            self._debug_focus,
         ):
             root.Add(check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
 
@@ -14296,6 +14306,10 @@ class PreferencesDialog(wx.Dialog):
         return self._spend_resets.GetValue()
 
     @property
+    def debug_focus(self) -> bool:
+        return self._debug_focus.GetValue()
+
+    @property
     def sounds_enabled(self) -> bool:
         return self._sounds.GetValue()
 
@@ -14347,6 +14361,57 @@ def _start_legacy_chat_import() -> None:
 # settle delay only has to outlast it, not the user: nobody Alt+Tabs back
 # and deliberately moves focus within this window.
 _ACTIVATION_FOCUS_SETTLE_MS = 150
+
+# How many times the settle re-asserts focus, one check per delay above.
+# JAWS's pass after activation lands at a variable time — sometimes after a
+# single 150 ms check, sometimes later, which is why the failure looked
+# random. About a second of checks after a window switch; longer after a
+# power resume, when the screen reader is still waking.
+_ACTIVATION_FOCUS_SETTLE_ATTEMPTS = 7
+_ACTIVATION_FOCUS_RESUME_ATTEMPTS = 20
+
+
+def _focus_label(window: Optional[wx.Window]) -> str:
+    """A control's name for the focus log: what it is, never what it holds.
+
+    Only the control's own label or name is used, never the text inside it
+    -- the log must never record a prompt, an answer, or a file's contents
+    (see diagnostics.py).
+    """
+    if window is None:
+        return "nothing"
+    try:
+        name = window.GetName() or ""
+        label = ""
+        get_label = getattr(window, "GetLabel", None)
+        if callable(get_label):
+            label = get_label() or ""
+        detail = label or name
+        return f"{type(window).__name__}({detail})" if detail else type(window).__name__
+    except Exception:  # a logging helper must never raise
+        return "<unknown>"
+
+
+def _log_focus(message: str) -> None:
+    """One line in the focus log, only when the setting asks for it.
+
+    Off by default: a line per focus change would fill the capped log of
+    a user who never asked for it.
+    """
+    if not SETTINGS.debug_focus:
+        return
+    logging.getLogger("blindpilot.focus").debug(message)
+
+
+def _apply_focus_logging() -> None:
+    """Let the focus log through even when the general level is INFO.
+
+    The setting owns its logger's level, so turning it on in Preferences
+    takes effect without a restart and without raising every other log.
+    """
+    logging.getLogger("blindpilot.focus").setLevel(
+        logging.DEBUG if SETTINGS.debug_focus else logging.NOTSET
+    )
 
 
 def _activation_target_usable(target: wx.Window) -> bool:
@@ -14429,7 +14494,11 @@ class MainFrame(wx.Frame):
         self._activation_focus_timer: Optional[wx.CallLater] = None
         self._activation_focus_target: Optional[wx.Window] = None
         self._activation_restore_pending: bool = False
+        self._activation_settle_attempts: int = 0
+        self._activation_settle_max: int = _ACTIVATION_FOCUS_SETTLE_ATTEMPTS
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
+        self.Bind(wx.EVT_POWER_SUSPENDING, self._on_power_suspending)
+        self.Bind(wx.EVT_POWER_RESUME, self._on_power_resumed)
         self.Bind(wx.EVT_CHILD_FOCUS, self._on_child_focus)
         # Re-reads every tab's model catalog on a timer, so a model retired
         # upstream drops out of the picker on a window left open. Watched only
@@ -15285,7 +15354,51 @@ class MainFrame(wx.Frame):
             return
         focused = wx.Window.FindFocus()
         if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
+            if focused is not self._last_focused_child:
+                _log_focus(f"focused {_focus_label(focused)} (remembered)")
             self._last_focused_child = focused
+
+    def _on_power_suspending(self, event: wx.PowerEvent) -> None:
+        """The machine is going to sleep; the remembered focus stays in memory."""
+        event.Skip()
+        _log_focus(
+            f"power: suspending; remembered focus is {_focus_label(self._last_focused_child)}"
+        )
+
+    def _on_power_resumed(self, event: wx.PowerEvent) -> None:
+        """Wake from sleep re-runs the focus restore.
+
+        A Modern Standby wake does not always deliver a fresh activation
+        event, and JAWS re-reads the window while it is still waking, so
+        focus can be on Attach with no restore in flight (issue #25).
+        Treat the wake like a return to the window, with a longer settle
+        for the screen reader to finish waking.
+        """
+        event.Skip()
+        _log_focus("power: resumed")
+        if _STARTUP_CHECK or not self:
+            return
+        self._schedule_activation_restore(
+            self._last_focused_child or self._focus_before_deactivate,
+            _ACTIVATION_FOCUS_RESUME_ATTEMPTS,
+        )
+
+    def _schedule_activation_restore(self, target: Optional[wx.Window], max_attempts: int) -> None:
+        """Queue the deferred restore and its settle checks for a target."""
+        # A bounce activation carries no new memory; it must not erase the
+        # target the still-queued restore is about to use.
+        if target is not None or not self._activation_restore_pending:
+            self._activation_focus_target = target
+        self._activation_settle_attempts = 0
+        self._activation_settle_max = max_attempts
+        if not self._activation_restore_pending:
+            self._activation_restore_pending = True
+            _call_after_alive(self._restore_activation_focus)
+        if self._activation_focus_timer is not None:
+            self._activation_focus_timer.Stop()
+        self._activation_focus_timer = wx.CallLater(
+            _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus
+        )
 
     def _on_window_activate(self, event: wx.ActivateEvent) -> None:
         """Give focus back to whoever had it when the window was left.
@@ -15296,17 +15409,19 @@ class MainFrame(wx.Frame):
         the way out and restore it on the way back in; with nothing worth
         restoring, the prompt is where work starts.
 
-        The restore is deferred, twice. Doing it inside this handler (the
+        The restore is deferred. Doing it inside this handler (the
         v0.61.1 shape) loses the moment the handler returns: wx finishes
         the activation by putting focus where it last saw it, and under
         JAWS that is the Attach button — #25 reopened on 0.64.4 with
         JAWS 2027, while the same restore held under NVDA. So the restore
         runs once the activation has been fully processed (CallAfter),
-        and once more after a short settle, because JAWS applies its own
-        focus handling asynchronously after activation. The settle only
-        ever corrects focus that is still inside this window; a dialog,
-        another window, or focus already on the remembered control is
-        left alone.
+        and the settle then re-asserts it repeatedly for about a second:
+        JAWS applies its own focus handling asynchronously after
+        activation, and after a long time away — or a sleep — that pass
+        can land after a single check, which is why the failure looked
+        random. The settle only ever corrects focus that is still inside
+        this window; a dialog, another window, or focus already on the
+        remembered control is left alone.
         """
         event.Skip()
         if _STARTUP_CHECK:
@@ -15315,25 +15430,20 @@ class MainFrame(wx.Frame):
             if self._activation_focus_timer is not None:
                 self._activation_focus_timer.Stop()
                 self._activation_focus_timer = None
+            self._activation_settle_attempts = 0
             focused = wx.Window.FindFocus()
             if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
                 self._last_focused_child = focused
             self._focus_before_deactivate = self._last_focused_child
+            _log_focus(
+                f"deactivate: focus was {_focus_label(focused)}, "
+                f"remembered {_focus_label(self._focus_before_deactivate)}"
+            )
             return
         target = self._focus_before_deactivate
         self._focus_before_deactivate = None
-        # A bounce activation carries no new memory; it must not erase the
-        # target the still-queued restore is about to use.
-        if target is not None or not self._activation_restore_pending:
-            self._activation_focus_target = target
-        if not self._activation_restore_pending:
-            self._activation_restore_pending = True
-            _call_after_alive(self._restore_activation_focus)
-        if self._activation_focus_timer is not None:
-            self._activation_focus_timer.Stop()
-        self._activation_focus_timer = wx.CallLater(
-            _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus
-        )
+        _log_focus(f"activate: restoring {_focus_label(target)}")
+        self._schedule_activation_restore(target, _ACTIVATION_FOCUS_SETTLE_ATTEMPTS)
 
     def _restore_activation_focus(self) -> None:
         """Put focus back on the control remembered at deactivation.
@@ -15349,27 +15459,57 @@ class MainFrame(wx.Frame):
         """
         self._activation_restore_pending = False
         if not self or not self.IsActive():
+            _log_focus("restore: skipped, window is not active")
             return
         target = self._activation_focus_target
         if target is not None and _activation_target_usable(target):
+            _log_focus(f"restore: setting focus to {_focus_label(target)}")
             target.SetFocus()
             return
+        _log_focus("restore: no usable target, falling back to the mode's starting control")
         self.focus_for_mode()
 
     def _settle_activation_focus(self) -> None:
-        """Re-assert the activation restore once JAWS has had its turn."""
+        """Re-assert the activation restore until focus is where it belongs.
+
+        One check was not enough: JAWS's pass after activation lands at a
+        variable time, so the check repeats every 150 ms until focus is on
+        the remembered control, focus has left this window, or the attempts
+        run out. A deliberate Tab away within that window only risks a tug
+        back while the window is still settling; focus taken to another
+        window is never touched.
+        """
         self._activation_focus_timer = None
         if not self or not self.IsActive():
             return
         target = self._activation_focus_target
         if target is None or not _activation_target_usable(target):
             return
+        self._activation_settle_attempts += 1
         focused = wx.Window.FindFocus()
         if focused is target:
+            _log_focus(
+                f"settle: focus is on {_focus_label(target)} "
+                f"after {self._activation_settle_attempts} check(s)"
+            )
             return
         if focused is not None and focused.GetTopLevelParent() is not self:
+            _log_focus(f"settle: focus left the window ({_focus_label(focused)}); stopping")
             return
+        _log_focus(
+            f"settle attempt {self._activation_settle_attempts}: "
+            f"focus is on {_focus_label(focused)}; restoring {_focus_label(target)}"
+        )
         target.SetFocus()
+        if self._activation_settle_attempts < self._activation_settle_max:
+            self._activation_focus_timer = wx.CallLater(
+                _ACTIVATION_FOCUS_SETTLE_MS, self._settle_activation_focus
+            )
+        else:
+            _log_focus(
+                f"settle: gave up after {self._activation_settle_attempts} attempts; "
+                f"focus is on {_focus_label(wx.Window.FindFocus())}"
+            )
 
     def focus_for_mode(self) -> None:
         """Put focus where the mode that is showing actually starts.
@@ -15578,6 +15718,8 @@ class MainFrame(wx.Frame):
         SETTINGS.prompt_suggestions = dialog.prompt_suggestions
         SETTINGS.auto_continue_at_limit = dialog.auto_continue_at_limit
         SETTINGS.spend_codex_resets = dialog.spend_codex_resets
+        SETTINGS.debug_focus = dialog.debug_focus
+        _apply_focus_logging()
         SETTINGS.progress_cue = dialog.progress_cue
         SETTINGS.progress_cue_seconds = dialog.progress_interval
         SETTINGS.model_refresh_minutes = dialog.model_refresh_minutes
@@ -18801,6 +18943,7 @@ def main() -> int:
     # First, so that anything below which goes wrong leaves a trace behind.
     # The packaged build is windowed and has no stderr to fall back on.
     diagnostics.start_logging()
+    _apply_focus_logging()
     # Before anything is started: nothing BlindPilot launches may inherit a
     # PATH that points back into its own install folder, or the files there
     # stay open long after BlindPilot has closed and cannot be updated.

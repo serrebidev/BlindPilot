@@ -1,3 +1,9 @@
+# BlindPilot 0.65.1
+
+**Focus after switching back, and after waking from sleep.** Switching back to BlindPilot could still land on the Attach button under JAWS, sometimes and not others, and after the computer woke from sleep. The focus restore now checks repeatedly for about a second instead of once, so a late screen-reader focus pass no longer wins by arriving after the check. Waking from sleep re-runs the restore too, with a longer check, because a Modern Standby wake does not always deliver a fresh activation event.
+
+**Focus logging.** Preferences has a new "Record focus changes in the log (for troubleshooting focus problems)" setting, off by default. Turn it on, reproduce the problem, and send the log — on Windows it is %LOCALAPPDATA%\BlindPilot\Logs\blindpilot.log. It records which control focus was on at each switch, sleep, and restore, and never records what you typed or what the assistant said.
+
 # BlindPilot 0.65.0
 
 **Claude Fable and usage credits.** Fable appears in the model list on verified Max and Ultra subscriptions and on tabs set to charge an Anthropic API key. When Claude Code reports that Fable has started using subscription usage credits, BlindPilot stops the turn. The request that crossed the limit may have been charged. Once BlindPilot knows credits are in use, each manual Send asks for approval for that turn. The latest reported weekly Fable allowance is available in Session Status.

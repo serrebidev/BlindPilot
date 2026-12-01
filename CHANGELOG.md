@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.65.1 - 2026-12-01
+
+Alt+Tab back to BlindPilot could still land focus on Attach under JAWS 2027, intermittently and after waking from sleep (Forgejo #25, GitHub #157). The settle now re-asserts focus repeatedly for about a second instead of checking once, and waking from sleep re-runs the restore with a longer settle. Preferences has a new "Record focus changes in the log" setting, off by default, so the next failure leaves a trace in blindpilot.log.
+
 ## v0.65.0 - 2026-11-30
 
 Gate Claude Fable subscription turns by plan and stop when Claude Code reports usage credits without approval for that turn. Keep the latest weekly Fable allowance in Session Status. Packaged builds identify their commit and date in About and bug reports. Enter from Claude's read-only plan or permission text takes the safe default.
