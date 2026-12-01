@@ -90,6 +90,7 @@ from earcons import (
     _valid_progress_cue,
 )
 from dialog_tasks import TaskSlot
+from build_info import build_info_lines
 from question_dialog import QuestionDialog
 from conversation_list import make_conversation_list
 from conversation_items import ConversationItem, ConversationItemsDialog, collect_items
@@ -530,13 +531,19 @@ def about_description() -> str:
     """
     labels = list(BACKEND_LABELS.values())
     listed = ", ".join(labels[:-1] + [f"and {labels[-1]}"]) if labels else ""
-    return (
+    text = (
         f"An accessible desktop frontend for {listed}.\n\n"
         f"{ORIGINAL_APP_CREDIT}\n"
         "BlindPilot preserves and extends its accessibility-first work.\n\n"
         "Licensed under the MIT License. See LICENSE and CREDITS.md.\n\n"
         "Author: serrebidev."
     )
+    # Only a packaged build knows its commit and date (see build_info); a
+    # build from a plain checkout omits both rather than guessing.
+    lines = build_info_lines()
+    if lines:
+        text += "\n\n" + "\n".join(lines)
+    return text
 
 
 def about_links() -> list[tuple[str, str]]:
@@ -3402,6 +3409,8 @@ def bug_report_facts(backend: str, app_mode: str) -> str:
     return "\n".join(
         [
             f"BlindPilot: {APP_VERSION}",
+            # Empty for a local or unpackaged build (see build_info).
+            *build_info_lines(),
             f"System: {platform.platform()}",
             f"Python: {platform.python_version()}",
             f"wxPython: {wx.version()}",
@@ -4683,7 +4692,10 @@ class PermissionDialog(wx.Dialog):
     """A backend asks to use a tool, or (Claude) to leave plan mode with a plan.
 
     Deny (or Keep Planning) is the default button, and Escape is the same as
-    choosing it: nothing is allowed by closing a dialog.
+    choosing it: nothing is allowed by closing a dialog. Unmodified Enter in
+    the request or plan text is the same again (see `_on_key`): the dialog
+    opens with that text focused, so it is the key a person reading the
+    request presses first.
     """
 
     ALLOW, ALLOW_SESSION, DENY = wx.ID_HIGHEST + 1, wx.ID_HIGHEST + 2, wx.ID_HIGHEST + 3
@@ -4746,7 +4758,30 @@ class PermissionDialog(wx.Dialog):
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetEscapeId(self.DENY)
         self.SetSizerAndFit(sizer)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self._details.SetFocus()
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        if (
+            event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
+            and not event.ShiftDown()
+            and not event.ControlDown()
+            and not event.AltDown()
+            and not event.CmdDown()
+            and self.FindFocus() is self._details
+        ):
+            # The details are a multi-line text control, which takes Enter
+            # for itself (a new line it then refuses, being read-only), so
+            # the default button never sees the key and Enter did nothing
+            # from the one control this dialog opens focused. Give it the
+            # default button's meaning instead: Deny, or Keep planning for
+            # a plan -- the safe answer, never Allow or Approve.
+            # Anything else skips: caret and selection keys keep moving
+            # through the text, a modified Enter keeps its chord, and Enter
+            # on a button or in the reason field reaches that control.
+            self.EndModal(self.DENY)
+            return
+        event.Skip()
 
     def reason(self) -> str:
         return self._reason.GetValue().strip()

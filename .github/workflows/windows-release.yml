@@ -57,6 +57,11 @@ jobs:
       - name: Generate application icons
         run: python tools/make_icon.py
 
+      - name: Record build metadata
+        # The checked-out HEAD is the release tag named in the input, which
+        # github.sha is not for a workflow_dispatch run.
+        run: python tools/write_build_info.py
+
       - name: Build Windows application
         shell: pwsh
         run: |

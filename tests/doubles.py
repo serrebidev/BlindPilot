@@ -84,12 +84,35 @@ class Prompt:
 class KeyEvent:
     """A key event a dialog's `_on_key` can read and skip."""
 
-    def __init__(self, key: int) -> None:
+    def __init__(
+        self,
+        key: int,
+        shift: bool = False,
+        control: bool = False,
+        alt: bool = False,
+        cmd: bool = False,
+    ) -> None:
         self._key = key
+        self._shift = shift
+        self._control = control
+        self._alt = alt
+        self._cmd = cmd
         self.skipped = False
 
     def GetKeyCode(self) -> int:
         return self._key
+
+    def ShiftDown(self) -> bool:
+        return self._shift
+
+    def ControlDown(self) -> bool:
+        return self._control
+
+    def AltDown(self) -> bool:
+        return self._alt
+
+    def CmdDown(self) -> bool:
+        return self._cmd
 
     def Skip(self) -> None:
         self.skipped = True

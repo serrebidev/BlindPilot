@@ -105,6 +105,14 @@ jobs:
         # it from there.
         run: python tools/make_icon.py
 
+      - name: Record build metadata
+        # After the tests and static checks, so the generated module is
+        # never linted or tested as source, and before PyInstaller, which
+        # collects it into every platform's package through blindpilot_app.
+        # The commit is the checked-out HEAD: for a release that is the tag.
+        shell: bash
+        run: python tools/write_build_info.py
+
       - name: Build Windows application
         if: matrix.kind == 'windows'
         shell: pwsh
