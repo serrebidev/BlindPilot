@@ -72,6 +72,7 @@ from backend_workers import (
     worker_capabilities,
 )
 from backend_updates import BackendUpdateResult, BackendUpdateService, BackendUpdateState
+import claude_fable
 import claude_session
 import codex_browser
 from claude_session import _find_claude
@@ -423,7 +424,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.64.6"
+APP_VERSION = "0.65.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -700,6 +701,7 @@ class ModelOptions:
     # Claude Code's agents for the folder (Run as agent); None where the
     # backend has none to offer or they could not be read.
     agents: Optional[List["claude_session.Agent"]] = None
+    fable_in_plan: bool = False
 
 
 def _parse_model_aliases(text: str) -> List[str]:
@@ -911,6 +913,7 @@ def _probe_claude_models(cwd: Optional[str], binary: Optional[str]) -> ModelOpti
         error,
         labels=labels,
         agents=agents[0] if agents else None,
+        fable_in_plan=claude_session.fable_in_plan(binary, cwd),
     )
     if not problems:
         # Only a clean answer is worth reusing; a failed probe should be retried.
@@ -7219,7 +7222,7 @@ class SessionPanel(wx.Panel):
         # Bottom row: Send, Attach, then the Permission mode picker — one line.
         self.send_btn = wx.Button(self, label="Send")
         self.send_btn.SetName("Send")
-        self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_send())
+        self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
         self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
 
         # Steer sits right after Send in the tab order, so during a run you can
@@ -7732,6 +7735,11 @@ class SessionPanel(wx.Panel):
             return
         provider = normalize_backend(backend or self.selected_backend())
         self._remember_cli_model(options, provider)
+        if provider == BACKEND_CLAUDE and not (options.fable_in_plan or self.api_credits):
+            options = replace(
+                options,
+                models=[name for name in options.models if not claude_fable.is_fable(name)],
+            )
         dlg = ModelDialog(
             self,
             options,
@@ -8950,7 +8958,7 @@ class SessionPanel(wx.Panel):
         else:
             self._announce("Saved prompts could not be written. Sending anyway.")
         self.prompt.SetFocus()
-        self._on_send()
+        self.send_now()
 
     def response_text(self) -> str:
         """The answer text of the selected response, or of the newest one."""
@@ -9139,7 +9147,7 @@ class SessionPanel(wx.Panel):
                 # still works. A stray Enter can no longer send a half-typed
                 # message by accident.
                 if event.CmdDown() or event.ControlDown():
-                    self._on_send()
+                    self.send_now()
                     return
                 # Written, not skipped: the rich edit control inserts a vertical
                 # tab (\x0b) for Shift+Enter, which then went out in the message.
@@ -9150,7 +9158,7 @@ class SessionPanel(wx.Panel):
                 # tab (\x0b) for Shift+Enter, which then went out in the message.
                 self.prompt.WriteText("\n")
                 return
-            self._on_send()
+            self.send_now()
             return
         if key == wx.WXK_UP and (event.CmdDown() or event.AltDown()):
             # Deliberately a modifier, not a bare Up. Up used to enter the
@@ -9186,7 +9194,7 @@ class SessionPanel(wx.Panel):
 
     def _on_send_key(self, event: wx.KeyEvent) -> None:
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
-            self._on_send()
+            self.send_now()
             return
         event.Skip()
 
@@ -9659,7 +9667,7 @@ class SessionPanel(wx.Panel):
 
     def send_now(self) -> None:
         """Public entry point so the frame can fire a seeded side-chat prompt."""
-        self._on_send()
+        self._on_send(manual=True)
 
     def _queue_message(self, steering: bool = False) -> None:
         text = self.prompt.GetValue().strip()
@@ -9923,7 +9931,11 @@ class SessionPanel(wx.Panel):
         self._announce(f"{command}: {first}" if first else f"{command} finished")
 
     def _on_send(
-        self, worker_extra: Optional[dict] = None, import_context: Optional[str] = None
+        self,
+        worker_extra: Optional[dict] = None,
+        import_context: Optional[str] = None,
+        *,
+        manual: bool = False,
     ) -> None:
         # ``worker_extra`` carries per-turn arguments only some backends take —
         # compaction, at present. Ordinary sends pass nothing.
@@ -10072,6 +10084,29 @@ class SessionPanel(wx.Panel):
                 f"Starting a new {backend_label(selected_backend)} conversation in this tab"
             )
 
+        allow_fable_overage = False
+        if (
+            selected_backend == BACKEND_CLAUDE
+            and claude_fable.is_fable(self.model)
+            and not getattr(self, "api_credits", False)
+            and claude_fable.on_credits()
+        ):
+            if not manual:
+                self._announce(
+                    "Fable is using usage credits. Only a manually approved turn can be sent."
+                )
+                return
+            decision = wx.MessageBox(
+                "Fable is using Claude usage credits. Charge this turn to usage credits? "
+                "Choose No to keep your message and change models.",
+                "Use Claude usage credits?",
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+                self,
+            )
+            if decision != wx.YES:
+                return
+            allow_fable_overage = True
+
         send_text = self._build_send_text(prompt)
         if import_context is not None:
             send_text = f"{import_context}\n\nFresh instruction (authoritative):\n{send_text}"
@@ -10130,6 +10165,8 @@ class SessionPanel(wx.Panel):
             extra.update(self._opencode_worker_extra(outgoing_files))
         elif selected_backend == BACKEND_CLAUDE:
             extra.update(self._claude_worker_extra())
+            if allow_fable_overage:
+                extra["allow_fable_overage"] = True
         elif selected_backend == BACKEND_COMMANDCODE:
             extra["additional_dirs"] = getattr(self, "_commandcode_dirs", ())
             extra["auto_free_fallback"] = self.model == AUTO_MODEL
@@ -11332,6 +11369,18 @@ class SessionPanel(wx.Panel):
         self._earcons.stop_progress()
         self._hide_working()
         self._earcons.play_error()
+        if (
+            getattr(self._worker, "fable_prompt_unsent", False)
+            and self._turns
+            and not self.prompt.GetValue()
+            and not self._attachments
+        ):
+            unsent = self._turns[-1]
+            self.prompt.SetValue(unsent.prompt)
+            self.prompt.SetInsertionPointEnd()
+            self._attachments = list(unsent.attachments)
+            if self._rows and self._rows[-1].kind == "you":
+                self._rows.pop()
         if self._turns and not self._turns[-1].response:
             self._turns.pop()
         if self._stream_response is None and self._rows and self._rows[-1].kind == "you":

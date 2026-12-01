@@ -210,7 +210,7 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          sha256sum --check *.sha256
+          sha256sum --check ./*.sha256
 
       - name: Create the Forgejo release
         env:

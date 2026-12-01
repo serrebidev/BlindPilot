@@ -133,6 +133,21 @@ def agents_from_init(body: object) -> Optional[list[Agent]]:
     return agents
 
 
+def fable_in_plan(binary: str, cwd: Optional[str]) -> bool:
+    """Check the CLI's active billing identity without starting a turn."""
+    import api_credits
+    from agent_backends import claude_auth_status
+
+    if api_credits.subscription_charged_elsewhere(cwd=cwd or ""):
+        return False
+    info = claude_auth_status(binary, cwd)
+    return (
+        info.get("loggedIn") is True
+        and info.get("authMethod") == "claude.ai"
+        and str(info.get("subscriptionType", "")).strip().lower() in ("max", "ultra")
+    )
+
+
 def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
     """The agents Claude Code offers in `cwd`, without running a turn.
 

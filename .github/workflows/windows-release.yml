@@ -121,7 +121,7 @@ jobs:
           FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
         run: |
           set -euo pipefail
-          (cd artifacts && sha256sum --check *.sha256)
+          (cd artifacts && sha256sum --check ./*.sha256)
           api="https://git.serrebiradio.com/api/v1/repos/serrebi/BlindPilot"
           h="Authorization: token $FORGEJO_TOKEN"
           release="$(curl -sf -H "$h" "$api/releases/tags/$TAG")"

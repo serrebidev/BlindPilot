@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.65.0 - 2026-11-30
+
+Gate Claude Fable subscription turns by plan and stop when Claude Code reports usage credits without approval for that turn. Keep the latest weekly Fable allowance in Session Status. Packaged builds identify their commit and date in About and bug reports. Enter from Claude's read-only plan or permission text takes the safe default.
+
 ## v0.64.6 - 2026-11-30
 
 Remember the last focused child while BlindPilot is active. If Windows has cleared keyboard focus by the time deactivation arrives, the delayed restore can still return focus to the Agent prompt instead of leaving it on Attach (Forgejo #25, GitHub #157).

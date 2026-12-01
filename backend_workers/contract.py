@@ -60,6 +60,7 @@ class ClaudeOptions:
     fork_at: str = ""
     api_key: str = ""
     agent: str = ""
+    allow_fable_overage: bool = False
 
 
 _UNSET = object()

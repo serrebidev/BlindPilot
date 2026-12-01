@@ -1,3 +1,11 @@
+# BlindPilot 0.65.0
+
+**Claude Fable and usage credits.** Fable appears in the model list on verified Max and Ultra subscriptions and on tabs set to charge an Anthropic API key. When Claude Code reports that Fable has started using subscription usage credits, BlindPilot stops the turn. The request that crossed the limit may have been charged. Once BlindPilot knows credits are in use, each manual Send asks for approval for that turn. The latest reported weekly Fable allowance is available in Session Status.
+
+**Enter in Claude requests and plans.** While focus is in the read-only request, Enter chooses Deny. While focus is in the plan text, Enter chooses Keep Planning. Use Tab to reach the approval buttons.
+
+**Build details.** About and the bug report preview show the source commit and build date in packaged releases.
+
 # BlindPilot 0.64.6
 
 BlindPilot remembers the last focused control before Windows can clear focus during a window switch. This addresses a case where Alt+Tab back to BlindPilot could land on Attach even though you left the cursor in the Agent prompt.

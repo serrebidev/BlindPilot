@@ -94,7 +94,7 @@ class _PanelStub:
     def _focus_before(self) -> None:
         pass
 
-    def _on_send(self) -> None:
+    def send_now(self) -> None:
         self.sent = True
 
     def _try_paste_attachment(self) -> bool:

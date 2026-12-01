@@ -39,6 +39,7 @@ from agent_backends import (
     subagent_status,
 )
 import backend_pool
+import claude_fable
 import claude_session
 from claude_session import _find_claude
 import diagnostics
@@ -51,6 +52,25 @@ from task_list import CLAUDE_TASK_TOOLS
 
 # The tools Claude Code starts an agent with: Agent now, Task before it.
 _CLAUDE_AGENT_TOOLS = ("Agent", "Task")
+
+_FABLE_CREDIT_REQUIRED = (
+    "Fable is using usage credits. Use Send to approve a single turn, or change models."
+)
+
+
+def _reported_model(event: dict) -> str:
+    """Claude Code's main model, when this event identifies it."""
+    if event.get("parent_tool_use_id"):
+        return ""
+    subtype = event.get("subtype")
+    etype = event.get("type")
+    if etype == "system" and subtype in ("init", "model_fallback"):
+        return str(event.get("fallback_model" if subtype == "model_fallback" else "model") or "")
+    if etype == "stream_event":
+        inner = event.get("event")
+        event = inner if isinstance(inner, dict) and inner.get("type") == "message_start" else {}
+    message = event.get("message")
+    return str(message.get("model") or "") if isinstance(message, dict) else ""
 
 
 def _tool_result_text(content: object) -> str:
@@ -208,11 +228,15 @@ class ClaudeWorker(threading.Thread):
         fork_source: str = "",
         fork_at: str = "",
         agent: str = "",
+        allow_fable_overage: bool = False,
     ):
         super().__init__(daemon=True)
         # {"enabled", "name", "reattach"}: Remote Control as the tab wants it.
         self._remote_control = remote_control
         self._api_key = api_key
+        self._chosen_fable = claude_fable.is_fable(model)
+        self._allow_fable_overage = allow_fable_overage
+        self.fable_prompt_unsent = False
         self._turn_spend: dict[str, float] = {}
         self._limit_said = False
         # Epoch of the limit reset this turn was stopped by, when the CLI
@@ -661,6 +685,15 @@ class ClaudeWorker(threading.Thread):
         if binary is None:
             self._on_failed("Claude Code not installed. Install from claude.com/claude-code")
             return
+        if self._prompt is not None and self._chosen_fable and not self._api_key:
+            if not claude_session.fable_in_plan(binary, self._cwd):
+                self.fable_prompt_unsent = True
+                self._fail(
+                    "Fable requires a verified Claude Max or Ultra subscription, or API Credits."
+                )
+                return
+            if self._fable_credit_blocked():
+                return
 
         wants = claude_session.Wants(
             cwd=self._cwd,
@@ -756,6 +789,19 @@ class ClaudeWorker(threading.Thread):
         if report and enabled:
             report(body if isinstance(body, dict) else {})
 
+    def _fable_credit_blocked(self) -> bool:
+        if (
+            self._prompt is not None
+            and self._chosen_fable
+            and not self._api_key
+            and not self._allow_fable_overage
+            and claude_fable.on_credits()
+        ):
+            self.fable_prompt_unsent = True
+            self._fail(_FABLE_CREDIT_REQUIRED)
+            return True
+        return False
+
     def _read_turn(
         self, session: claude_session.ClaudeSession, events: "queue.Queue", mark: int
     ) -> None:
@@ -764,6 +810,8 @@ class ClaudeWorker(threading.Thread):
             # prompt now would start the very turn that was called off.
             return
         self._apply_remote_control(session)
+        if self._fable_credit_blocked():
+            return
         if self._prompt is not None and not session.send_user(self._prompt):
             self._fail("Could not send the prompt to Claude Code")
             return
@@ -792,6 +840,7 @@ class ClaudeWorker(threading.Thread):
         # event, so the stream's block index (which counts thinking and tool
         # blocks) is not needed and would not match the event's own.
         partial_live: dict[str, SentenceStreamer] = {}
+        on_fable = self._chosen_fable
 
         while True:
             timeout: Optional[float] = None
@@ -840,6 +889,16 @@ class ClaudeWorker(threading.Thread):
                 continue
 
             etype = event.get("type")
+            if not self._api_key:
+                model = _reported_model(event)
+                if model:
+                    on_fable = claude_fable.is_fable(model)
+                if on_fable and not self._chosen_fable:
+                    self._drop_process()
+                    self._fail(
+                        "Claude Code switched to Fable without your choosing it. The last request may have been charged."
+                    )
+                    return
 
             if etype == "control_request":
                 # Answered on this thread, so a question blocks reading the
@@ -887,6 +946,18 @@ class ClaudeWorker(threading.Thread):
 
             elif etype == "rate_limit_event":
                 info = event.get("rate_limit_info")
+                if (
+                    isinstance(info, dict)
+                    and on_fable
+                    and not self._api_key
+                    and claude_fable.remember(info)
+                    and not self._allow_fable_overage
+                ):
+                    self._drop_process()
+                    self._fail(
+                        "Stopped when Fable began using usage credits. The last request may have been charged."
+                    )
+                    return
                 if isinstance(info, dict) and info.get("status") == "rejected":
                     # Kept so the window can hold this turn until the limit
                     # resets instead of leaving it to be re-sent by hand.

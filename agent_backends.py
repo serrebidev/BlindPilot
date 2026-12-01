@@ -736,7 +736,9 @@ def _opencode_providers() -> list[str]:
     return providers
 
 
-def _probe_backend(binary: str, args: list[str], timeout: int) -> tuple[Optional[int], str]:
+def _probe_backend(
+    binary: str, args: list[str], timeout: int, *, cwd: Optional[str] = None
+) -> tuple[Optional[int], str]:
     """Run a short provider command. Returns (exit code, what it printed).
 
     The exit code is ``None`` when the command could not be run at all, which
@@ -745,6 +747,7 @@ def _probe_backend(binary: str, args: list[str], timeout: int) -> tuple[Optional
     try:
         proc = subprocess.run(
             [binary, *args],
+            cwd=cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -766,18 +769,29 @@ def _probe_backend(binary: str, args: list[str], timeout: int) -> tuple[Optional
     return proc.returncode, f"{stdout}\n{stderr}" if stdout and stderr else stdout or stderr
 
 
-def _claude_account_lines(code: Optional[int], text: str) -> list[str]:
-    """Read `claude auth status`, which answers in JSON."""
-    if code is None:
-        return ["Signed in: could not ask Claude Code"]
-    payload: object = None
+def _claude_auth_payload(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
         try:
             payload = json.loads(text[start : end + 1])
         except ValueError:
-            payload = None
-    if not isinstance(payload, dict):
+            return {}
+        if isinstance(payload, dict):
+            return payload
+    return {}
+
+
+def claude_auth_status(binary: str, cwd: Optional[str]) -> dict:
+    code, text = _probe_backend(binary, ["auth", "status"], 5, cwd=cwd)
+    return _claude_auth_payload(text) if code == 0 else {}
+
+
+def _claude_account_lines(code: Optional[int], text: str) -> list[str]:
+    """Read `claude auth status`, which answers in JSON."""
+    if code is None:
+        return ["Signed in: could not ask Claude Code"]
+    payload = _claude_auth_payload(text)
+    if not payload:
         # A future release that stops answering in JSON still has something to
         # say, and its own words are better than a shrug.
         return [f"Signed in: {'yes' if code == 0 else 'no'}"] + ([text] if text else [])
@@ -1089,6 +1103,21 @@ def _claude_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
                 )
             )
     return windows
+
+
+def _claude_usage_lines(binary: str, timeout: int) -> list[str]:
+    import claude_fable
+
+    windows = _claude_usage_windows(_claude_usage_payload(binary, timeout))
+    label = "Weekly Fable limit"
+    recent = claude_fable.weekly_window()
+    if recent is not None and not any(window.label == label for window in windows):
+        percent, resets = recent
+        windows.append(UsageWindow(label, percent, resets, 10080.0))
+    lines = _usage_lines(windows)
+    if claude_fable.on_credits():
+        lines.append("Fable turns are using Claude usage credits.")
+    return lines
 
 
 def _claude_usage_reply(stdout: "IO[str]", request_id: str) -> Optional[dict]:
@@ -6497,9 +6526,7 @@ ADAPTERS: dict[str, BackendAdapter] = {
         account_lines=lambda binary, timeout: _claude_account_lines(
             *_probe_backend(binary, ["auth", "status"], timeout)
         ),
-        usage_lines=lambda binary, timeout: _usage_lines(
-            _claude_usage_windows(_claude_usage_payload(binary, timeout))
-        ),
+        usage_lines=_claude_usage_lines,
     ),
     BACKEND_CODEX: BackendAdapter(
         auth_ok=_cli_signed_in(BACKEND_CODEX, ("login", "status")),

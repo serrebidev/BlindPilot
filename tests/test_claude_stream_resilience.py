@@ -114,7 +114,7 @@ class _FakeProc:
             self.returncode = 1
 
 
-def _drive(proc, on_activity=None, timeout=10.0, on_worker=None, prompt="hi"):
+def _drive(proc, on_activity=None, timeout=10.0, on_worker=None, prompt="hi", **options):
     """Run one worker turn over `proc`, off the main thread so a stall shows up.
 
     `on_worker` is handed the worker before it starts, so a test can stop the
@@ -154,6 +154,7 @@ def _drive(proc, on_activity=None, timeout=10.0, on_worker=None, prompt="hi"):
             on_complete=completed.append,
             on_failed=failures.append,
             on_done=lambda: None,
+            **options,
         )
         if on_worker is not None:
             on_worker(worker)
@@ -188,6 +189,64 @@ def _line(event) -> str:
 
 ANSWER = {"type": "assistant", "message": {"content": [{"type": "text", "text": "the answer"}]}}
 RESULT = {"type": "result"}
+
+
+def test_claude_stops_when_default_resolves_to_fable():
+    proc = _FakeProc(
+        iter(
+            map(
+                _line,
+                [
+                    {"type": "system", "subtype": "init", "model": "claude-fable-5-2"},
+                    ANSWER,
+                    RESULT,
+                ],
+            )
+        )
+    )
+    _activity, completed, failures, raised, finished = _drive(proc)
+    assert finished and not raised
+    assert not completed
+    assert "Fable" in failures[0]
+
+
+def test_claude_blocks_unverified_fable_before_writing_the_prompt(monkeypatch):
+    import claude_worker
+
+    monkeypatch.setattr(claude_worker.claude_session, "fable_in_plan", lambda *_: False)
+    proc = _FakeProc(iter(map(_line, [ANSWER, RESULT])))
+    _activity, completed, failures, raised, finished = _drive(proc, model="fable")
+    assert finished and not raised and not completed
+    assert not proc.stdin.written
+    assert "Max or Ultra" in failures[0]
+
+
+def test_claude_remembers_overage_and_requires_one_turn_consent(monkeypatch):
+    import claude_worker
+
+    monkeypatch.setattr(claude_worker.claude_session, "fable_in_plan", lambda *_: True)
+    monkeypatch.setattr(claude_worker.claude_fable, "_overage_until", None)
+    limit = {
+        "type": "rate_limit_event",
+        "rate_limit_info": {"isUsingOverage": True, "resetsAt": time.time() + 3600},
+    }
+    proc = _FakeProc(iter(map(_line, [limit, ANSWER, RESULT])))
+    _activity, completed, failures, raised, finished = _drive(proc, model="fable")
+    assert finished and not raised and not completed
+    assert "may have been charged" in failures[0]
+
+    proc = _FakeProc(iter(map(_line, [ANSWER, RESULT])))
+    _activity, completed, failures, raised, finished = _drive(proc, model="fable")
+    assert finished and not raised and not completed
+    assert not proc.stdin.written
+    assert "usage credits" in failures[0]
+
+    proc = _FakeProc(iter(map(_line, [limit, ANSWER, RESULT])))
+    _activity, completed, failures, raised, finished = _drive(
+        proc, model="fable", allow_fable_overage=True
+    )
+    assert finished and not raised and not failures
+    assert completed == ["the answer"]
 
 
 def test_a_chatty_child_never_fills_the_stderr_pipe():
