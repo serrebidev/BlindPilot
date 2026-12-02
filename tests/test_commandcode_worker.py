@@ -1475,8 +1475,12 @@ def test_a_stop_at_the_live_edge_waits_for_the_next_delta(worker_env):
 
 def _two_runs(monkeypatch, first, second, argv_log):
     """Two processes in order: the refused run, then the bare retry."""
+    previous_popen = subprocess.Popen
 
     def _launch(*args, **kwargs):
+        # The sound-cue thread shares Popen on macOS.
+        if args[0][0] == "afplay":
+            return previous_popen(*args, **kwargs)
         argv_log.append(args[0])
         return first if len(argv_log) == 1 else second
 
