@@ -17,6 +17,16 @@ A wake from sleep re-runs the restore too, with a longer settle, since a
 Modern Standby wake does not always deliver a fresh activation event.
 Focus changes can be recorded in the log (Preferences, off by default)
 so the next failure leaves a trace instead of a guess.
+
+The same log then caught a second failure, at send time rather than on
+switching windows: after sending, focus slid prompt, Attach, Slash, Send,
+Permission mode, one step a second, no keys pressed, and Ctrl+Enter in the
+prompt landed on Attach instead of sending. The app never disables the
+prompt or moves focus during a turn -- the slide arrives from outside the
+app's code -- so the fix defends focus instead: a move onto the bottom
+row during a run, with no Tab and no click behind it, goes back to the
+prompt; sending anchors focus on the prompt; a finished turn returns it
+there; and Ctrl+Enter sends from anywhere on the bottom row.
 """
 
 from __future__ import annotations
@@ -60,6 +70,15 @@ def _fake_prompt(page, taken: list[str]) -> None:
     # The test frame is never shown; on a real screen the prompt is.
     page.prompt.IsShownOnScreen = lambda: True
     page.prompt.SetFocus = lambda: taken.append("prompt")
+
+
+def _show_page(page) -> None:
+    """Let focus_prompt run: it checks the panel is on screen too.
+
+    Only after the frame's startup CallAfters have drained -- setting
+    this earlier lets them land on the prompt and pollute the record.
+    """
+    page.IsShownOnScreen = lambda: True
 
 
 def test_activation_restores_the_control_that_had_focus(monkeypatch, tmp_path):
@@ -422,3 +441,230 @@ def test_focus_changes_are_logged_only_when_the_setting_is_on(monkeypatch, caplo
     with caplog.at_level(logging.DEBUG, logger="blindpilot.focus"):
         blindpilot_app._log_focus("focus test line")
     assert "focus test line" not in caplog.text
+
+
+class _StubWorker:
+    """A worker that starts and stays alive, so a turn is in progress."""
+
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    def start(self) -> None:
+        pass
+
+    def is_alive(self) -> bool:
+        return True
+
+    def accepting_input(self) -> bool:
+        return False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+def _run_setup(monkeypatch, tmp_path, taken: list[str]):
+    """A frame with a run in progress and the prompt faked for focus."""
+    frame = _frame(monkeypatch, tmp_path)
+    frame.IsActive = lambda: True
+    page = frame.notebook.GetCurrentPage()
+    assert isinstance(page, blindpilot_app.SessionPanel)
+    _fake_prompt(page, taken)
+    page._worker = _StubWorker()
+    return frame, page
+
+
+def _slide(page, control) -> None:
+    """A focus landing with nothing behind it, as the log caught it."""
+    control.GetEventHandler().ProcessEvent(wx.ChildFocusEvent(control))
+
+
+def test_a_spontaneous_focus_move_during_a_run_returns_to_the_prompt(monkeypatch, tmp_path):
+    """The slide: focus lands on Attach mid-turn with no Tab and no click."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            _slide(page, page.attach_btn)
+
+            assert taken == ["prompt"]
+            # The slide is never remembered as the place to restore to.
+            assert frame._last_focused_child is not page.attach_btn
+        finally:
+            frame.Destroy()
+
+
+def test_a_focus_move_with_no_run_in_progress_is_left_alone(monkeypatch, tmp_path):
+    """Outside a run the guard does nothing: Tabbing around is normal."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            _fake_prompt(page, taken)
+            _slide(page, page.attach_btn)
+
+            assert taken == []
+            assert frame._last_focused_child is page.attach_btn
+        finally:
+            frame.Destroy()
+
+
+def test_a_tab_move_during_a_run_is_allowed(monkeypatch, tmp_path):
+    """A Tab the char hook routed is the user's own move, not a slide."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            frame._tab_routed_focus = True
+            _slide(page, page.attach_btn)
+
+            assert taken == []
+            assert frame._last_focused_child is page.attach_btn
+        finally:
+            frame.Destroy()
+
+
+def test_a_click_move_during_a_run_is_allowed(monkeypatch, tmp_path):
+    """A click is the user's own move too: the button is down as focus lands."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+
+            class _MouseDown:
+                def LeftIsDown(self) -> bool:
+                    return True
+
+                def RightIsDown(self) -> bool:
+                    return False
+
+            monkeypatch.setattr(wx, "GetMouseState", lambda: _MouseDown())
+            _slide(page, page.attach_btn)
+
+            assert taken == []
+            assert frame._last_focused_child is page.attach_btn
+        finally:
+            frame.Destroy()
+
+
+def test_routing_a_tab_marks_the_move_as_user_initiated(monkeypatch, tmp_path):
+    """Tab from the prompt routes through the hook and sets the flag."""
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(wx.WXK_TAB)
+            frame.GetEventHandler().ProcessEvent(event)
+
+            assert frame._tab_routed_focus is True
+        finally:
+            frame.Destroy()
+
+
+def test_sending_returns_focus_to_the_prompt(monkeypatch, tmp_path):
+    """Sending anchors focus on the prompt, however the send started."""
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            _show_page(page)
+            page.prompt.SetValue("hello")
+            monkeypatch.setattr(
+                blindpilot_app.backend_workers,
+                "create_worker",
+                lambda *_args, **_kwargs: _StubWorker(),
+            )
+            page.send_now()
+
+            assert taken == ["prompt"]
+            assert page.send_btn.IsEnabled() is False
+        finally:
+            frame.Destroy()
+
+
+def test_ctrl_enter_on_attach_sends_instead_of_opening_it(monkeypatch, tmp_path):
+    """Ctrl+Enter is the send key, even when focus has slid onto Attach."""
+    with _running_app() as app:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame.IsActive = lambda: True
+            app.ProcessPendingEvents()
+            page = frame.notebook.GetCurrentPage()
+            assert isinstance(page, blindpilot_app.SessionPanel)
+            taken: list[str] = []
+            _fake_prompt(page, taken)
+            _show_page(page)
+            page.prompt.SetValue("hello")
+            opened: list[str] = []
+            monkeypatch.setattr(page, "attach_files", lambda: opened.append("attach"))
+            monkeypatch.setattr(
+                blindpilot_app.backend_workers,
+                "create_worker",
+                lambda *_args, **_kwargs: _StubWorker(),
+            )
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.attach_btn))
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(wx.WXK_RETURN)
+            event.SetControlDown(True)
+            frame.GetEventHandler().ProcessEvent(event)
+
+            assert opened == []
+            assert page._worker is not None
+            assert page.send_btn.IsEnabled() is False
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_turn_end_returns_focus_to_the_prompt(monkeypatch, tmp_path):
+    """A finished turn returns focus from the bottom row to the prompt."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.mode_picker))
+            monkeypatch.setattr(blindpilot_app.SETTINGS, "notify_in_background", False)
+            page._on_worker_finished()
+
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_turn_end_leaves_focus_in_the_responses(monkeypatch, tmp_path):
+    """Reading the answer is not interrupted by the turn ending."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            responses = page._responses_ctrl()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: responses))
+            monkeypatch.setattr(blindpilot_app.SETTINGS, "notify_in_background", False)
+            page._on_worker_finished()
+
+            assert taken == []
+        finally:
+            frame.Destroy()

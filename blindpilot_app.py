@@ -434,7 +434,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.67.0"
+APP_VERSION = "0.68.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -7605,6 +7605,33 @@ class SessionPanel(wx.Panel):
 
         wx.CallLater(75, move)
 
+    def _bottom_row_controls(self) -> tuple[wx.Window, ...]:
+        """The controls in the row under the prompt, in tab order."""
+        return (
+            self.attach_btn,
+            self.slash_btn,
+            self.send_btn,
+            self.steer_btn,
+            self.stop_btn,
+            self.mode_picker,
+        )
+
+    def _focus_is_on_bottom_row(self) -> bool:
+        """Whether focus is on one of the bottom-row controls right now."""
+        if wx.GetApp() is None:
+            # No window exists yet, so focus cannot be on one of its controls.
+            return False
+        focused = wx.Window.FindFocus()
+        if focused is None:
+            return False
+        for control in self._bottom_row_controls():
+            node: Optional[wx.Window] = focused
+            while node is not None:
+                if node is control:
+                    return True
+                node = node.GetParent()
+        return False
+
     def _focus_row(self, index: int) -> None:
         if self._row_count() == 0:
             return
@@ -11187,6 +11214,11 @@ class SessionPanel(wx.Panel):
             extra["auto_route"] = self.model == AUTO_MODEL
             extra["auto_context_tokens"] = SessionPanel._known_context(self)[0] or None
         self._launch_turn(send_text, selected_backend, extra)
+        # The turn is running and the prompt is where the next message is
+        # typed, so focus goes back there however the send was started --
+        # from the Send button, say, whose disablement would otherwise hand
+        # focus on to whatever follows it in the row (issue #25).
+        self.focus_prompt()
 
     def _codex_conversation_account(self) -> object:
         """The Account this tab's Codex conversation is bound to, taking one if new.
@@ -12490,6 +12522,12 @@ class SessionPanel(wx.Panel):
             self.steer_btn.Disable()
         if self.stop_btn:
             self.stop_btn.Disable()
+        if self._focus_is_on_bottom_row():
+            # The run is over and focus is on a control that only mattered
+            # while it ran; the prompt is where the next message starts.
+            # Focus left in the responses is left alone -- the person may
+            # be reading the answer (issue #25).
+            self.focus_prompt()
         if self._turns and self._turns[-1].prompt == "" and not self._turns[-1].response:
             # A late turn appends a turn for its answer to land in. One woken
             # for a process that had already gone reads nothing, and a blank
@@ -15431,6 +15469,17 @@ def _log_focus(message: str) -> None:
     logging.getLogger("blindpilot.focus").debug(message)
 
 
+def _mouse_button_down() -> bool:
+    """Whether a mouse button is held right now.
+
+    A click moves focus while its button is still down, so a focus change
+    with a button down is the user's own click. A focus change with no
+    button down and no Tab behind it arrived on its own.
+    """
+    state = wx.GetMouseState()
+    return state.LeftIsDown() or state.RightIsDown()
+
+
 def _apply_focus_logging() -> None:
     """Let the focus log through even when the general level is INFO.
 
@@ -15522,6 +15571,10 @@ class MainFrame(wx.Frame):
         self._activation_focus_timer: Optional[wx.CallLater] = None
         self._activation_focus_target: Optional[wx.Window] = None
         self._activation_restore_pending: bool = False
+        # Set by the char hook when it routes a Tab that really moved focus,
+        # so the focus guard can tell a Tab apart from a move that arrived
+        # on its own. Consumed by the next child-focus event, whatever it is.
+        self._tab_routed_focus: bool = False
         self._activation_settle_attempts: int = 0
         self._activation_settle_max: int = _ACTIVATION_FOCUS_SETTLE_ATTEMPTS
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
@@ -16175,6 +16228,27 @@ class MainFrame(wx.Frame):
         return False
 
     def _on_agent_char_hook(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and (
+            event.ControlDown() or event.CmdDown()
+        ):
+            # Ctrl+Enter is the documented send key. From the prompt its own
+            # handler sends; from a bottom-row button the key would otherwise
+            # activate the button instead -- after a send-time focus slide
+            # that opened the Attach menu (issue #25). Route it to the send.
+            # Shift+Ctrl+Enter is save-and-send, owned by the prompt, so it
+            # is left alone here.
+            if not event.ShiftDown() and self._app_mode == APP_MODE_AGENT:
+                page = self.notebook.GetCurrentPage()
+                if isinstance(page, SessionPanel):
+                    focused = wx.Window.FindFocus()
+                    if focused is not None and any(
+                        self._focus_is_within(focused, control)
+                        for control in page._bottom_row_controls()
+                    ):
+                        page.send_now()
+                        return
+            event.Skip()
+            return
         if event.GetKeyCode() != wx.WXK_TAB:
             event.Skip()
             return
@@ -16187,6 +16261,7 @@ class MainFrame(wx.Frame):
             self._cycle_tab(-1 if event.ShiftDown() else +1)
             return
         if self._route_agent_tab(wx.Window.FindFocus(), event.ShiftDown()):
+            self._tab_routed_focus = True
             return
         event.Skip()
 
@@ -16386,10 +16461,39 @@ class MainFrame(wx.Frame):
         if self._activation_restore_pending or not self.IsActive():
             return
         focused = event.GetWindow()
-        if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
-            if focused is not self._last_focused_child:
-                _log_focus(f"focused {_focus_label(focused)} (remembered)")
-            self._last_focused_child = focused
+        if focused is None or focused is self or focused.GetTopLevelParent() is not self:
+            return
+        allowed, self._tab_routed_focus = self._tab_routed_focus, False
+        if self._focus_slid_during_run(focused) and not allowed and not _mouse_button_down():
+            # A turn is running and focus arrived on a bottom-row control
+            # with no Tab and no click behind it: the slide István's log
+            # caught (prompt, Attach, Slash, Send, Permission mode, one step
+            # a second, no keys pressed). The prompt is where the next
+            # message is typed, so it goes back there, and the slide is
+            # never remembered as the place to restore to (issue #25).
+            _log_focus(f"focus slid to {_focus_label(focused)} during a run; back to the prompt")
+            page = self.notebook.GetCurrentPage()
+            if isinstance(page, SessionPanel):
+                page.focus_prompt()
+            return
+        if focused is not self._last_focused_child:
+            _log_focus(f"focused {_focus_label(focused)} (remembered)")
+        self._last_focused_child = focused
+
+    def _focus_slid_during_run(self, focused: wx.Window) -> bool:
+        """Whether a focus landing is a slide rather than a destination.
+
+        Only the bottom row counts: the prompt, the responses, the tab strip
+        and the mode combo are places a person goes on purpose. A slide
+        lands on Attach, Slash, Send, Steer, Stop, or the permission picker
+        while a turn runs.
+        """
+        page = self.notebook.GetCurrentPage()
+        if not isinstance(page, SessionPanel) or not page._run_in_progress():
+            return False
+        return any(
+            self._focus_is_within(focused, control) for control in page._bottom_row_controls()
+        )
 
     def _on_power_suspending(self, event: wx.PowerEvent) -> None:
         """The machine is going to sleep; the remembered focus stays in memory."""

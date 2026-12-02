@@ -1,3 +1,9 @@
+# BlindPilot 0.68.0
+
+**Focus stays on the prompt while a turn runs.** After sending, focus slid away from the prompt by itself -- through Attach, Slash, Send, and Permission mode, one step a second, with no keys pressed -- and Ctrl+Enter in the prompt landed on Attach instead of sending, so a second Ctrl+Enter opened the Attach menu. The prompt was never disabled by the app, but nothing held focus there either, so whatever moved it won. Now a move onto the bottom row during a run, with no Tab and no click behind it, goes straight back to the prompt. Sending puts focus on the prompt, and a finished turn returns it there. Ctrl+Enter sends from anywhere on the bottom row, so it can no longer open Attach by accident.
+
+**The prompt stays editable during a turn.** Type or edit the next message while Claude is working; focus stays where you are typing.
+
 # BlindPilot 0.67.0
 
 In a Codex session, find MCP Servers, Plugins, Apps, Hooks, Import, Undo, and Approve a Denied Step under Conversation, Find and Browse, Codex Tools. `/plan` switches to Codex Plan mode and asks you what to do when Codex proposes a plan. Undo works on Codex conversations that use paginated history and leaves file changes in place. The Slash Command picker lists new commands for managing conversations, permissions, configuration, skills, memories, and usage.

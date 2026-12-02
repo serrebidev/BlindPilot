@@ -188,6 +188,12 @@ def panel_stub(base=None, **overrides):
     panel._search_term = ""
     panel._row_starts = []
     panel._refresh_list = lambda: None
+    # ----- focus: a stub panel has no window, so nothing is focused -----
+    # _on_send anchors focus on the prompt after starting a turn, and
+    # _on_worker_finished returns it there at turn end; both are no-ops
+    # here, where there is no window for focus to land on (issue #25).
+    panel.focus_prompt = lambda: None
+    panel._focus_is_on_bottom_row = lambda: False
     panel._row_count = lambda: len(panel._displayed)
     panel._selected_row = lambda: app.SessionPanel._selected_row(panel)
     panel._select_row = lambda index: app.SessionPanel._select_row(panel, index)

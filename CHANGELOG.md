@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.68.0 - 2026-12-02
+
+After sending, focus slid away from the prompt by itself -- prompt, Attach, Slash, Send, Permission mode, one step a second, no keys pressed -- and Ctrl+Enter in the prompt landed on Attach instead of sending (Forgejo #25, GitHub #157). The prompt was never disabled by the app, but nothing held focus there either. A move onto the bottom row during a run, with no Tab and no click behind it, now goes back to the prompt; sending anchors focus on the prompt; a finished turn returns it there; and Ctrl+Enter sends from anywhere on the bottom row. The prompt stays editable while a turn runs, so the next message can be typed during it.
+
 ## v0.67.0 - 2026-12-02
 
 Add Codex Plan mode, named permission profiles, MCP prompts and approvals, conversation undo and archiving, direct shell commands, and browsers for MCP servers, plugins, apps, hooks, and imports. Add Codex settings and usage commands, warnings, and conversation controls. Add Prompt History and a project file picker for all Agent backends.

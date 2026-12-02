@@ -43,6 +43,13 @@ class _Panel:
     def _hide_working(self):
         pass
 
+    def focus_prompt(self):
+        # No window exists here; the turn-end focus return is a no-op.
+        pass
+
+    def _focus_is_on_bottom_row(self):
+        return False
+
     def _settle_subagents(self):
         pass
 
