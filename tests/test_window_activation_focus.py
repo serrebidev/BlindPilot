@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import logging
 
+import pytest
 import wx
 
 import blindpilot_app
@@ -39,6 +40,7 @@ def _running_app():
     finally:
         if owns:
             app.ProcessPendingEvents()
+            wx.Yield()
 
 
 def _frame(monkeypatch, tmp_path):
@@ -341,6 +343,68 @@ def test_waking_from_sleep_re_runs_the_restore_with_a_longer_settle(monkeypatch,
 
             assert taken == ["prompt"]
             assert frame._activation_settle_max == blindpilot_app._ACTIVATION_FOCUS_RESUME_ATTEMPTS
+        finally:
+            frame.Destroy()
+
+
+@pytest.mark.parametrize("text_view", [False, True])
+def test_tab_from_either_responses_view_goes_to_the_prompt(monkeypatch, tmp_path, text_view):
+    monkeypatch.setattr(blindpilot_app.SETTINGS, "text_view", text_view)
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            page = frame.notebook.GetCurrentPage()
+            responses = page._responses_ctrl()
+            focused = responses
+
+            def focus_prompt():
+                nonlocal focused
+                focused = page.prompt
+
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: focused))
+            page.focus_prompt = focus_prompt
+
+            assert frame._route_agent_tab(responses, shift=False)
+            assert focused is page.prompt
+        finally:
+            frame.Destroy()
+
+
+def test_prompt_actions_follow_attach_slash_send_order(monkeypatch, tmp_path):
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            page = frame.notebook.GetCurrentPage()
+            expected = [page.prompt, page.attach_btn, page.slash_btn, page.send_btn]
+            assert [child for child in page.GetChildren() if child in expected] == expected
+
+            focused = []
+            for action in expected[1:]:
+                action.SetFocus = lambda action=action: focused.append(action)
+                page.focus_first_action()
+                action.Disable()
+            assert focused == expected[1:]
+        finally:
+            frame.Destroy()
+
+
+@pytest.mark.parametrize("text_view", [False, True])
+def test_focus_log_names_the_responses_control(monkeypatch, tmp_path, caplog, text_view):
+    monkeypatch.setattr(blindpilot_app.SETTINGS, "text_view", text_view)
+    monkeypatch.setattr(blindpilot_app.SETTINGS, "debug_focus", True)
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            page = frame.notebook.GetCurrentPage()
+            responses = page._responses_ctrl()
+            frame.IsActive = lambda: True
+            # A native control can notify its parent before the focus query updates.
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            with caplog.at_level(logging.DEBUG, logger="blindpilot.focus"):
+                responses.GetEventHandler().ProcessEvent(wx.ChildFocusEvent(responses))
+
+            assert f"focused {type(responses).__name__}(Responses) (remembered)" in caplog.messages
+            assert frame._last_focused_child is responses
         finally:
             frame.Destroy()
 

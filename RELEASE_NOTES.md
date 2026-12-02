@@ -1,3 +1,7 @@
+# BlindPilot 0.65.2
+
+**Tab from Responses to Prompt.** In Agent mode, press Tab once from either transcript view to return to Prompt. The next stops are Attach, Slash, and Send. When focus logging is enabled, both transcript views appear in the log as Responses. Thanks to István Tábor for the report.
+
 # BlindPilot 0.65.1
 
 **Focus after switching back, and after waking from sleep.** Switching back to BlindPilot could still land on the Attach button under JAWS, sometimes and not others, and after the computer woke from sleep. The focus restore now checks repeatedly for about a second instead of once, so a late screen-reader focus pass no longer wins by arriving after the check. Waking from sleep re-runs the restore too, with a longer check, because a Modern Standby wake does not always deliver a fresh activation event.

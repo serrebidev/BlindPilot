@@ -424,7 +424,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.65.1"
+APP_VERSION = "0.65.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -7224,14 +7224,21 @@ class SessionPanel(wx.Panel):
         char_h = self.prompt.GetCharHeight()
         self.prompt.SetMinSize(wx.Size(-1, char_h * 5 + self.FromDIP(PAD)))
 
-        # Bottom row: Send, Attach, then the Permission mode picker — one line.
+        # Create the buttons in Tab order so native traversal follows the row.
+        self.attach_btn = wx.Button(self, label="Attach")
+        self.attach_btn.SetName("Attach files")
+        self.attach_btn.Bind(wx.EVT_BUTTON, lambda _e: self.attach_files())
+
+        self.slash_btn = wx.Button(self, label="Slash…")
+        self.slash_btn.SetName("Slash command picker")
+        self.slash_btn.Bind(wx.EVT_BUTTON, lambda _e: self._pick_slash_command())
+
         self.send_btn = wx.Button(self, label="Send")
         self.send_btn.SetName("Send")
         self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
         self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
 
-        # Steer sits right after Send in the tab order, so during a run you can
-        # type a correction, press Tab once, and press it. Enabled only while a
+        # Steer sits right after Send in the tab order. Enabled only while a
         # run is actually listening.
         self.steer_btn = wx.Button(self, label="Steer")
         self.steer_btn.SetName("Steer the running task")
@@ -7240,7 +7247,7 @@ class SessionPanel(wx.Panel):
         self.steer_btn.Disable()
 
         # Stop follows Steer: the two things you can do to a run in progress sit
-        # together, one Tab apart from the prompt. Enabled only while one is.
+        # together. Enabled only while a run is in progress.
         self.stop_btn = wx.Button(self, label="Stop")
         self.stop_btn.SetName("Stop the running task")
         self.stop_btn.SetToolTip("Stop the task that is running now")
@@ -7252,14 +7259,6 @@ class SessionPanel(wx.Panel):
         self.working = wx.ActivityIndicator(self)
         self.working.Hide()
 
-        self.attach_btn = wx.Button(self, label="Attach")
-        self.attach_btn.SetName("Attach files")
-        self.attach_btn.Bind(wx.EVT_BUTTON, lambda _e: self.attach_files())
-
-        self.slash_btn = wx.Button(self, label="Slash…")
-        self.slash_btn.SetName("Slash command picker")
-        self.slash_btn.Bind(wx.EVT_BUTTON, lambda _e: self._pick_slash_command())
-
         mode_label = wx.StaticText(self, label="Permission mode:")
         self.mode_picker = wx.Choice(self, choices=_MODE_LABELS)
         self.mode_picker.SetName("Permission mode")
@@ -7269,15 +7268,15 @@ class SessionPanel(wx.Panel):
 
         pad = self.FromDIP(PAD)
         # Buttons that act on the same thing sit a control gap apart; the
-        # groups (run, message, mode) sit a dialog margin apart.
+        # groups (message, run, mode) sit a dialog margin apart.
         group_gap = self.FromDIP(PAD_DIALOG)
         bottom_row = wx.BoxSizer(wx.HORIZONTAL)
+        bottom_row.Add(self.attach_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
+        bottom_row.Add(self.slash_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(self.send_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.steer_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.stop_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(self.working, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
-        bottom_row.Add(self.attach_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
-        bottom_row.Add(self.slash_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(mode_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.mode_picker, 0, wx.ALIGN_CENTER_VERTICAL)
 
@@ -7410,11 +7409,11 @@ class SessionPanel(wx.Panel):
     def focus_last_control(self) -> None:
         for control in (
             self.mode_picker,
-            self.slash_btn,
-            self.attach_btn,
             self.stop_btn,
             self.steer_btn,
             self.send_btn,
+            self.slash_btn,
+            self.attach_btn,
             self.prompt,
             self._responses_ctrl(),
         ):
@@ -7425,11 +7424,11 @@ class SessionPanel(wx.Panel):
     def focus_first_action(self) -> None:
         """Focus the first available control after Prompt."""
         for control in (
+            self.attach_btn,
+            self.slash_btn,
             self.send_btn,
             self.steer_btn,
             self.stop_btn,
-            self.attach_btn,
-            self.slash_btn,
             self.mode_picker,
         ):
             if control.IsShown() and control.IsEnabled():
@@ -9148,7 +9147,7 @@ class SessionPanel(wx.Panel):
                 return
             if SETTINGS.send_with_ctrl_enter:
                 # Enter must not send: Ctrl+Enter sends, plain Enter and
-                # Shift+Enter insert a new line, and Tab to the Send button
+                # Shift+Enter insert a new line, and tabbing to the Send button
                 # still works. A stray Enter can no longer send a half-typed
                 # message by accident.
                 if event.CmdDown() or event.ControlDown():
@@ -14381,12 +14380,9 @@ def _focus_label(window: Optional[wx.Window]) -> str:
     if window is None:
         return "nothing"
     try:
-        name = window.GetName() or ""
-        label = ""
-        get_label = getattr(window, "GetLabel", None)
-        if callable(get_label):
-            label = get_label() or ""
-        detail = label or name
+        detail = window.GetName() or ""
+        if not isinstance(window, (wx.TextCtrl, wx.ListBox, wx.VListBox)):
+            detail = window.GetLabel() or detail
         return f"{type(window).__name__}({detail})" if detail else type(window).__name__
     except Exception:  # a logging helper must never raise
         return "<unknown>"
@@ -15128,8 +15124,9 @@ class MainFrame(wx.Frame):
             return self._moved_focus(focus, lambda: page.focus_first_control(past_subagents=True))
 
         responses = page._responses_ctrl()
-        if shift and self._focus_is_within(focus, responses):
-            return self._moved_focus(focus, page.focus_above_responses)
+        if self._focus_is_within(focus, responses):
+            move = page.focus_above_responses if shift else page.focus_prompt
+            return self._moved_focus(focus, move)
 
         if shift and page._row_count() == 0 and self._focus_is_within(focus, page.prompt):
             return self._moved_focus(focus, page.focus_above_responses)
@@ -15352,7 +15349,7 @@ class MainFrame(wx.Frame):
         event.Skip()
         if self._activation_restore_pending or not self.IsActive():
             return
-        focused = wx.Window.FindFocus()
+        focused = event.GetWindow()
         if focused is not None and focused is not self and focused.GetTopLevelParent() is self:
             if focused is not self._last_focused_child:
                 _log_focus(f"focused {_focus_label(focused)} (remembered)")

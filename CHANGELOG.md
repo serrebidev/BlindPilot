@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.65.2 - 2026-12-02
+
+Tab moves directly from either Agent transcript view to Prompt, then to Attach, Slash, and Send. The focus log identifies both transcript controls as Responses (GitHub #157).
+
 ## v0.65.1 - 2026-12-01
 
 Alt+Tab back to BlindPilot could still land focus on Attach under JAWS 2027, intermittently and after waking from sleep (Forgejo #25, GitHub #157). The settle now re-asserts focus repeatedly for about a second instead of checking once, and waking from sleep re-runs the restore with a longer settle. Preferences has a new "Record focus changes in the log" setting, off by default, so the next failure leaves a trace in blindpilot.log.
