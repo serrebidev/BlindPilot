@@ -30,6 +30,7 @@ SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -162,6 +163,76 @@ def commandcode_account_lines() -> list[str]:
         name = str(credentials.get("userName") or "").strip()
         return ["Signed in: yes"] + ([f"Account: {name}"] if name else [])
     return ["Signed in: no"]
+
+
+# --------------------------------------------------------------------------
+# Credit balance
+# --------------------------------------------------------------------------
+
+_API_URL = "https://api.commandcode.ai"
+
+
+def _api_get(path: str, key: str, timeout: int) -> Optional[dict]:
+    import urllib.request
+
+    from certificates import open_url
+
+    request = urllib.request.Request(
+        _API_URL + path,
+        headers={"Authorization": f"Bearer {key}", "User-Agent": "BlindPilot"},
+    )
+    try:
+        with open_url(request, timeout=max(1, min(timeout, 10))) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def commandcode_credits(timeout: int = 10) -> Optional[dict]:
+    """What the CLI's own interactive /usage reads (1.88.0), or None.
+
+    An organisation's credits are its own, so whoami is asked first for the
+    organisation the key belongs to, the way the CLI does. When that question
+    fails nothing is reported, rather than a personal balance in its place.
+    """
+    import urllib.parse
+
+    key = os.environ.get("COMMAND_CODE_API_KEY", "").strip()
+    key = key or str((commandcode_credentials() or {}).get("apiKey") or "").strip()
+    if not key:
+        return None
+    account = _api_get("/alpha/whoami", key, timeout)
+    if account is None:
+        return None
+    org = account.get("org")
+    org_id = org.get("id") if isinstance(org, dict) else None
+    query = "?" + urllib.parse.urlencode({"orgId": org_id}) if org_id else ""
+    payload = _api_get(f"/alpha/billing/credits{query}", key, timeout)
+    held = payload.get("credits") if payload else None
+    return held if isinstance(held, dict) else None
+
+
+def commandcode_balance_lines(timeout: int = 10) -> list[str]:
+    held = commandcode_credits(timeout)
+    if held is None:
+        return []
+    amounts = []
+    for field, word in (
+        ("monthlyCredits", "monthly"),
+        ("purchasedCredits", "purchased"),
+        ("freeCredits", "free"),
+    ):
+        value = agent_backends._as_number(held.get(field))
+        if value is not None:
+            # The CLI shows a debt as nothing left, and so does this.
+            amounts.append((max(0.0, value), word))
+    if not amounts:
+        return []
+    total = sum(amount for amount, _word in amounts)
+    parts = [f"${amount:,.2f} {word}" for amount, word in amounts if amount > 0]
+    detail = f" ({', '.join(parts)})" if len(parts) > 1 else ""
+    return [f"Credit balance: ${total:,.2f} left{detail}"]
 
 
 # --------------------------------------------------------------------------

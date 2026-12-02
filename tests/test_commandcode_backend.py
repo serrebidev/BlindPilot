@@ -432,8 +432,7 @@ def test_status_reports_the_account_and_version(home, monkeypatch):
 
 
 def test_usage_is_not_invented(home, monkeypatch):
-    # Command Code's usage lives behind the interactive /usage command and the
-    # billing site; the headless surface reports none, so nothing is said.
+    # Signed out, or with the billing endpoint unreachable, there is no figure.
     _wire(monkeypatch)
     assert agent_backends.backend_usage_lines(BACKEND_COMMANDCODE, "command-code") == []
 

@@ -27,6 +27,7 @@ import atexit
 import collections
 import datetime
 import difflib
+import hashlib
 import json
 import logging
 import os
@@ -870,9 +871,12 @@ def _opencode_account_lines() -> list[str]:
 #                the rate-limit headers it does read are used to decide a
 #                retry rather than kept anywhere that could be asked. So it
 #                reports nothing, rather than a number that would be a guess.
-#   Command Code nothing of its own either: usage is behind the interactive
-#                /usage command and the billing website, and the headless
-#                surface has no command that reports it.
+#   Command Code its credit balance, from the billing endpoint its own
+#                interactive /usage reads.
+#
+# The credit balance is said as a line starting `Credit balance`. A backend
+# that cannot report one says that too, and where to look: `backend_status`
+# adds that line, so nobody is left guessing whether it was read.
 #
 # What is metered is the account's business, not BlindPilot's. A plan may have
 # a five-hour window and no weekly one, a weekly window for one model and not
@@ -1105,10 +1109,54 @@ def _claude_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
     return windows
 
 
+def _money_words(minor: float, exponent: float, currency: object) -> str:
+    """An amount in a currency's minor units, as "$1.50" or "1.50 CAD"."""
+    places = max(0, min(int(exponent), 6))
+    amount = f"{minor / 10**places:,.{places}f}"
+    code = str(currency or "USD").strip().upper()
+    return f"${amount}" if code == "USD" else f"{amount} {code}"
+
+
+def _claude_balance_lines(payload: Optional[dict]) -> list[str]:
+    """The usage credits a Claude plan can spend past its limits."""
+    limits = payload.get("rate_limits") if isinstance(payload, dict) else None
+    if not isinstance(limits, dict):
+        return []
+    said: list[str] = []
+    spend = limits.get("spend")
+    balance = spend.get("balance") if isinstance(spend, dict) else None
+    if isinstance(balance, dict):
+        amount = _as_number(balance.get("amount_minor"))
+        exponent = _as_number(balance.get("exponent"))
+        if amount is not None:
+            said.append(
+                _money_words(amount, 2 if exponent is None else exponent, balance.get("currency"))
+                + " left"
+            )
+    extra = limits.get("extra_usage")
+    if isinstance(extra, dict):
+        if not said and extra.get("disabled_reason") == "out_of_credits":
+            said.append("out of usage credits")
+        used = _as_number(extra.get("used_credits"))
+        if extra.get("is_enabled") and used is not None:
+            places = _as_number(extra.get("decimal_places"))
+            places = 2 if places is None else places
+            currency = extra.get("currency")
+            words = f"{_money_words(used, places, currency)} used this month"
+            cap = _as_number(extra.get("monthly_limit"))
+            if cap is not None:
+                words += f" of a {_money_words(cap, places, currency)} limit"
+            said.append(words)
+        elif not said and extra.get("is_enabled") is False:
+            said.append("usage credits are off for this account")
+    return [f"Credit balance: {', '.join(said)}"] if said else []
+
+
 def _claude_usage_lines(binary: str, timeout: int) -> list[str]:
     import claude_fable
 
-    windows = _claude_usage_windows(_claude_usage_payload(binary, timeout))
+    payload = _claude_usage_payload(binary, timeout)
+    windows = _claude_usage_windows(payload)
     label = "Weekly Fable limit"
     recent = claude_fable.weekly_window()
     if recent is not None and not any(window.label == label for window in windows):
@@ -1117,7 +1165,7 @@ def _claude_usage_lines(binary: str, timeout: int) -> list[str]:
     lines = _usage_lines(windows)
     if claude_fable.on_credits():
         lines.append("Fable turns are using Claude usage credits.")
-    return lines
+    return [*lines, *_claude_balance_lines(payload)]
 
 
 def _claude_usage_reply(stdout: "IO[str]", request_id: str) -> Optional[dict]:
@@ -1350,7 +1398,8 @@ def _codex_usage_handshake(server: "CodexServer") -> bool:
                     "name": "blindpilot",
                     "title": "BlindPilot",
                     "version": _app_version(),
-                }
+                },
+                "capabilities": {"experimentalApi": True},
             },
         }
     )
@@ -1359,27 +1408,36 @@ def _codex_usage_handshake(server: "CodexServer") -> bool:
 
 def _codex_server_request(server: "CodexServer", timeout: int, method: str, params: dict) -> object:
     """Ask one app-server one question and wait for the reply."""
+    return _codex_server_answer(server, timeout, method, params)[0]
+
+
+def _codex_server_answer(
+    server: "CodexServer", timeout: int, method: str, params: dict
+) -> tuple[object, str]:
+    """One question's result, or None and why there is none."""
     inbox: queue.Queue[object] = queue.Queue()
     request_id = server.next_id()
     server.expect(request_id, inbox)
     try:
         if not server.send({"method": method, "id": request_id, "params": params}):
-            return None
+            return None, "Codex has closed"
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return None
+                return None, "Codex did not answer"
             try:
                 message = inbox.get(timeout=remaining)
             except queue.Empty:
-                return None
+                return None, "Codex did not answer"
             if not isinstance(message, dict):
-                # The server closed under the question.
-                return None
+                return None, "Codex has closed"
             if message.get("id") != request_id:
                 continue
-            return message.get("result")
+            error = message.get("error")
+            if isinstance(error, dict):
+                return None, str(error.get("message") or "Codex refused")
+            return message.get("result"), ""
     finally:
         server.unexpect([request_id])
 
@@ -1387,6 +1445,108 @@ def _codex_server_request(server: "CodexServer", timeout: int, method: str, para
 def _codex_rate_limits(server: "CodexServer", timeout: int) -> object:
     """Ask one app-server for the account's windows and wait for the reply."""
     return _codex_server_request(server, timeout, "account/rateLimits/read", {})
+
+
+def codex_conversation_call(
+    method: str, params: dict, account: Optional[PlanAccount], api_key: str = "", timeout: int = 15
+) -> tuple[object, str]:
+    """Ask the app-server one conversation runs on: (result, why not).
+
+    Background terminals and a running goal live in that process, so the one
+    already held is the only one worth asking; with none held, one is started,
+    which still reads and changes a goal saved with the conversation.
+    """
+    key = codex_credits_pool_key(api_key) if api_key else codex_pool_key(account)
+    shared = backend_pool.pool()
+    server: Optional[CodexServer] = None
+    with _CODEX_START_LOCK:
+        held = shared.take(key)
+        if held is not None:
+            shared.keep(key, held)
+            server = cast(CodexServer, held.handle)
+            server.borrow()
+    if server is not None:
+        try:
+            return _codex_server_answer(server, timeout, method, params)
+        finally:
+            server.give_back()
+    if method.startswith("thread/backgroundTerminals/"):
+        return {"data": []}, ""
+    try:
+        started = _start_codex_server(plan_account=account, api_key=api_key)
+    except OSError as exc:
+        return None, str(exc)
+    try:
+        if not _codex_usage_handshake(started):
+            return None, "Codex did not start"
+        return _codex_server_answer(started, timeout, method, params)
+    finally:
+        started.stop()
+
+
+def codex_speed_tiers(model: str, account: Optional[PlanAccount]) -> dict[str, str]:
+    """Each speed this model offers beyond Standard, by name, with its tier id."""
+    result, _error = codex_conversation_call("model/list", {}, account)
+    return _codex_speed_rows(result, model)
+
+
+def _codex_speed_rows(result: object, model: str) -> dict[str, str]:
+    """The tier ids by name in a `model/list` answer, for this model or the default."""
+    rows = result.get("data") if isinstance(result, dict) else None
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    chosen = next(
+        (row for row in rows if (model in (row.get("id"), row.get("model")) if model else False)),
+        None if model else next((row for row in rows if row.get("isDefault")), None),
+    )
+    tiers = chosen.get("serviceTiers") if chosen else None
+    return {
+        str(tier.get("name") or "").lower(): str(tier.get("id") or "")
+        for tier in (tiers if isinstance(tiers, list) else [])
+        if isinstance(tier, dict) and tier.get("name") and tier.get("id")
+    }
+
+
+_codex_skill_lists: dict[str, dict[str, tuple[str, str]]] = {}
+_CODEX_SKILL_MENTION = re.compile(r"(?<!\S)\$([\w:.-]+)")
+
+
+def _codex_skill_rows(result: object) -> dict[str, tuple[str, str]]:
+    """Enabled skills by name, with their description and path."""
+    data = result.get("data") if isinstance(result, dict) else None
+    found: dict[str, tuple[str, str]] = {}
+    for entry in data if isinstance(data, list) else []:
+        skills = entry.get("skills") if isinstance(entry, dict) else None
+        for skill in skills if isinstance(skills, list) else []:
+            if not isinstance(skill, dict) or skill.get("enabled") is not True:
+                continue
+            name, path = str(skill.get("name") or ""), str(skill.get("path") or "")
+            if not name or not path:
+                continue
+            face = skill.get("interface")
+            short = face.get("shortDescription") if isinstance(face, dict) else ""
+            text = short or skill.get("shortDescription") or skill.get("description") or ""
+            found.setdefault(name, (" ".join(str(text).split())[:120], path))
+    return found
+
+
+def codex_skills(cwd: Optional[str]) -> list[tuple[str, str]]:
+    """(name, description) for each skill Codex offers in this folder."""
+    params = {"cwds": [cwd], "forceReload": True} if cwd else {"forceReload": True}
+    result, _error = codex_conversation_call("skills/list", params, codex_plan_account())
+    found = _codex_skill_rows(result)
+    if found:
+        _codex_skill_lists[cwd or ""] = found
+    return [(name, text) for name, (text, _path) in found.items()]
+
+
+def codex_mentioned_skills(text: str, cwd: Optional[str]) -> tuple[tuple[str, str], ...]:
+    """The skills a message names as $name, from the list last read for this folder.
+
+    Codex resolves a name this has not read yet by itself, only more slowly.
+    """
+    known = _codex_skill_lists.get(cwd or "", {})
+    names = dict.fromkeys(_CODEX_SKILL_MENTION.findall(text))
+    return tuple((name, known[name][1]) for name in names if name in known)
 
 
 def _codex_call(binary: str, timeout: int, method: str, params: dict) -> object:
@@ -1496,10 +1656,94 @@ def _reset_or_granted(epoch: float) -> str:
     return when.strftime("%a %d %b %Y %H:%M")
 
 
+def _codex_balance_lines(result: object) -> list[str]:
+    """The credits a ChatGPT plan can spend past its limits.
+
+    The account's own snapshot carries them, and the per-limit map repeats
+    them. The balance arrives as a string.
+    """
+    if not isinstance(result, dict):
+        return []
+    by_limit = result.get("rateLimitsByLimitId")
+    groups = [result.get("rateLimits"), *(by_limit.values() if isinstance(by_limit, dict) else ())]
+    for group in groups:
+        extra = group.get("credits") if isinstance(group, dict) else None
+        if not isinstance(extra, dict):
+            continue
+        if extra.get("unlimited") is True:
+            return ["Credit balance: unlimited"]
+        try:
+            amount = float(str(extra.get("balance")))
+        except ValueError:
+            if extra.get("hasCredits") is False:
+                return ["Credit balance: no credits"]
+            continue
+        return [f"Credit balance: {amount:,.10g} credit{'' if amount == 1 else 's'} left"]
+    return []
+
+
 def _codex_usage_lines(binary: str, timeout: int) -> list[str]:
-    """Windows first, then the banked resets, from one `rateLimits/read`."""
+    """Windows, the banked resets, then the balance, from one `rateLimits/read`."""
     result = _codex_usage_result(binary, timeout)
-    return [*_usage_lines(_codex_usage_windows(result)), *_codex_banked_lines(result)]
+    return [
+        *_usage_lines(_codex_usage_windows(result)),
+        *_codex_banked_lines(result),
+        *_codex_balance_lines(result),
+        *(_codex_activity_lines(_codex_activity_result(binary, timeout)) if result else []),
+    ]
+
+
+def _codex_activity_result(binary: str, timeout: int) -> object:
+    """Ask Codex how many tokens this account has used, and on which days."""
+    return _codex_call(binary, timeout, "account/usage/read", {})
+
+
+def _codex_activity_lines(payload: object) -> list[str]:
+    """Spoken token-activity lines from an `account/usage/read` payload.
+
+    Anything the payload does not report -- a null summary field, a day with
+    no bucket -- is left out rather than spoken as zero.
+    """
+    if not isinstance(payload, dict):
+        return []
+    summary = payload.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    buckets: list[tuple[datetime.date, float]] = []
+    raw_buckets = payload.get("dailyUsageBuckets")
+    if isinstance(raw_buckets, list):
+        for row in raw_buckets:
+            if not isinstance(row, dict):
+                continue
+            tokens = _as_number(row.get("tokens"))
+            start = row.get("startDate")
+            if tokens is None or not isinstance(start, str):
+                continue
+            try:
+                day = datetime.date.fromisoformat(start.strip())
+            except ValueError:
+                continue
+            buckets.append((day, tokens))
+    today = datetime.date.today()
+    lines: list[str] = []
+    today_tokens = next((tokens for day, tokens in buckets if day == today), None)
+    if today_tokens is not None:
+        lines.append(f"Tokens today: {int(today_tokens):,}")
+    week = [tokens for day, tokens in buckets if today - datetime.timedelta(days=6) <= day <= today]
+    if week:
+        lines.append(f"Tokens, last 7 days: {int(sum(week)):,}")
+    lifetime = _as_number(summary.get("lifetimeTokens"))
+    if lifetime is not None:
+        lines.append(f"Tokens, lifetime: {int(lifetime):,}")
+    if buckets:
+        day, tokens = max(buckets, key=lambda item: item[1])
+        lines.append(f"Busiest day: {day.isoformat()}, {int(tokens):,} tokens")
+    else:
+        # No dated buckets: the summary's own peak is all that can be said.
+        peak = _as_number(summary.get("peakDailyTokens"))
+        if peak is not None:
+            lines.append(f"Busiest day: {int(peak):,} tokens")
+    return lines
 
 
 def codex_consume_banked_reset(
@@ -1628,7 +1872,7 @@ def _freebuff_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
     percent = used / granted * 100.0 if used is not None and granted > 0 else None
     return [
         UsageWindow(
-            "Credits",
+            "Credit balance",
             percent,
             _epoch_from_iso(payload.get("next_quota_reset")),
             _FREEBUFF_CYCLE_MINUTES,
@@ -1713,6 +1957,61 @@ def _hermes_pool_payload() -> Optional[dict]:
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def _hermes_usage_payload(binary: str, timeout: int) -> Optional[dict]:
+    """`hermes usage --json`: the account behind the provider Hermes is set to use."""
+    code, text = _probe_backend(binary, ["usage", "--json"], max(timeout, 30))
+    start = text.find("{")
+    if code != 0 or start < 0:
+        return None
+    try:
+        payload, _end = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _hermes_balance_lines(payload: Optional[dict]) -> list[str]:
+    """The money lines of that report: OpenRouter, Nous and Codex credits."""
+    details = payload.get("details") if isinstance(payload, dict) else None
+    if not isinstance(details, list):
+        return []
+    provider = str((payload or {}).get("provider") or "").strip()
+    name = f"Credit balance ({provider})" if provider else "Credit balance"
+    said = []
+    for detail in details:
+        text = str(detail).strip()
+        lowered = text.casefold()
+        if ":" in text and any(word in lowered for word in ("balance", "credits", "usable")):
+            said.append(text.removeprefix("Credits balance:").strip())
+    return [f"{name}: {', '.join(said)}"] if said else []
+
+
+def _hermes_usage_lines(binary: str, timeout: int) -> list[str]:
+    return [
+        *_usage_lines(_hermes_usage_windows(_hermes_pool_payload())),
+        *_hermes_balance_lines(_hermes_usage_payload(binary, timeout)),
+    ]
+
+
+# Where a person can look when the backend itself reports no balance.
+_BALANCE_PAGES = {
+    BACKEND_CLAUDE: "https://claude.ai/settings/usage",
+    BACKEND_CODEX: "https://chatgpt.com/settings/usage",
+    BACKEND_OPENCODE: "https://opencode.ai/console",
+    BACKEND_COMMANDCODE: "https://commandcode.ai/usage",
+    BACKEND_COPILOT: "https://github.com/settings/billing",
+}
+
+
+def _with_balance(backend: str, lines: list[str]) -> list[str]:
+    """Lines that always say something about the credit balance."""
+    if any(line.startswith("Credit balance") for line in lines):
+        return lines
+    page = _BALANCE_PAGES.get(backend)
+    where = f". See {page}" if page else ""
+    return [*lines, f"Credit balance: not reported by {backend_label(backend)}{where}"]
 
 
 def backend_usage_lines(backend: str, binary: str, timeout: int = 20) -> list[str]:
@@ -1830,8 +2129,10 @@ def backend_status(backend: str, timeout: int = 20) -> str:
         _code, version = _probe_backend(binary, ["--version"], min(timeout, 20))
         if version:
             lines.append(f"Version: {version.splitlines()[0].strip()}")
-    lines.extend(_adapter(backend).account_lines(binary, timeout))
-    lines.extend(backend_usage_lines(backend, binary, timeout))
+    account = _adapter(backend).account_lines(binary, timeout)
+    lines.extend(account)
+    usage = backend_usage_lines(backend, binary, timeout)
+    lines.extend(usage if "Signed in: no" in account else _with_balance(backend, usage))
     return "\n".join(lines)
 
 
@@ -2904,6 +3205,12 @@ def codex_pool_key(account: Optional[PlanAccount] = None) -> tuple:
     )
 
 
+def codex_credits_pool_key(key: str) -> tuple:
+    """The pool key for a process on API credits, without keeping the API key in it."""
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return backend_pool.pool_key(BACKEND_CODEX, account=f"api-credits-{digest}")
+
+
 class AccountDrop(NamedTuple):
     """What letting go of an Account's Held process did, in terms the caller says.
 
@@ -3891,6 +4198,9 @@ class _TurnWorker(threading.Thread):
         fork_source: str = "",
         fork_at: str = "",
         api_key: str = "",
+        service_tier: str = "",
+        skills: tuple[tuple[str, str], ...] = (),
+        request: Optional[tuple[str, dict]] = None,
     ) -> None:
         super().__init__(daemon=True)
         self._prompt = prompt
@@ -3921,6 +4231,11 @@ class _TurnWorker(threading.Thread):
         self._plan_account = plan_account
         # An OpenAI key the turn is charged to (api_credits); only Codex reads it.
         self._api_key = api_key
+        # Codex only: the speed tier, the skills the message names, and the
+        # request (a review, a goal) that starts the turn instead of a message.
+        self._service_tier = service_tier
+        self._skills = skills
+        self._request = request
         self._fork_source = fork_source
         self._fork_at = fork_at
         self._cancelled = False
@@ -4037,6 +4352,8 @@ def _codex_item_label(item: dict) -> str:
         return f"Searching the web: {item.get('query') or ''}".strip()
     if kind == "imageView":
         return f"Viewing {item.get('path') or 'image'}"
+    if kind == "enteredReviewMode":
+        return f"Reviewing {item.get('review') or 'changes'}"
     return ""
 
 
@@ -6502,6 +6819,24 @@ def _commandcode_account_lines() -> list[str]:
     return commandcode_account_lines()
 
 
+def _commandcode_usage_lines(timeout: int) -> list[str]:
+    from commandcode_backend import commandcode_balance_lines
+
+    return commandcode_balance_lines(timeout)
+
+
+def _antigravity_usage_lines(binary: str, timeout: int) -> list[str]:
+    from google_backend import antigravity_balance_lines
+
+    return antigravity_balance_lines(binary, timeout)
+
+
+def _copilot_usage_lines(binary: str, timeout: int) -> list[str]:
+    from copilot_backend import copilot_balance_lines
+
+    return copilot_balance_lines(binary, timeout)
+
+
 def _gemini_account_lines() -> list[str]:
     from google_backend import gemini_account_lines
 
@@ -6552,9 +6887,7 @@ ADAPTERS: dict[str, BackendAdapter] = {
     BACKEND_HERMES: BackendAdapter(
         auth_ok=_hermes_auth_ok,
         account_lines=lambda _binary, _timeout: _hermes_account_lines(),
-        usage_lines=lambda _binary, _timeout: _usage_lines(
-            _hermes_usage_windows(_hermes_pool_payload())
-        ),
+        usage_lines=_hermes_usage_lines,
     ),
     BACKEND_MUSE: BackendAdapter(
         auth_ok=lambda _timeout: _muse_signed_in_checked(),
@@ -6571,7 +6904,7 @@ ADAPTERS: dict[str, BackendAdapter] = {
     BACKEND_COMMANDCODE: BackendAdapter(
         auth_ok=_commandcode_auth_ok,
         account_lines=lambda _binary, _timeout: _commandcode_account_lines(),
-        usage_lines=lambda _binary, _timeout: [],
+        usage_lines=lambda _binary, timeout: _commandcode_usage_lines(timeout),
     ),
     BACKEND_GEMINI: BackendAdapter(
         auth_ok=_gemini_auth_ok,
@@ -6581,12 +6914,12 @@ ADAPTERS: dict[str, BackendAdapter] = {
     BACKEND_ANTIGRAVITY: BackendAdapter(
         auth_ok=_antigravity_auth_ok,
         account_lines=lambda _binary, _timeout: _antigravity_account_lines(),
-        usage_lines=lambda _binary, _timeout: [],
+        usage_lines=_antigravity_usage_lines,
     ),
     BACKEND_COPILOT: BackendAdapter(
         auth_ok=_copilot_auth_ok,
         account_lines=lambda _binary, _timeout: _copilot_account_lines(),
-        usage_lines=lambda _binary, _timeout: [],
+        usage_lines=_copilot_usage_lines,
     ),
 }
 

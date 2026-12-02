@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from connected_dialogs import (
+    _parse_codex_mcp_servers,
     _parse_copilot_mcp,
     _parse_mcp_servers,
     list_connected_tools,
@@ -77,3 +78,70 @@ def test_open_session_rows_flag_running():
 
     rows = open_session_rows(Frame())
     assert rows == [("Project", "abc", True)]
+
+
+def test_codex_toml_servers_parse_without_showing_secrets(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[mcp_servers.memory]\n"
+        'command = "npx"\n'
+        'args = ["-y", "server-memory"]\n'
+        "\n"
+        "[mcp_servers.memory.env]\n"
+        'API_KEY = "secret-env-value"\n'
+        "\n"
+        "[mcp_servers.remote]\n"
+        'url = "https://example.test/mcp"\n'
+        "\n"
+        "[mcp_servers.remote.http_headers]\n"
+        'Authorization = "secret-header-value"\n'
+        "\n"
+        "[mcp_servers.off]\n"
+        'command = "off-server"\n'
+        "enabled = false\n",
+        encoding="utf-8",
+    )
+    found = _parse_codex_mcp_servers(path, "test")
+    by_name = {server.name: server for server in found}
+    assert by_name["memory"].transport == "npx"
+    assert by_name["memory"].available is True
+    assert by_name["remote"].transport == "Remote (URL)"
+    assert by_name["off"].available is False
+    assert by_name["off"].note == "Turned off"
+    shown = " ".join(
+        f"{server.name} {server.source} {server.transport} {server.note}" for server in found
+    )
+    assert "secret-env-value" not in shown
+    assert "secret-header-value" not in shown
+
+
+def test_codex_toml_malformed_is_unavailable_not_fatal(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[mcp_servers\n", encoding="utf-8")
+    found = _parse_codex_mcp_servers(path, "test")
+    assert len(found) == 1
+    assert found[0].available is False
+    assert "not valid TOML" in found[0].note
+
+
+def test_list_connected_tools_reads_codex_global_and_project_configs(tmp_path, monkeypatch):
+    monkeypatch.setattr("connected_dialogs.Path.home", lambda: tmp_path)
+    codex_home = tmp_path / "codex-home"
+    codex_home.mkdir()
+    (codex_home / "config.toml").write_text(
+        '[mcp_servers.global]\ncommand = "global-server"\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    project = tmp_path / "proj"
+    (project / ".codex").mkdir(parents=True)
+    (project / ".codex" / "config.toml").write_text(
+        '[mcp_servers.local]\ncommand = "local-server"\nenabled = false\n', encoding="utf-8"
+    )
+    servers, _notes = list_connected_tools(str(project))
+    by_name = {server.name: server for server in servers}
+    assert by_name["global"].transport == "global-server"
+    assert "Codex:" in by_name["global"].source
+    # A turned-off server is still listed, saying so, not silently dropped.
+    assert by_name["local"].available is False
+    assert by_name["local"].note == "Turned off"
+    assert "Codex, this folder" in by_name["local"].source

@@ -844,11 +844,11 @@ def live_price_catalog(*, cancel_event: Optional[threading.Event] = None) -> dic
 # --------------------------------------------------------------------------
 # Usage state
 #
-# Command Code credits CANNOT be read headlessly: /usage is interactive-only
-# and the plan is not readable from disk. The only automatic signal is the
-# CLI's own limit exit codes, so when a turn hits one its reset window is
-# recorded here and paid models are withheld until it passes. Read the live
-# number with /usage in a session, or https://commandcode.ai/usage.
+# Routing does not read Command Code credits: no CLI command reports them.
+# The only automatic signal here is the CLI's own limit exit codes, so when a
+# turn hits one its reset window is recorded here and paid models are withheld
+# until it passes. Session Status reads the balance over the network, through
+# commandcode_backend.commandcode_credits.
 # --------------------------------------------------------------------------
 
 # The CLI's exit codes for a spent window, and how long paid models stay

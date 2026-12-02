@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.66.0 - 2026-12-02
+
+Ctrl+Tab focuses the new tab's prompt: where focus came from is read before the tab strip is synced, which moves it. Shift+Escape stops the running task.
+
+Codex goals (`thread/goal/*`, followed across the turns Codex starts itself, paused by Stop), reviews (`review/start`), side chats (`thread/fork` without a boundary), speed (`serviceTier`), skill input items, background terminals, token activity (`account/usage/read`), MCP servers from `config.toml` in Connected Tools, and ten slash commands over features BlindPilot already had. A goal or review puts the tab's permissions on the conversation with `thread/settings/update` first, and does not start if Codex refuses them.
+
+Session Status reports a credit balance for every backend. Codex (`rateLimits/read` credits) and Claude Code (`get_usage` usage credits) already returned one that was dropped; Command Code uses its billing endpoint, Copilot `account.getQuota`, Antigravity `agy -p /credits`, Hermes `hermes usage --json`, and FreeBuff its existing credit line, now labelled Credit balance. A signed-in backend that reports none says so.
+
 ## v0.65.2 - 2026-12-02
 
 Tab moves directly from either Agent transcript view to Prompt, then to Attach, Slash, and Send. The focus log identifies both transcript controls as Responses (GitHub #157).

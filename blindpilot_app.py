@@ -136,7 +136,11 @@ from agent_backends import (
     blindpilot_data_dir,
     migrate_macos_legacy_dirs,
     codex_model_options,
+    codex_conversation_call,
+    codex_mentioned_skills,
     codex_plan_account,
+    codex_skills,
+    codex_speed_tiers,
     save_codex_plan_account,
     compaction_request,
     discard_freebuff_prewarm,
@@ -424,7 +428,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.65.2"
+APP_VERSION = "0.66.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1163,6 +1167,13 @@ _LANG_EXT = {
     "Plain text": ".txt",
 }
 
+# The prompt /init sends, whichever backend's equivalent sends it: it asks
+# the agent to write the project instructions file BlindPilot's backends read.
+_AGENTS_INIT_PROMPT = (
+    "Inspect this project and create or update AGENTS.md with accurate "
+    "build, test, and coding instructions."
+)
+
 # Slash commands the user can pick from the slash-command picker. Commands
 # marked [BlindPilot] are handled by the frontend; the rest are provider-only.
 _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
@@ -1174,7 +1185,10 @@ _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/models", "Refresh and pick a model in a dialog [BlindPilot]"),
     ("/model [model-id]", "Switch straight to a model [BlindPilot]"),
     ("/resume", "Reopen a past conversation in a new tab [BlindPilot]"),
-    ("/status", "Show the backend, model, and account this tab uses [BlindPilot]"),
+    (
+        "/status",
+        "Show the backend, model, account, usage and credit balance [BlindPilot]",
+    ),
 ]
 
 _CLAUDE_SLASH_COMMANDS: list[tuple[str, str]] = [
@@ -1194,6 +1208,33 @@ _CLAUDE_SLASH_COMMANDS: list[tuple[str, str]] = [
 # always there, because that one is BlindPilot's.
 _OPENCODE_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/connect", "Connect a provider to opencode, or disconnect one [BlindPilot]"),
+]
+
+# Codex's own terminal commands never reach its app-server, so BlindPilot
+# runs each of these with the request behind it. Skills are added as $name.
+_CODEX_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/diff", "Open Changed Files [BlindPilot]"),
+    ("/copy", "Copy the last response [BlindPilot]"),
+    ("/export", "Export this conversation to a file [BlindPilot]"),
+    ("/mcp", "List connected tools (MCP servers) [BlindPilot]"),
+    ("/permissions", "Show the permission mode [BlindPilot]"),
+    ("/permissions [mode]", "Set the permission mode [BlindPilot]"),
+    ("/plan [task]", "Enter plan mode, optionally sending a planning task [BlindPilot]"),
+    ("/rename [name]", "Rename this conversation [BlindPilot]"),
+    ("/init", "Ask the agent to create project instructions [BlindPilot]"),
+    ("/recap", "Ask for a short summary of this conversation so far [BlindPilot]"),
+    ("/fork", "Branch this conversation from the newest message [BlindPilot]"),
+    ("/fast", "Turn the model's Fast speed on or off; it uses more allowance [BlindPilot]"),
+    ("/goal [objective]", "Set a goal Codex keeps working on until it is done [BlindPilot]"),
+    ("/goal", "Say this conversation's goal, its status and what it has used [BlindPilot]"),
+    ("/goal pause", "Pause the goal after the current step [BlindPilot]"),
+    ("/goal resume", "Resume a paused goal [BlindPilot]"),
+    ("/goal clear", "Remove the goal [BlindPilot]"),
+    ("/ps", "List Codex's background terminals and stop one [BlindPilot]"),
+    ("/review [instructions]", "Have Codex review changes, a branch or a commit [BlindPilot]"),
+    ("/side [message]", "Ask in a copy of this conversation while this one goes on [BlindPilot]"),
+    ("/stop", "Stop all of Codex's background terminals [BlindPilot]"),
+    ("/ultrafast", "Turn the model's Ultrafast speed on or off, where offered [BlindPilot]"),
 ]
 
 _FREEBUFF_SLASH_COMMANDS: list[tuple[str, str]] = [
@@ -1337,12 +1378,16 @@ def _static_slash_commands_for_backend(backend: str) -> list[tuple[str, str]]:
     backend = normalize_backend(backend)
     if backend == BACKEND_CLAUDE:
         commands.extend(_CLAUDE_SLASH_COMMANDS)
+    elif backend == BACKEND_CODEX:
+        commands.extend(_CODEX_SLASH_COMMANDS)
     elif backend == BACKEND_FREEBUFF:
         commands.extend(_FREEBUFF_SLASH_COMMANDS)
     elif backend == BACKEND_HERMES:
         commands.extend(_HERMES_SLASH_COMMANDS)
     elif backend == BACKEND_OPENCODE:
         commands.extend(_OPENCODE_SLASH_COMMANDS)
+    elif backend == BACKEND_CODEX:
+        commands.extend(_CODEX_SLASH_COMMANDS)
     elif backend == BACKEND_COMMANDCODE:
         commands.extend(_COMMANDCODE_SLASH_COMMANDS)
     return commands
@@ -1387,6 +1432,11 @@ def _slash_commands_for_backend(backend: str, cwd: Optional[str] = None) -> list
             commands = [c for c in commands if c[0] not in kept]
             have = {name.split()[0].lower() for name, _ in commands}
             commands.extend(c for c in live if c[0].lower() not in have)
+    elif backend == BACKEND_CODEX:
+        commands.extend(
+            (f"${name}", description or f"Use Codex's {name} skill")
+            for name, description in codex_skills(cwd)
+        )
     elif backend == BACKEND_MUSE:
         # Whatever this directory's Muse offers: its bundled, user, and
         # project skills, invoked the way the TUI invokes them. A skill the
@@ -6994,6 +7044,35 @@ class SavedPromptsDialog(wx.Dialog):
         event.Skip()
 
 
+# What each Codex speed tier is called; the ids come from the model catalog.
+_CODEX_TIER_LABELS = {"default": "Standard", "priority": "Fast"}
+
+
+def _codex_goal_of(result: object) -> dict:
+    goal = result.get("goal") if isinstance(result, dict) else None
+    return goal if isinstance(goal, dict) else {}
+
+
+def _codex_goal_line(goal: dict) -> str:
+    """A goal read aloud: its status, objective, and what it has used."""
+    if not goal.get("objective"):
+        return "No goal is set. Type /goal and what Codex should keep working on"
+    status = {
+        "active": "active",
+        "paused": "paused",
+        "blocked": "blocked, waiting for you",
+        "usageLimited": "stopped at a usage limit",
+        "budgetLimited": "stopped at its token budget",
+        "complete": "complete",
+    }.get(str(goal.get("status")), str(goal.get("status") or "unknown"))
+    minutes = int(goal.get("timeUsedSeconds") or 0) // 60
+    tokens = int(goal.get("tokensUsed") or 0)
+    return (
+        f"Goal {status}: {str(goal['objective']).rstrip('.')}. "
+        f"{tokens:,} tokens and {minutes} minute{'' if minutes == 1 else 's'} used"
+    )
+
+
 class SessionPanel(wx.Panel):
     """One conversation tab. Owns its session_id, rows, and worker.
 
@@ -8053,6 +8132,11 @@ class SessionPanel(wx.Panel):
             # than as a deliberate one.
             f"Folder: {self.cwd or 'chosen by the Hermes running this session'}",
             f"Conversation: {conversation}",
+            *(
+                [f"Speed: {_CODEX_TIER_LABELS.get(tier, tier)}"]
+                if backend == BACKEND_CODEX and (tier := getattr(self, "_codex_tier", ""))
+                else []
+            ),
             _context_line(*SessionPanel._known_context(self)),
         ]
 
@@ -8753,6 +8837,10 @@ class SessionPanel(wx.Panel):
             discard_freebuff_prewarm()
             prewarm_freebuff(self.cwd, None, model)
         effort_changed = self.selected_backend() == BACKEND_HERMES and effort != self.effort
+        if model != self.model and getattr(self, "_codex_tier", "") not in ("", "default"):
+            # The next model may not offer the speed, and it costs more.
+            self._codex_tier = "default"
+            self._announce("Codex speed is back to Standard for the new model")
         self.model = model
         self.effort = effort
         self._auto_route = ""
@@ -9730,6 +9818,138 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue(draft)
             self._attachments = draft_files
 
+    def _codex_command(self, raw: str) -> bool:
+        """Dispatch Codex equivalents without sending terminal commands as prompts.
+
+        Codex is driven through its app-server, which never parses the
+        terminal's slash commands: typed into the prompt they would go to
+        the model as plain text. The ones BlindPilot can do itself are done
+        here, in _commandcode_command's style. True means handled; False
+        means _on_send carries on with the prompt's current value, which
+        this method may have replaced (for /init, /recap and /plan <task>).
+        """
+        if not raw.startswith("/"):
+            return False
+        parts = raw.split(maxsplit=1)
+        name, argument = parts[0].lower(), parts[1].strip() if len(parts) > 1 else ""
+        if name in {
+            "/btw",
+            "/clear",
+            "/new",
+            "/compact",
+            "/exit",
+            "/model",
+            "/models",
+            "/resume",
+            "/status",
+            "/usage",
+            "/connect",
+        }:
+            # BlindPilot's own commands, handled further down _on_send.
+            return False
+        if name == "/diff" and not argument:
+            self.open_changed_files()
+        elif name == "/export" and not argument:
+            self.export_conversation()
+        elif name == "/mcp" and not argument:
+            callback = getattr(wx.GetTopLevelParent(self), "_connected_tools_active", None)
+            if callable(callback):
+                wx.CallAfter(callback)
+            else:
+                self._announce("Error: Connected Tools is not available here")
+        elif name == "/copy" and not argument:
+            response = next((turn.response for turn in reversed(self._turns) if turn.response), "")
+            self._announce(
+                "Last response copied"
+                if response and _copy_to_clipboard(response)
+                else "Error: No response to copy or clipboard unavailable"
+            )
+        elif name == "/permissions":
+            # The same names Command Code's /mode accepts.
+            modes = {
+                "standard": "default",
+                "default": "default",
+                "auto-accept": "acceptEdits",
+                "plan": "plan",
+                "dont-ask": "dontAsk",
+                "auto": "auto",
+                "yolo": "bypassPermissions",
+            }
+            if not argument:
+                self._announce(f"Permission mode: {_MODE_LABEL_BY_VALUE.get(self.mode, self.mode)}")
+            elif argument.lower() in modes:
+                self._set_mode(modes[argument.lower()])
+            else:
+                self._announce(f"Error: Choose a mode: {', '.join(modes)}")
+                return True
+        elif name == "/plan":
+            self._set_mode("plan")
+            if argument:
+                self.prompt.SetValue(f"Plan this task without changing files:\n{argument}")
+                return False
+        elif name == "/rename":
+            if not argument:
+                title = getattr(self, "tab_title", "") or "not named yet"
+                self._announce(f"Conversation name: {title}")
+            else:
+                # The name Recent Conversations lists it under, saved as its
+                # own Rename saves one.
+                if self._session_id:
+                    cfg = _load_config()
+                    names = cfg.get("conversation_names")
+                    names = dict(names) if isinstance(names, dict) else {}
+                    names[f"{BACKEND_CODEX}:{self._session_id}"] = argument
+                    cfg["conversation_names"] = names
+                    if not _save_config(cfg):
+                        self._announce(_SAVE_FAILED)
+                        return True
+                self._session_title = argument
+                on_title = getattr(self, "_on_title", None)
+                if callable(on_title):
+                    on_title(self, argument)
+                else:
+                    self.tab_title = argument
+                self._announce(f"Renamed to {argument}")
+        elif name == "/init" and not argument:
+            self.prompt.SetValue(_AGENTS_INIT_PROMPT)
+            return False
+        elif name == "/recap" and not argument:
+            self.prompt.SetValue(
+                "Summarise this conversation so far in a few short lines: what was "
+                "asked, what was done, and what is still outstanding. Do not use "
+                "any tools and do not change any files."
+            )
+            return False
+        elif name == "/fork" and not argument:
+            turns = [turn for turn in self._turns if turn.response]
+            rows = []
+            if turns:
+                number = turns[-1].response_number
+                rows = [row for row in getattr(self, "_rows", []) if row.response_number == number]
+            row = next((row for row in rows if row.kind == "header"), None) or (
+                rows[-1] if rows else None
+            )
+            callback = (
+                getattr(wx.GetTopLevelParent(self), "_recover_agent_response", None)
+                if row is not None
+                else None
+            )
+            if row is None:
+                self._announce("Error: Nothing to fork yet")
+            elif callable(callback):
+                # Branch from Here, at the newest message: the frame owns the
+                # flow, as it does from the row menu.
+                wx.CallAfter(callback, self, row, False)
+            else:
+                self._announce("Error: Branch from Here is not available here")
+        elif name in ("/diff", "/export", "/mcp", "/copy", "/init", "/recap", "/fork"):
+            self._announce(f"Usage: {name} takes no arguments")
+            return True
+        else:
+            return False
+        self.prompt.SetValue("")
+        return True
+
     def _commandcode_command(self, raw: str) -> bool:
         """Dispatch Command Code equivalents without sending terminal commands as prompts."""
         if not raw.startswith("/"):
@@ -9849,7 +10069,7 @@ class SessionPanel(wx.Panel):
                 wx.CallAfter(callback)
         elif name in ("/init", "/review", "/pr-comments"):
             prompts = {
-                "/init": "Inspect this project and create or update AGENTS.md with accurate build, test, and coding instructions.",
+                "/init": _AGENTS_INIT_PROMPT,
                 "/review": "Review the current changes for bugs and regressions. Report findings with file references; do not change files.",
                 "/pr-comments": "Fetch and summarize the review comments for the pull request associated with this branch. Do not post replies or change files.",
             }
@@ -9897,6 +10117,266 @@ class SessionPanel(wx.Panel):
             return True
         self.prompt.SetValue("")
         return True
+
+    def _codex_task_command(self, raw: str) -> bool:
+        """Run a Codex command through the app-server request behind it.
+
+        True when it was one; the prompt keeps its text if it could not start.
+        """
+        name, _space, argument = raw.partition(" ")
+        name, argument = name.lower(), argument.strip()
+        if name in ("/fast", "/ultrafast") and not argument:
+            self._toggle_codex_speed(name[1:])
+        elif name == "/goal":
+            return self._codex_goal(argument)
+        elif name == "/review":
+            return self.open_codex_review(argument)
+        elif name == "/side":
+            if not self._session_id:
+                self._announce("Error: There is no conversation to copy yet. Use /btw instead")
+                return True
+            opener = getattr(wx.GetTopLevelParent(self), "_open_codex_side_chat", None)
+            if callable(opener):
+                self.prompt.SetValue("")
+                opener(self, argument)
+            return True
+        elif name == "/ps" and not argument:
+            self.open_background_terminals()
+        elif name == "/stop" and not argument:
+            self._codex_ask(
+                "thread/backgroundTerminals/clean",
+                {},
+                lambda _result: self._announce("Codex's background terminals are stopped"),
+            )
+        else:
+            return False
+        self.prompt.SetValue("")
+        return True
+
+    def _codex_ask(self, method: str, params: dict, done: Callable[[object], None]) -> None:
+        """Ask Codex about this conversation on a worker; errors are announced."""
+        thread_id = self._session_id
+        if not thread_id:
+            self._announce("Error: There is no Codex conversation here yet")
+            return
+        account = cast(Optional[PlanAccount], self._codex_conversation_account())
+        on_credits = getattr(self, "api_credits", False)
+
+        def work() -> None:
+            key = ""
+            if on_credits:
+                import api_credits
+
+                key = api_credits.get_key("codex")
+            result, error = codex_conversation_call(
+                method, {"threadId": thread_id, **params}, account, key
+            )
+            _call_after_alive(answered, result, error)
+
+        def answered(result: object, error: str) -> None:
+            if not self or self._session_id != thread_id:
+                return
+            if error:
+                self._announce(f"Error: {error}")
+            else:
+                done(result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_codex_request(self, text: str, method: str, params: dict) -> None:
+        """Start a turn with a request of its own rather than a message.
+
+        From the menu, a draft in the prompt and its files stay for later.
+        """
+        draft, draft_files = self.prompt.GetValue(), self._attachments
+        self.prompt.SetValue(text)
+        self._attachments = []
+        self._on_send(worker_extra={"request": (method, params)}, manual=True)
+        self._attachments = draft_files
+        typed = draft.strip().lower().startswith(("/goal", "/review"))
+        if not typed or self._worker is None:
+            self.prompt.SetValue(draft)
+
+    def _toggle_codex_speed(self, speed: str) -> None:
+        """/fast and /ultrafast: on for this tab, or back to Standard."""
+        label = speed.capitalize()
+        current = getattr(self, "_codex_tier", "")
+        if current and _CODEX_TIER_LABELS.get(current) == label:
+            self._codex_tier = "default"
+            self._announce("Standard speed, from the next message")
+            return
+        self._announce(f"Checking {label} speed")
+        model = self.model
+        account = cast(Optional[PlanAccount], self._codex_conversation_account())
+
+        def work() -> None:
+            tiers = codex_speed_tiers(model, account)
+            _call_after_alive(done, tiers.get(speed, ""))
+
+        def done(tier: str) -> None:
+            if not self or model != self.model:
+                return
+            if not tier:
+                self._announce(f"Error: This model or account offers no {label} speed")
+                return
+            _CODEX_TIER_LABELS[tier] = label
+            self._codex_tier = tier
+            self._announce(f"{label} speed on, from the next message. It uses more allowance")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_codex_goal(self) -> None:
+        """Set Codex Goal (menu): type an objective, or edit the one there is."""
+        if not self._codex_only("Goals"):
+            return
+
+        def ask(current: str = "") -> None:
+            if self._run_in_progress():
+                self._announce("Error: Wait for the running task to finish, then set the goal")
+                return
+            with wx.TextEntryDialog(
+                self,
+                "What should Codex keep working on until it is done? Say how to tell it is done:",
+                "Codex Goal",
+                current,
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK or not dialog.GetValue().strip():
+                    self.prompt.SetFocus()
+                    return
+                objective = dialog.GetValue().strip()
+            self._codex_goal(objective)
+
+        if not self._session_id:
+            ask()
+            return
+        self._codex_ask(
+            "thread/goal/get",
+            {},
+            lambda result: ask(str(_codex_goal_of(result).get("objective") or "")),
+        )
+
+    def _codex_goal(self, argument: str) -> bool:
+        """/goal: say, set, edit, pause, resume or clear this conversation's goal."""
+        action = argument.lower()
+        if action in ("", "pause", "clear"):
+            self.prompt.SetValue("")
+            method = {"": "get", "pause": "set", "clear": "clear"}[action]
+            said = {"pause": "Goal paused after this step", "clear": "Goal cleared"}
+
+            def done(result: object) -> None:
+                self._announce(said.get(action) or _codex_goal_line(_codex_goal_of(result)))
+
+            params = {"status": "paused"} if action == "pause" else {}
+            self._codex_ask(f"thread/goal/{method}", params, done)
+            return True
+        if self._run_in_progress():
+            self._announce("Error: Wait for the running task to finish, then start the goal")
+            return True
+        if action == "resume":
+            if not self._session_id:
+                self._announce("Error: There is no Codex conversation here yet")
+                return True
+            self._start_codex_request("Resume the goal", "thread/goal/set", {"status": "active"})
+            return True
+        objective = argument[5:].strip() if action.startswith("edit ") else argument
+        if action == "edit":
+            self.prompt.SetValue("")
+            self.open_codex_goal()
+            return True
+        if len(objective) > 4000:
+            self._announce(
+                "Error: A goal can be at most 4,000 characters. "
+                "Put the details in a file and name the file in the goal"
+            )
+            return True
+        self._start_codex_request(
+            f"Goal: {objective}",
+            "thread/goal/set",
+            {"objective": objective, "status": "active"},
+        )
+        return True
+
+    def open_codex_review(self, instructions: str = "") -> bool:
+        """/review: pick what Codex reviews, or review by these instructions."""
+        if not self._codex_only("Reviews"):
+            return True
+        if self._run_in_progress():
+            self._announce("Error: Wait for the running task to finish, then start the review")
+            return True
+        if not self.cwd:
+            self._announce("Error: This session has no folder to review")
+            return True
+        target: dict = {"type": "custom", "instructions": instructions}
+        said = f"Review: {instructions}"
+        if not instructions:
+            choices = [
+                "Uncommitted changes",
+                "Changes against a base branch",
+                "One commit",
+                "Custom instructions",
+            ]
+            with wx.SingleChoiceDialog(
+                self, "What should Codex review?", "Review Changes", choices
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    self.prompt.SetFocus()
+                    return True
+                chosen = dialog.GetSelection()
+            if chosen == 0:
+                target, said = {"type": "uncommittedChanges"}, "Review the uncommitted changes"
+            else:
+                question, default, kind, field, lead = (
+                    ("Base branch:", "main", "baseBranch", "branch", "Review changes against"),
+                    ("Commit:", "HEAD", "commit", "sha", "Review commit"),
+                    ("What should the review look for?", "", "custom", "instructions", "Review:"),
+                )[chosen - 1]
+                with wx.TextEntryDialog(self, question, "Review Changes", default) as dialog:
+                    value = dialog.GetValue().strip() if dialog.ShowModal() == wx.ID_OK else ""
+                if not value:
+                    self.prompt.SetFocus()
+                    return True
+                target, said = {"type": kind, field: value}, f"{lead} {value}"
+        self._start_codex_request(said, "review/start", {"target": target})
+        return True
+
+    def open_background_terminals(self) -> None:
+        """/ps: Codex's background terminals for this conversation; stop one."""
+
+        def show(result: object) -> None:
+            rows = result.get("data") if isinstance(result, dict) else None
+            rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+            if not rows:
+                self._announce("No Codex background terminals are running")
+                return
+            labels = [str(row.get("command") or "Terminal") for row in rows]
+            with wx.SingleChoiceDialog(
+                self,
+                "Choose the terminal to stop. The turn and the others keep running.",
+                "Background Terminals",
+                labels,
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    self.prompt.SetFocus()
+                    return
+                row, label = rows[dialog.GetSelection()], labels[dialog.GetSelection()]
+
+            def stopped(answer: object) -> None:
+                done = isinstance(answer, dict) and answer.get("terminated")
+                self._announce(f"Stopped {label}" if done else f"{label} had already ended")
+
+            self._codex_ask(
+                "thread/backgroundTerminals/terminate",
+                {"processId": str(row.get("processId") or "")},
+                stopped,
+            )
+
+        self._codex_ask("thread/backgroundTerminals/list", {}, show)
+
+    def _codex_only(self, what: str) -> bool:
+        if self.selected_backend() == BACKEND_CODEX:
+            return True
+        self._announce(f"{what} here work in Codex sessions")
+        return False
 
     def _run_commandcode_console(self, command: str) -> None:
         """Run a console-only Command Code command off screen on this
@@ -9949,6 +10429,12 @@ class SessionPanel(wx.Panel):
         raw = self.prompt.GetValue().strip()
         backend = self.selected_backend()
         command = raw.split(maxsplit=1)[0].lower() if raw else ""
+        if import_context is None and worker_extra is None and backend == BACKEND_CODEX:
+            if SessionPanel._codex_task_command(self, raw) or SessionPanel._codex_command(
+                self, raw
+            ):
+                return
+            raw = self.prompt.GetValue().strip()
         if import_context is None and (
             backend == BACKEND_COMMANDCODE
             or (backend in _QUEUEING_BACKENDS and command == "/queue")
@@ -10297,6 +10783,8 @@ class SessionPanel(wx.Panel):
             # The Account this conversation began on, so its turns -- and any
             # resume of it -- stay there however the saved choice moves.
             extra["plan_account"] = self._codex_conversation_account()
+            extra["service_tier"] = getattr(self, "_codex_tier", "")
+            extra["skills"] = codex_mentioned_skills(send_text or "", self.cwd)
             if getattr(self, "api_credits", False):
                 import api_credits
 
@@ -14941,6 +15429,7 @@ class MainFrame(wx.Frame):
         id_cycle_mode = wx.NewIdRef()
         id_attach = wx.NewIdRef()
         id_jump_response = wx.NewIdRef()
+        id_stop = wx.NewIdRef()
         id_next_pane = wx.NewIdRef()
         id_prev_pane = wx.NewIdRef()
 
@@ -14957,6 +15446,8 @@ class MainFrame(wx.Frame):
             id_cycle_mode, "Ctrl+Shift+M, cycle mode", lambda: self._cycle_mode_active()
         )
         self._bind_shortcut(id_attach, "Ctrl+Shift+A, attach files", lambda: self._attach_active())
+        # Ctrl+. is the menu's; a screen reader add-on can take that one.
+        self._bind_shortcut(id_stop, "Shift+Escape, stop", lambda: self._stop_active())
         self._bind_shortcut(
             id_jump_response, "Ctrl+R, latest response", lambda: self._jump_to_latest_response()
         )
@@ -14970,6 +15461,7 @@ class MainFrame(wx.Frame):
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("M"), id_cycle_mode),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("A"), id_attach),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
+            wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_ESCAPE, id_stop),
             wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_F6, id_next_pane),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_F6, id_prev_pane),
         ]
@@ -16394,7 +16886,7 @@ class MainFrame(wx.Frame):
         add(
             browse,
             "Stop Back&ground Task…",
-            "Stop one running Claude agent or background command, leaving the rest running",
+            "Stop one Claude task or Codex background terminal, leaving the rest running",
             self._stop_background_task_active,
         )
         add(
@@ -16485,6 +16977,18 @@ class MainFrame(wx.Frame):
             "List and message your Claude Code sessions on other computers, through Claude",
             lambda: self._panel_action("other_machines"),
         )
+        add(
+            browse,
+            "Re&view Changes with Codex…",
+            "Have Codex review the uncommitted changes, a branch or a commit",
+            lambda: self._panel_action("open_codex_review"),
+        )
+        add(
+            browse,
+            "Se&t Codex Goal…",
+            "Give Codex an objective it keeps working on until it is done",
+            lambda: self._panel_action("open_codex_goal"),
+        )
         recovery = wx.Menu()
         for retry, label in ((False, "&Branch from Here…"), (True, "&Retry from Here…")):
             self._menu_item(
@@ -16554,9 +17058,17 @@ class MainFrame(wx.Frame):
         return page
 
     def _stop_background_task_active(self) -> None:
-        """List the tab's running Claude tasks and stop only the one chosen."""
+        """List the tab's running tasks and stop only the one chosen."""
         import claude_session
 
+        shown = self.notebook.GetCurrentPage()
+        if (
+            self._app_mode == APP_MODE_AGENT
+            and isinstance(shown, SessionPanel)
+            and shown.selected_backend() == BACKEND_CODEX
+        ):
+            shown.open_background_terminals()
+            return
         page = self._claude_page("Stopping one background task")
         if page is None:
             return
@@ -16866,6 +17378,31 @@ class MainFrame(wx.Frame):
             )
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _open_codex_side_chat(self, source: "SessionPanel", message: str) -> None:
+        """/side: a new tab holding a copy of this Codex conversation.
+
+        Codex makes the copy when the first message goes, and takes one of a
+        conversation whose turn is still running.
+        """
+        from conversation_recovery import RecoveryResult
+
+        title = f"Side: {source.tab_title or 'Conversation'}"
+        panel = self._add_session(source.cwd, session_title=title, open_main_chat=False)
+        panel._backend = panel._session_backend = BACKEND_CODEX
+        panel.mode, panel.model, panel.effort = source.mode, source.model, source.effort
+        panel.mode_picker.SetSelection(_MODE_VALUES.index(source.mode))
+        panel._codex_plan_account = source._codex_conversation_account()
+        panel._codex_tier = getattr(source, "_codex_tier", "")
+        panel.api_credits = getattr(source, "api_credits", False)
+        panel._pending_recovery = cast(
+            Any, RecoveryResult((), "", "Side chat", fork_source=source._session_id or "")
+        )
+        panel.backend_changed()
+        if message:
+            panel.prompt.SetValue(message)
+            wx.CallAfter(panel.send_now)
+        wx.CallAfter(announce, "Side chat opened with a copy of this conversation")
 
     def _side_chat_active(self) -> None:
         """A second conversation in the same folder as the visible tab."""
@@ -18342,6 +18879,11 @@ class MainFrame(wx.Frame):
     def _on_tab_changed(self, event: wx.BookCtrlEvent) -> None:
         self._agent_files_serial += 1
         event.Skip()
+        # Asked before the sync: selecting the strip's page moves focus into the
+        # strip, which would read as having come from there.
+        on_strip = self._strip_keeps_focus or self._focus_is_within(
+            wx.Window.FindFocus(), self.tab_switcher
+        )
         self._sync_tab_switcher()
         sel = self.notebook.GetSelection()
         page = self.notebook.GetCurrentPage()
@@ -18358,9 +18900,7 @@ class MainFrame(wx.Frame):
         # selected — repeating it here would say everything twice. Focus has
         # already been taken off the strip by the time this runs, so the flag
         # `_select_session` sets is what says where the keypress came from.
-        if self._strip_keeps_focus or self._focus_is_within(
-            wx.Window.FindFocus(), self.tab_switcher
-        ):
+        if on_strip:
             return
         # Which tab of how many, its backend when tabs use more than one, then
         # its own name — the conversation, which is what tells two tabs in the
@@ -18842,7 +19382,7 @@ Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then sen
 With "Send with Ctrl+Enter" on in Preferences, Enter inserts a new line instead and only Ctrl+Enter (or the Send button) sends. Chat's Message field follows the same setting.
 Ctrl+Shift+P: saved prompts. In its list, Enter inserts one and Delete removes it.
 Ctrl+/: slash commands. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
-Ctrl+Period: stop the running task.
+Ctrl+Period or Shift+Escape: stop the running task.
 Ctrl+Shift+K: compact the conversation. Ctrl+Shift+N: start a fresh one.
 Ctrl+E: export the conversation.
 Ctrl+Up or Alt+Up: into the newest response.

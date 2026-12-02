@@ -2829,6 +2829,8 @@ def test_every_backend_reports_whether_it_is_signed_in(monkeypatch, tmp_path, fa
         assert fields["Command line"] == "cli"
         assert fields["Version"] == "9.9.9"
         assert fields["Signed in"] == "yes", backend
+        # No backend leaves a person wondering whether a balance was read.
+        assert any(name.startswith("Credit balance") for name in fields), backend
 
 
 def test_status_reads_the_account_out_of_claude_auth_status(monkeypatch):
@@ -2890,6 +2892,7 @@ def test_status_reports_a_signed_out_backend_rather_than_guessing(monkeypatch, t
     for backend in agent_backends.BACKEND_IDS:
         fields = _status_lines(backend_status(backend))
         assert fields["Signed in"] == "no", backend
+        assert "not reported" not in fields.get("Credit balance", ""), backend
     assert _status_lines(backend_status(BACKEND_OPENCODE))["Connected providers"] == "none"
 
 
@@ -3149,7 +3152,7 @@ def test_usage_reports_the_freebuff_credit_balance_and_when_the_cycle_refills(mo
         },
     )
     lines = agent_backends.backend_usage_lines(BACKEND_FREEBUFF, "freebuff")
-    assert _usage_labels(lines) == ["Credits"]
+    assert _usage_labels(lines) == ["Credit balance"]
     # What is left is the figure worth hearing first; the fraction follows it.
     assert "750 credits left" in lines[0]
     assert "250 credits used this cycle" in lines[0]
@@ -3165,7 +3168,7 @@ def test_usage_says_what_is_left_even_when_the_cycle_held_nothing(monkeypatch):
         lambda _timeout: {"usage": 0, "remainingBalance": 0, "next_quota_reset": None},
     )
     lines = agent_backends.backend_usage_lines(BACKEND_FREEBUFF, "freebuff")
-    assert lines == ["Credits: 0 credits left, 0 credits used this cycle"]
+    assert lines == ["Credit balance: 0 credits left, 0 credits used this cycle"]
 
 
 # Held before the fixture that keeps the rest of the suite off the network

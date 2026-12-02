@@ -126,7 +126,7 @@ hermes status     # shows the provider and model it will use
 hermes model      # pick one, if none is set yet
 ```
 
-Type `/status`, or use Model, Session Status, to hear which agent and model you're on, the permission mode, the folder, whether your next message carries on this conversation, how full the conversation is, and which account you're signed in as. When a conversation gets past 80% full, BlindPilot tells you once and suggests Compact Conversation.
+Type `/status`, or use Model, Session Status, to hear which agent and model you're on, the permission mode, the folder, whether your next message carries on this conversation, how full the conversation is, which account you're signed in as, how much of its limits you've used, and your credit balance. If an agent can't report a balance, the report says so and, where there is one, gives the page to check. When a conversation gets past 80% full, BlindPilot tells you once and suggests Compact Conversation.
 
 ## Using it
 
@@ -175,7 +175,19 @@ Ctrl+Shift+J lists the agent's task list for a longer job: each step, and whethe
 
 Ctrl+Shift+X lists every command the agent ran in this conversation, newest first, each with done, failed or no result yet; Enter reads the command and its output. Ctrl+Shift+Y lists every question an agent asked you and every permission it asked for, with how you answered. Alt+Enter, Properties, lists this session one line at a time: its title, backend, folder, model, effort, permission mode and session ID, then how many messages, responses, tool steps, commands, code blocks, links and decisions it has, and how far along its task list is. All three are under Conversation, Find and Browse, and copy like the other lists. Commands come from the steps in the list, so they need live activity on in Preferences.
 
-Stop Background Task, under Conversation, Find and Browse in a Claude Code session, lists the agents and background commands Claude is running and stops only the one you choose. The turn and the other tasks keep running.
+Stop Background Task, under Conversation, Find and Browse in a Claude Code session, lists the agents and background commands Claude is running and stops only the one you choose. The turn and the other tasks keep running. In a Codex session it lists Codex's background terminals.
+
+### Codex goals, reviews and speed
+
+These work in Codex sessions. Type them in the prompt, or pick them from Slash Command (Ctrl+/). Set Codex Goal and Review Changes with Codex are also under Conversation, Find and Browse.
+
+- **`/goal` and an objective** gives Codex something to keep working on, turn after turn, until it is done. Say how it can tell that it's done. You hear when the goal is complete, blocked, or stopped by a usage limit. `/goal` alone says where it stands and what it has used; `/goal pause`, `/goal resume`, `/goal edit` and `/goal clear` do what they say. Stop pauses the goal. A long goal uses a lot of your allowance.
+- **`/review`** asks what to review: uncommitted changes, changes against a base branch, one commit, or your own instructions. `/review` followed by instructions starts straight away.
+- **`/side` and a message** opens a new tab with a copy of this conversation, even while Codex is working, so you can ask about it without disturbing it.
+- **`/fast`** and **`/ultrafast`** turn a faster speed on or off for this tab, where your model and account offer it. They use more allowance. Session Status says when one is on, and choosing another model goes back to Standard.
+- **`/ps`** lists Codex's background terminals so you can stop one; **`/stop`** stops them all.
+- **`/diff`**, **`/copy`**, **`/export`**, **`/mcp`**, **`/permissions`**, **`/plan`**, **`/rename`** and **`/fork`** run what BlindPilot already has: Changed Files, copying the last response, Export, Connected Tools, the permission mode, plan mode, the conversation's name, and Branch from Here. **`/init`** asks Codex to write AGENTS.md, and **`/recap`** asks for a short summary so far.
+- **Skills** are in the Slash Command list as `$name`. Put `$name` anywhere in a message to use one.
 
 Chat Permissions, also under Conversation, Find and Browse, lists what this session may do without asking: its permission mode, the rules you granted it with Allow for this session (kept with the conversation, so they are still listed after you reopen it), and, for Claude Code, the rules in Claude Code's own settings files that apply to this folder, each named with the file it came from. BlindPilot only reads those files; change them in Claude Code, for example with /permissions.
 
@@ -227,7 +239,7 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - Ctrl+Shift+I: what the agents know about you: their memories, instructions, skills and settings. Enter reads one. Alt+E edits it right there, and Ctrl+S saves. Alt+A adds a Claude Code memory, Command Code taste, or Hermes memory, and Delete removes one after asking.
 - Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
 - Ctrl+/: slash commands. Ctrl+Shift+P: saved prompts. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
-- Ctrl+.: stop the running task.
+- Ctrl+. or Shift+Escape: stop the running task.
 - Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send. Ctrl+Up or Alt+Up: into the newest answer.
 - In the answers: Enter reads a row in full. Shift+Enter opens the whole answer as a web page, so you can jump by heading, list, table and link; Escape comes back. C copies a row, Shift+C the whole answer, and Ctrl+Shift+C its last code block. Tab goes back to the prompt.
 - While helper agents are running, a Subagents running list appears above the answers. Enter on one follows what it's doing, live.

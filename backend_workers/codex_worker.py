@@ -42,11 +42,18 @@ def codex_input(text: str, files: list[str]) -> list[dict]:
     ]
 
 
-def _credits_identity(key: str) -> str:
-    """Which API key a Codex process holds, without keeping the key in the pool key."""
-    import hashlib
+# How long a goal that is still active may go without Codex starting its next
+# turn before the worker stops waiting for one.
+GOAL_NEXT_TURN_SECONDS = 60.0
 
-    return "api-credits-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+_GOAL_NEWS = {
+    "active": "Goal active. Codex keeps working until it is done; Stop pauses it",
+    "paused": "Goal paused",
+    "blocked": "Goal blocked: Codex needs something from you",
+    "usageLimited": "Goal stopped at a usage limit",
+    "budgetLimited": "Goal stopped at its token budget",
+    "complete": "Goal complete",
+}
 
 
 class CodexWorker(_TurnWorker):
@@ -130,6 +137,10 @@ class CodexWorker(_TurnWorker):
         self._charged = False
         self._limit_said = False
         self._codex_model = self._model
+        # Where this conversation's goal stands. While it is active Codex
+        # starts turn after turn by itself, and this worker reads them all.
+        self._goal = ""
+        self._review_text = ""
 
     @property
     def _stderr_lines(self) -> list[str]:
@@ -205,6 +216,16 @@ class CodexWorker(_TurnWorker):
             thread_id = self._thread_id
             asked_for_a_turn = self._turn_requested
         self._accepting_input.clear()
+        if server is not None and thread_id and not finished and self._following_goal():
+            # Before the interrupt: an active goal starts another turn as soon
+            # as this one ends, and nobody would be reading that one.
+            server.send(
+                {
+                    "method": "thread/goal/set",
+                    "id": server.next_id(),
+                    "params": {"threadId": thread_id, "status": "paused"},
+                }
+            )
         if finished:
             # The answer landed while Stop was on its way. There is nothing to
             # interrupt, and waiting for a confirmation of it would spend the
@@ -237,6 +258,11 @@ class CodexWorker(_TurnWorker):
         self._stop_children(server)
         if not server.interrupt(thread_id, turn_id, ab._CODEX_INTERRUPT_VERIFY_SECONDS):
             self._abandon(thread_id, turn_id)
+
+    def _following_goal(self) -> bool:
+        return self._goal == "active" or (
+            not self._goal and self._request is not None and self._request[0] == "thread/goal/set"
+        )
 
     def _ask_for_a_turn(self) -> bool:
         """Commit to starting a turn, unless Stop got here first.
@@ -368,7 +394,7 @@ class CodexWorker(_TurnWorker):
         account = ab.cast(ab.Optional[ab.PlanAccount], account)
         self._plan_account = account
         key = (
-            ab.backend_pool.pool_key(ab.BACKEND_CODEX, account=_credits_identity(self._api_key))
+            ab.codex_credits_pool_key(self._api_key)
             if self._api_key
             else ab.codex_pool_key(account)
         )
@@ -474,14 +500,15 @@ class CodexWorker(_TurnWorker):
 
         thread_request = self._next_id()
         if self._fork_source:
-            if self._session_id or not self._fork_at:
-                self._fail("A conversation fork needs a boundary and no destination session yet")
+            if self._session_id:
+                self._fail("A conversation fork needs no destination session yet")
                 return
-            request = {
-                "method": "thread/fork",
-                "id": thread_request,
-                "params": {"threadId": self._fork_source, "lastTurnId": self._fork_at},
-            }
+            # No boundary copies everything so far (a side chat), which Codex
+            # allows while the source's turn is still running.
+            fork = {"threadId": self._fork_source, "excludeTurns": True}
+            if self._fork_at:
+                fork = {"threadId": self._fork_source, "lastTurnId": self._fork_at}
+            request = {"method": "thread/fork", "id": thread_request, "params": fork}
         elif self._session_id:
             request = {
                 "method": "thread/resume",
@@ -504,6 +531,8 @@ class CodexWorker(_TurnWorker):
             }
             if self._model:
                 params["model"] = self._model
+            if self._service_tier:
+                params["serviceTier"] = self._service_tier
             request = {"method": "thread/start", "id": thread_request, "params": params}
         # `binds_thread`: this is the reply that names the conversation, and
         # the reader subscribes it before handing the reply on, leaving no
@@ -513,6 +542,8 @@ class CodexWorker(_TurnWorker):
 
         turn_request = 0
         compact_request = 0
+        settings_request = 0
+        goal_deadline = 0.0
         started_notified = False
         while True:
             if self._cancelled:
@@ -521,6 +552,9 @@ class CodexWorker(_TurnWorker):
             try:
                 queued = inbox.get(timeout=ab._CODEX_POLL_SECONDS)
             except ab.queue.Empty:
+                if goal_deadline and not self._turn_id and ab.time.monotonic() > goal_deadline:
+                    self._complete_turn()
+                    return
                 continue
             if queued is ab._CODEX_CLOSED:
                 break
@@ -593,9 +627,42 @@ class CodexWorker(_TurnWorker):
                     )
                     continue
                 approval, sandbox = self._policy(self._permission_mode)
+                if self._request is not None:
+                    # A review or goal takes no settings of its own, so the
+                    # tab's are put on the conversation first. A resume's are
+                    # ignored by a conversation the server already holds.
+                    settings = {
+                        "threadId": self._thread_id,
+                        "approvalPolicy": approval,
+                        "sandboxPolicy": sandbox,
+                        **self._reviewer(self._permission_mode),
+                    }
+                    for key, value in (
+                        ("model", self._model),
+                        ("effort", self._effort),
+                        ("serviceTier", self._service_tier),
+                    ):
+                        if value:
+                            settings[key] = value
+                    settings_request = self._next_id()
+                    self._expect(settings_request)
+                    self._send(
+                        {
+                            "method": "thread/settings/update",
+                            "id": settings_request,
+                            "params": settings,
+                        }
+                    )
+                    continue
                 params = {
                     "threadId": self._thread_id,
-                    "input": codex_input(self._prompt, self._message_files),
+                    "input": [
+                        *codex_input(self._prompt, self._message_files),
+                        *(
+                            {"type": "skill", "name": name, "path": path}
+                            for name, path in self._skills
+                        ),
+                    ],
                     "cwd": self._cwd,
                     "approvalPolicy": approval,
                     "sandboxPolicy": sandbox,
@@ -605,6 +672,8 @@ class CodexWorker(_TurnWorker):
                     params["model"] = self._model
                 if self._effort:
                     params["effort"] = self._effort
+                if self._service_tier:
+                    params["serviceTier"] = self._service_tier
                 turn_request = self._next_id()
                 if not self._ask_for_a_turn():
                     # Stopped while waiting to be told this conversation's
@@ -628,12 +697,41 @@ class CodexWorker(_TurnWorker):
                 # The result is empty; the compaction turn announces itself.
                 continue
 
+            if settings_request and message.get("id") == settings_request:
+                error = message.get("error")
+                if error or self._request is None:
+                    # Started anyway, it could run under wider permissions
+                    # than the ones this tab shows.
+                    detail = "Codex could not apply this tab's permissions"
+                    self._fail(self._error_text(error, detail))
+                    return
+                method, extra = self._request
+                turn_request = self._next_id()
+                if not self._ask_for_a_turn():
+                    return
+                inbox.put(ab._CODEX_ASKED)
+                self._expect(turn_request)
+                self._send(
+                    {
+                        "method": method,
+                        "id": turn_request,
+                        "params": {"threadId": self._thread_id, **extra},
+                    }
+                )
+                continue
+
             if turn_request and message.get("id") == turn_request:
                 error = message.get("error")
                 if error:
                     self._fail(self._error_text(error, "Codex could not start the turn"))
                     return
-                turn = (message.get("result") or {}).get("turn") or {}
+                result = message.get("result") or {}
+                if result.get("goal"):
+                    # A goal's reply names no turn; Codex starts one by itself.
+                    if not self._turn_id:
+                        goal_deadline = ab.time.monotonic() + GOAL_NEXT_TURN_SECONDS
+                    continue
+                turn = result.get("turn") or {}
                 self._turn_id = str(turn.get("id") or "")
                 self._watch_turn()
                 self._accepting_input.set()
@@ -664,9 +762,10 @@ class CodexWorker(_TurnWorker):
                     # is a request id Codex holds for ever.
                     self._send(ab._declined_request(message))
                 continue
-            if self._compact and not self._turn_id:
-                # Only compaction: `thread/compact/start` answers empty, so
-                # nothing but the turn's own messages will ever name its turn.
+            if (self._compact or goal_deadline) and not self._turn_id:
+                # Only compaction and a goal: `thread/compact/start` answers
+                # empty and Codex starts a goal's turns itself, so nothing but
+                # the turn's own messages will ever name its turn.
                 # Everywhere else the `turn/start` reply names it, and adopting
                 # from a notification instead would give a straggler from the
                 # turn before this one a way in.
@@ -682,6 +781,7 @@ class CodexWorker(_TurnWorker):
             if method == "turn/started":
                 turn = params.get("turn") or {}
                 self._turn_id = str(turn.get("id") or self._turn_id)
+                goal_deadline = 0.0
                 self._watch_turn()
                 self._accepting_input.set()
                 if not started_notified:
@@ -706,6 +806,11 @@ class CodexWorker(_TurnWorker):
                 said = ab.auto_review_line(params)
                 if said:
                     self._on_activity("notice", said)
+            elif method == "thread/goal/updated":
+                goal = params.get("goal")
+                self._goal_news(str(goal.get("status") or "") if isinstance(goal, dict) else "")
+            elif method == "thread/goal/cleared":
+                self._goal = "cleared"
             elif method == "turn/plan/updated":
                 report_tasks = getattr(self, "on_tasks", None)
                 if report_tasks:
@@ -733,9 +838,21 @@ class CodexWorker(_TurnWorker):
                     self._on_activity("tool", f"Codex warning: {warning}")
             elif method == "turn/completed":
                 self._accepting_input.clear()
-                self._charge_turn()
                 turn = params.get("turn") or {}
                 status = turn.get("status")
+                if status == "completed" and self._goal == "active" and not self._compact:
+                    # Codex starts the goal's next turn itself. Its name is
+                    # cleared under the gate, so a Stop landing here waits for
+                    # the next one instead of interrupting the one that ended.
+                    with self._start_gate:
+                        self._stale_turns.add(self._turn_id)
+                        self._turn_id = ""
+                        self._turn_id_known.clear()
+                    if self._assistant_parts:
+                        self._assistant_parts.append("\n\n")
+                    goal_deadline = ab.time.monotonic() + GOAL_NEXT_TURN_SECONDS
+                    continue
+                self._charge_turn()
                 if status == "failed":
                     self._fail(self._error_text(turn.get("error"), "Codex turn failed"))
                 elif status == "interrupted":
@@ -746,11 +863,27 @@ class CodexWorker(_TurnWorker):
                     # say what happened rather than finishing in silence.
                     self._on_complete("Conversation compacted.")
                 else:
-                    self._on_complete("".join(self._assistant_parts).strip())
+                    self._complete_turn()
                 return
 
         if not self._cancelled:
             self._fail(self._why_it_died("Codex app server closed before the turn completed"))
+
+    def _complete_turn(self) -> None:
+        self._charge_turn()
+        self._on_complete("".join(self._assistant_parts).strip() or self._review_text)
+
+    def _goal_news(self, status: str) -> None:
+        """Say where the goal stands, once each time it changes."""
+        if not status or status == self._goal:
+            return
+        if not self._turn_asked and status != "active":
+            # Where the goal stood before this turn, which is not news.
+            return
+        self._goal = status
+        said = _GOAL_NEWS.get(status)
+        if said:
+            self._on_activity("notice", said)
 
     def _count_cost(self, params: dict, last: dict) -> None:
         """Add one model response's usage to an API-credits turn, and stop it at the limit.
@@ -1189,6 +1322,9 @@ class CodexWorker(_TurnWorker):
             elif text:
                 self._assistant_parts.append(text)
                 self._on_activity("assistant", text)
+        elif kind == "exitedReviewMode":
+            # The same text normally follows as the answer; kept in case not.
+            self._review_text = str(item.get("review") or "").strip()
         elif kind in ("reasoning", "plan"):
             reasoning = "".join(self._reasoning_streams.pop(item_id, []))
             if reasoning:

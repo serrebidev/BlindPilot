@@ -202,6 +202,35 @@ def antigravity_account_lines() -> list[str]:
     return ["Signed in: no"] + ([complaint] if complaint else [])
 
 
+def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> list[str]:
+    """The Google AI credits ``agy -p /credits`` reports.
+
+    Print mode answers it without a turn or any quota since 1.1.11. Measured at
+    1.4.6: JSON with the command's own lines in ``response``, or an ``error``.
+    """
+    _code, text = _probe(
+        binary, ["-p", "/credits", "--output-format", "json"], max(timeout, CLI_PROBE_TIMEOUT)
+    )
+    start = text.find("{")
+    try:
+        payload, _end = json.JSONDecoder().raw_decode(text[max(start, 0) :])
+    except ValueError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    if "no credits info" in str(payload.get("error") or ""):
+        return ["Credit balance: Antigravity CLI has no credits information for this account"]
+    if payload.get("status") != "SUCCESS":
+        return []
+    # One tab-separated record a line; the purchase link is not a balance.
+    rows = [
+        " ".join(line.split())
+        for line in str(payload.get("response") or "").splitlines()
+        if line.strip() and "http" not in line
+    ]
+    return [f"Credit balance: {', '.join(rows)}"] if rows else []
+
+
 # --------------------------------------------------------------------------
 # Model catalogs
 # --------------------------------------------------------------------------

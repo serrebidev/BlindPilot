@@ -250,6 +250,8 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
             "&Remote Control…",
             "API Cre&dits…",
             "Ctrl+Shift+U",
+            "Re&view Changes with Codex…",
+            "Se&t Codex Goal…",
         )
         for item, chord in zip(items[3 : 3 + len(agent_chords)], agent_chords, strict=True):
             assert item in frame._agent_menu_items

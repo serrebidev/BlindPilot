@@ -50,7 +50,7 @@ import subprocess
 import threading
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import IO, Callable, Optional
 
 import agent_backends
 from owned_process import owned_popen
@@ -150,6 +150,94 @@ def copilot_account_lines() -> list[str]:
     if _gh_signed_in(20):
         return ["Signed in: yes", "Sign-in method: the GitHub CLI (gh) sign-in"]
     return ["Signed in: no"]
+
+
+def _quota_request(message_id: int, method: str) -> bytes:
+    body = json.dumps({"jsonrpc": "2.0", "id": message_id, "method": method, "params": {}}).encode(
+        "utf-8"
+    )
+    return b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+
+
+def _quota_reply(stream: IO[bytes], message_id: int) -> Optional[dict]:
+    """The answer to one request, or None once the server's output ends."""
+    while True:
+        length = 0
+        while True:
+            line = stream.readline()
+            if not line:
+                return None
+            if not line.strip():
+                break
+            name, _sep, value = line.partition(b":")
+            if name.strip().lower() == b"content-length":
+                length = int(value)
+        message = json.loads(stream.read(length)) if length else None
+        if isinstance(message, dict) and message.get("id") == message_id:
+            result = message.get("result")
+            return result if isinstance(result, dict) else None
+
+
+def copilot_quota(binary: str, timeout: int = 20) -> Optional[dict]:
+    """``account.getQuota`` from the server Copilot's own SDK starts, or None.
+
+    Measured at 1.0.118. No session is created and no model is asked.
+    """
+    try:
+        proc = owned_popen(
+            [binary, "--headless", "--stdio", "--no-auto-update"],
+            cwd=str(Path.home()),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=agent_backends.subprocess_env(binary),
+            **own_group_kwargs(),
+            **no_window_kwargs(),
+        )
+    except (OSError, ValueError):
+        return None
+    # A pipe has no read deadline; ending the process is what ends the read.
+    watchdog = threading.Timer(max(1.0, float(timeout)), lambda: end_process_group(proc))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        proc.stdin.write(_quota_request(1, "account.getQuota"))
+        proc.stdin.flush()
+        result = _quota_reply(proc.stdout, 1)
+    except (OSError, ValueError):
+        return None
+    finally:
+        watchdog.cancel()
+        end_process_group(proc)
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except (OSError, ValueError):
+                pass
+    snapshots = result.get("quotaSnapshots") if result else None
+    return snapshots if isinstance(snapshots, dict) else None
+
+
+def copilot_balance_lines(binary: str, timeout: int = 20) -> list[str]:
+    """What is left of the plan's premium requests, or AI credits."""
+    quota = (copilot_quota(binary, timeout) or {}).get("premium_interactions")
+    if not isinstance(quota, dict):
+        return []
+    unit = "AI credits" if quota.get("tokenBasedBilling") else "premium requests"
+    included = agent_backends._as_number(quota.get("entitlementRequests"))
+    used = agent_backends._as_number(quota.get("usedRequests"))
+    if quota.get("isUnlimitedEntitlement") is True or (included is not None and included < 0):
+        return [f"Credit balance: unlimited {unit}"]
+    if included is None or used is None:
+        return []
+    if included == 0:
+        line = f"Credit balance: this plan includes no {unit}"
+    else:
+        line = f"Credit balance: {max(0.0, included - used):,.10g} of {included:,.10g} {unit} left"
+    extra = agent_backends._as_number(quota.get("overage"))
+    if extra:
+        line += f", {extra:,.10g} extra used"
+    return [line]
 
 
 def copilot_model_options() -> tuple[list[str], list[str], str, str, str]:

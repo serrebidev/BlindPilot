@@ -56,6 +56,29 @@ def _frame(monkeypatch, tmp_path):
     return blindpilot_app.MainFrame(str(tmp_path))
 
 
+def test_switching_from_the_prompt_goes_to_the_new_prompt(monkeypatch, tmp_path):
+    """Selecting the strip's page moves focus into it; that is not where the key came from."""
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            frame._add_session(str(tmp_path))
+            monkeypatch.setattr(blindpilot_app, "announce", lambda _text: None)
+            synced: list[bool] = []
+            sync = frame._sync_tab_switcher
+            monkeypatch.setattr(frame, "_sync_tab_switcher", lambda: (sync(), synced.append(True)))
+            monkeypatch.setattr(
+                type(frame), "_focus_is_within", staticmethod(lambda _f, _c: bool(synced))
+            )
+            focused: list[bool] = []
+            page = frame.notebook.GetPage(0)
+            monkeypatch.setattr(page, "focus_prompt", lambda: focused.append(True))
+            frame._cycle_tab(+1)
+            wx.Yield()
+            assert focused
+        finally:
+            frame.Destroy()
+
+
 def test_arrowing_the_strip_leaves_focus_on_the_strip(monkeypatch, tmp_path):
     with _running_app():
         frame = _frame(monkeypatch, tmp_path)

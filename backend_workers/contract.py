@@ -77,6 +77,13 @@ class CodexOptions:
     fork_at: str = ""
     # An OpenAI key the turn is charged to (API credits); "" uses the login.
     api_key: str = ""
+    # The speed tier to run at; "" leaves Codex's own setting alone.
+    service_tier: str = ""
+    # Skills the message names, as (name, path).
+    skills: tuple[tuple[str, str], ...] = ()
+    # An app-server request that starts this turn in place of a message:
+    # (method, parameters without the thread id).
+    request: tuple[str, dict] | None = None
 
 
 @dataclass(frozen=True)

@@ -139,7 +139,14 @@ def the_usage_report_stays_off_the_network(monkeypatch):
     except Exception:
         yield
         return
+    import commandcode_backend
+    import copilot_backend
+
     monkeypatch.setattr(agent_backends, "_freebuff_usage_payload", lambda _timeout: None)
+    monkeypatch.setattr(agent_backends, "_codex_activity_result", lambda _binary, _timeout: None)
+    monkeypatch.setattr(agent_backends, "_hermes_usage_payload", lambda _binary, _timeout: None)
+    monkeypatch.setattr(commandcode_backend, "commandcode_credits", lambda _timeout=10: None)
+    monkeypatch.setattr(copilot_backend, "copilot_quota", lambda _binary, _timeout=20: None)
     yield
 
 

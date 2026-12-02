@@ -1,3 +1,11 @@
+# BlindPilot 0.66.0
+
+**Ctrl+Tab goes to the prompt again.** Moving to another tab left focus on a bare panel in the tab strip, and the session was not announced. Shift+Escape now stops the running task too, for when a screen reader add-on uses Ctrl+. itself.
+
+**Codex goals, reviews, side chats, speed, skills and background terminals.** In a Codex session, `/goal` gives Codex an objective it keeps working on until it is done, `/review` reviews your changes, `/side` asks in a copy of the conversation while the original goes on, `/fast` turns the faster speed on or off, and `/ps` and `/stop` handle background terminals. Codex skills are in Slash Command (Ctrl+/) as `$name`. Set Codex Goal and Review Changes with Codex are under Conversation, Find and Browse. `/diff`, `/copy`, `/export`, `/mcp`, `/permissions`, `/plan`, `/rename`, `/fork`, `/init` and `/recap` work too. Connected Tools lists Codex's MCP servers, and Session Status says how many tokens the account has used. In a Codex session, Stop Background Task lists those terminals.
+
+**Credit balance in Session Status.** Type `/status`, or use Model, Session Status, to hear your credit balance beside your usage limits. It is read for Claude Code, Codex, FreeBuff, Command Code, GitHub Copilot CLI, Antigravity CLI, and the provider Hermes is set to use, when that account reports one. opencode, Muse Code, muse.ai, and Gemini CLI do not give other apps a balance, so the report says so, with the page to check where there is one.
+
 # BlindPilot 0.65.2
 
 **Tab from Responses to Prompt.** In Agent mode, press Tab once from either transcript view to return to Prompt. The next stops are Attach, Slash, and Send. When focus logging is enabled, both transcript views appear in the log as Responses. Thanks to István Tábor for the report.

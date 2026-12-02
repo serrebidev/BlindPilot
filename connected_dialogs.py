@@ -2,8 +2,9 @@
 
 Connected tools come from the MCP config files BlindPilot already knows
 (Claude's project ``.mcp.json``, Copilot's ``mcp-config.json``, Muse's
-settings). Enabling, disabling and signing in stay with the backend that owns
-the file; this browser only reads and reports, and says so in words.
+settings, and Codex's ``config.toml`` files). Enabling, disabling and signing
+in stay with the backend that owns the file; this browser only reads and
+reports, and says so in words.
 
 Open sessions come from the frame's own session panels. A running or
 currently open conversation cannot be hidden from here; hiding lives in
@@ -13,6 +14,8 @@ Recent Conversations.
 from __future__ import annotations
 
 import json
+import os
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -79,6 +82,47 @@ def _parse_copilot_mcp(path: Path, source: str) -> list[ConnectedServer]:
     return []
 
 
+def _codex_home() -> Path:
+    """Codex's config folder, honouring its own ``CODEX_HOME`` override."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _parse_codex_mcp_servers(path: Path, source: str) -> list[ConnectedServer]:
+    """Servers from one Codex ``config.toml``; junk yields nothing.
+
+    Only each server's name, command or URL and enabled flag are read:
+    environment values and headers can hold secrets, and are never shown.
+    A server with ``enabled = false`` is listed as turned off.
+    """
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, ValueError):
+        return [ConnectedServer("", source, "", False, "Config is not valid TOML.")]
+    servers = data.get("mcp_servers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        return []
+    found = []
+    for name, spec in servers.items():
+        if not isinstance(spec, dict):
+            continue
+        command = str(spec.get("command") or "")
+        url = str(spec.get("url") or "")
+        if command:
+            transport = command
+        elif url:
+            transport = "Remote (URL)"
+        else:
+            transport = "No command or URL"
+        turned_off = spec.get("enabled") is False
+        found.append(
+            ConnectedServer(
+                str(name), source, transport, not turned_off, "Turned off" if turned_off else ""
+            )
+        )
+    return found
+
+
 def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[str]]:
     """(servers, unreadable-config notes) from known MCP config locations."""
     servers: list[ConnectedServer] = []
@@ -89,16 +133,26 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
     candidates.append(
         (Path.home() / ".copilot" / "mcp-config.json", "Copilot CLI", "Applies to every project")
     )
+    codex_config = _codex_home() / "config.toml"
+    candidates.append((codex_config, "Codex", "Applies to every project"))
+    if cwd:
+        project_codex = Path(cwd) / ".codex" / "config.toml"
+        if project_codex.resolve() != codex_config.resolve():
+            candidates.append((project_codex, "Codex, this folder", "this folder"))
     for path, backend, _scope in candidates:
         if not path.is_file():
             continue
         source = f"{backend}: {path}"
         if path.name == "mcp-config.json":
             found = _parse_copilot_mcp(path, source)
+        elif path.name == "config.toml":
+            found = _parse_codex_mcp_servers(path, source)
         else:
             found = _parse_mcp_servers(path, source)
         for server in found:
-            if server.available:
+            if server.available or server.name:
+                # A named server is listed even when it is unavailable, so a
+                # turned-off Codex server is seen rather than silently dropped.
                 servers.append(server)
             elif server.note:
                 notes.append(f"{source}: {server.note}")
@@ -124,7 +178,10 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             if not servers:
                 self.list.Append("No MCP servers found in the known config files.")
             for server in servers:
-                self.list.Append(f"{server.name} ({server.transport}), in {server.source}")
+                line = f"{server.name} ({server.transport}), in {server.source}"
+                if server.note:
+                    line += f", {server.note}"
+                self.list.Append(line)
             for note in notes:
                 self.list.Append(note)
             outer.Add(
