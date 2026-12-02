@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.67.0 - 2026-12-02
+
+Add Codex Plan mode, named permission profiles, MCP prompts and approvals, conversation undo and archiving, direct shell commands, and browsers for MCP servers, plugins, apps, hooks, and imports. Add Codex settings and usage commands, warnings, and conversation controls. Add Prompt History and a project file picker for all Agent backends.
+
 ## v0.66.0 - 2026-12-02
 
 Ctrl+Tab focuses the new tab's prompt: where focus came from is read before the tab strip is synced, which moves it. Shift+Escape stops the running task.

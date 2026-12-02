@@ -1,3 +1,9 @@
+# BlindPilot 0.67.0
+
+In a Codex session, find MCP Servers, Plugins, Apps, Hooks, Import, Undo, and Approve a Denied Step under Conversation, Find and Browse, Codex Tools. `/plan` switches to Codex Plan mode and asks you what to do when Codex proposes a plan. Undo works on Codex conversations that use paginated history and leaves file changes in place. The Slash Command picker lists new commands for managing conversations, permissions, configuration, skills, memories, and usage.
+
+Prompt History and Mention a File are under Conversation, Find and Browse for every Agent backend. Both insert text into the draft for you to edit before sending.
+
 # BlindPilot 0.66.0
 
 **Ctrl+Tab goes to the prompt again.** Moving to another tab left focus on a bare panel in the tab strip, and the session was not announced. Shift+Escape now stops the running task too, for when a screen reader add-on uses Ctrl+. itself.

@@ -234,6 +234,7 @@ COMMAND_MENU_ENTRY = {
     "/clear": "Start New Conversation",
     "/compact": "Compact Conversation",
     "/exit": "Close Session",
+    "/mention": "Mention a File",
     "/model": "Model and Effort",
     "/resume": "Recent Conversations",
     "/status": "Session Status",
@@ -276,10 +277,21 @@ def _model_menu(frame):
 
 
 def _every_label(frame):
+    def labels(menu):
+        yield from _labels(menu)
+        for item in _items(menu):
+            submenu = item.GetSubMenu()
+            if submenu is not None:
+                yield from labels(submenu)
+
     return " | ".join(
-        _labels(app.MainFrame._build_file_menu(frame))
-        + _labels(app.MainFrame._build_conversation_menu(frame))
-        + _labels(_model_menu(frame))
+        label
+        for menu in (
+            app.MainFrame._build_file_menu(frame),
+            app.MainFrame._build_conversation_menu(frame),
+            _model_menu(frame),
+        )
+        for label in labels(menu)
     )
 
 

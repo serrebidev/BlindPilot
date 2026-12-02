@@ -75,6 +75,9 @@ from backend_updates import BackendUpdateResult, BackendUpdateService, BackendUp
 import claude_fable
 import claude_session
 import codex_browser
+import codex_browsers
+import codex_commands
+import codex_requests
 from claude_session import _find_claude
 import diagnostics
 import earcons
@@ -126,6 +129,7 @@ from agent_backends import (
     SUBAGENT_STOPPED,
     UNBOUND,
     AgentWorker,
+    CodexAsk,
     PlanAccount,
     backend_auth_ok,
     backend_label,
@@ -136,8 +140,10 @@ from agent_backends import (
     blindpilot_data_dir,
     migrate_macos_legacy_dirs,
     codex_model_options,
+    codex_calls,
     codex_conversation_call,
     codex_mentioned_skills,
+    codex_mentions,
     codex_plan_account,
     codex_skills,
     codex_speed_tiers,
@@ -428,7 +434,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.66.0"
+APP_VERSION = "0.67.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1177,6 +1183,7 @@ _AGENTS_INIT_PROMPT = (
 # Slash commands the user can pick from the slash-command picker. Commands
 # marked [BlindPilot] are handled by the frontend; the rest are provider-only.
 _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/mention", "Insert a project file path in the prompt [BlindPilot]"),
     ("/btw [message]", "Open a side-chat tab in this directory [BlindPilot]"),
     ("/clear", "Start a fresh conversation in this tab [BlindPilot]"),
     ("/compact", "Summarise this conversation to free up context [BlindPilot]"),
@@ -1216,8 +1223,17 @@ _CODEX_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/diff", "Open Changed Files [BlindPilot]"),
     ("/copy", "Copy the last response [BlindPilot]"),
     ("/export", "Export this conversation to a file [BlindPilot]"),
-    ("/mcp", "List connected tools (MCP servers) [BlindPilot]"),
+    ("/mcp", "List Codex's MCP servers; sign in, or turn one on or off [BlindPilot]"),
+    ("/plugins", "Browse, install, remove or turn off Codex plugins [BlindPilot]"),
+    ("/apps", "List the apps connected to Codex, and use one in a message [BlindPilot]"),
+    ("/hooks", "List Codex's hooks; trust one, or turn it on or off [BlindPilot]"),
+    ("/import", "Import your Claude Code or Cursor setup and chats into Codex [BlindPilot]"),
+    ("/undo", "Take back a message and everything after it in this conversation [BlindPilot]"),
+    ("/approve", "Allow one retry of a step Codex's automatic review denied [BlindPilot]"),
+    ("/cd [folder]", "Work in another folder from the next message [BlindPilot]"),
+    ("![command]", "Run a command yourself and show its output to Codex [BlindPilot]"),
     ("/permissions", "Show the permission mode [BlindPilot]"),
+    ("/permissions profile [name]", "Use a named Codex permission profile; off stops [BlindPilot]"),
     ("/permissions [mode]", "Set the permission mode [BlindPilot]"),
     ("/plan [task]", "Enter plan mode, optionally sending a planning task [BlindPilot]"),
     ("/rename [name]", "Rename this conversation [BlindPilot]"),
@@ -1235,6 +1251,24 @@ _CODEX_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/side [message]", "Ask in a copy of this conversation while this one goes on [BlindPilot]"),
     ("/stop", "Stop all of Codex's background terminals [BlindPilot]"),
     ("/ultrafast", "Turn the model's Ultrafast speed on or off, where offered [BlindPilot]"),
+    ("/warnings", "Show this tab's Codex warnings and notices [BlindPilot]"),
+    ("/debug-config", "Show where Codex's configuration comes from, without secrets [BlindPilot]"),
+    ("/experimental", "Turn beta experimental features on or off [BlindPilot]"),
+    ("/memories", "Show and set Codex memory settings [BlindPilot]"),
+    ("/skills", "Turn skills for this folder on or off [BlindPilot]"),
+    ("/archive", "Archive this conversation and start a new one [BlindPilot]"),
+    ("/unarchive", "Bring back an archived conversation [BlindPilot]"),
+    ("/delete", "Delete this conversation permanently and start a new one [BlindPilot]"),
+    ("/pwd", "Say the folder this conversation runs in [BlindPilot]"),
+    ("/cwd", "Say the folder this conversation runs in [BlindPilot]"),
+    ("/app", "Open this conversation in the Codex app [BlindPilot]"),
+    ("/logout", "Sign out of Codex [BlindPilot]"),
+    ("/feedback", "Send feedback to OpenAI [BlindPilot]"),
+    ("/setup-default-sandbox", "Set up Codex's default Windows sandbox [BlindPilot]"),
+    ("/search [cached|live|off]", "Show or set Codex's web search mode [BlindPilot]"),
+    ("/usage daily", "Say Codex token use per day [BlindPilot]"),
+    ("/usage weekly", "Say Codex token use per week [BlindPilot]"),
+    ("/usage cumulative", "Say Codex's total token use [BlindPilot]"),
 ]
 
 _FREEBUFF_SLASH_COMMANDS: list[tuple[str, str]] = [
@@ -4760,6 +4794,8 @@ class PermissionDialog(wx.Dialog):
     APPROVE_EDITS, APPROVE_ASK = wx.ID_HIGHEST + 4, wx.ID_HIGHEST + 5
     # The plan is right, but not to be built yet: Claude stays in plan mode.
     HOLD = wx.ID_HIGHEST + 6
+    # Codex: allow it from now on, and build the plan in a new conversation.
+    ALWAYS, APPROVE_FRESH = wx.ID_HIGHEST + 7, wx.ID_HIGHEST + 8
 
     def __init__(
         self,
@@ -4768,6 +4804,7 @@ class PermissionDialog(wx.Dialog):
         tool: str,
         payload: dict,
         offer_session: bool,
+        always: str = "",
     ):
         plan = tool == "ExitPlanMode"
         label = backend_label(backend)
@@ -4798,10 +4835,15 @@ class PermissionDialog(wx.Dialog):
                 (self.HOLD, "Approve, &don't start"),
                 (self.DENY, "&Keep planning"),
             ]
+            if backend == BACKEND_CODEX:
+                choices.insert(2, (self.APPROVE_FRESH, "Approve, in a &new conversation"))
         else:
             choices = [(self.ALLOW, "&Allow")]
             if offer_session:
                 choices.append((self.ALLOW_SESSION, "Allow for this &session"))
+            if always:
+                shown = always if len(always) <= 60 else f"{always[:59]}…"
+                choices.append((self.ALWAYS, f"Al&ways allow {shown.replace('&', '&&')}"))
             choices.append((self.DENY, "De&ny"))
         for button_id, text in choices:
             button = wx.Button(self, button_id, text)
@@ -7053,6 +7095,46 @@ def _codex_goal_of(result: object) -> dict:
     return goal if isinstance(goal, dict) else {}
 
 
+def codex_turn_rows(turns: object) -> list[tuple[str, str, str]]:
+    """(turn id, list label, message text) for each turn, in the order given."""
+    rows: list[tuple[str, str, str]] = []
+    for turn in _codex_history_turns(turns):
+        label = " ".join(turn.prompt.split())
+        label = label if len(label) <= 150 else f"{label[:149]}…"
+        rows.append((turn.turn_id, label or "A step with no message of yours", turn.prompt))
+    return rows
+
+
+def _codex_history_turns(turns: object) -> list[HistoryTurn]:
+    history: list[HistoryTurn] = []
+    for turn in turns if isinstance(turns, list) else []:
+        if not isinstance(turn, dict) or not turn.get("id"):
+            continue
+        items = turn.get("items")
+        prompts: list[str] = []
+        answers: list[str] = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "userMessage":
+                content = item.get("content")
+                prompts.extend(
+                    str(part.get("text") or "")
+                    for part in (content if isinstance(content, list) else [])
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            elif item.get("type") in ("agentMessage", "plan") and item.get("text"):
+                answers.append(str(item["text"]))
+        history.append(
+            HistoryTurn(
+                turn_id=str(turn["id"]),
+                prompt="\n".join(filter(None, prompts)).strip(),
+                response="\n\n".join(answers),
+            )
+        )
+    return history
+
+
 def _codex_goal_line(goal: dict) -> str:
     """A goal read aloud: its status, objective, and what it has used."""
     if not goal.get("objective"):
@@ -9029,6 +9111,10 @@ class SessionPanel(wx.Panel):
         self.prompt.SetFocus()
         self._announce("Prompt inserted. Edit if needed, then press Enter to send.")
 
+    def open_prompt_history(self) -> None:
+        """Prompt History: put one of this conversation's prompts back, unsent."""
+        codex_commands.open_prompt_history(self)
+
     def _save_prompt_and_send(self) -> None:
         """Ctrl+Shift+Enter: keep this message as a saved prompt, then send it.
 
@@ -9372,7 +9458,20 @@ class SessionPanel(wx.Panel):
         _notify_if_away(self, asking)
         self._earcons.stop_progress()
         self._hide_working()
-        dlg = PermissionDialog(self, backend, tool, payload, bool(suggestions))
+        always = next(
+            (
+                str(row.get("label") or "")
+                for row in suggestions
+                if isinstance(row, dict) and row.get("type") == "codexAlways"
+            ),
+            "",
+        )
+        suggestions = [
+            row
+            for row in suggestions
+            if not (isinstance(row, dict) and row.get("type") == "codexAlways")
+        ]
+        dlg = PermissionDialog(self, backend, tool, payload, bool(suggestions), always)
         try:
             choice = dlg.ShowModal()
             reason = dlg.reason()
@@ -9381,6 +9480,12 @@ class SessionPanel(wx.Panel):
             if self._worker is not None:
                 self._earcons.start_progress()
                 self._show_working()
+        if always and choice == PermissionDialog.ALWAYS:
+            self._announce(f"Always allowed: {always}")
+            return {"behavior": "allow", "always": True}
+        if plan and backend == BACKEND_CODEX and choice == PermissionDialog.APPROVE_FRESH:
+            wx.CallAfter(self._set_mode, "acceptEdits")
+            return {"behavior": "allow", "fresh": True}
         if plan and choice in (PermissionDialog.APPROVE_EDITS, PermissionDialog.APPROVE_ASK):
             mode = "acceptEdits" if choice == PermissionDialog.APPROVE_EDITS else "default"
             # Later turns run in the mode chosen, not back in plan mode.
@@ -9418,7 +9523,7 @@ class SessionPanel(wx.Panel):
             # ExitPlanMode has only allow and deny, and allow starts the work,
             # so "approved, not yet" is a deny that says so. The mode is left
             # alone: the tab stays in plan mode.
-            self._announce("Plan approved. Claude won't start on it.")
+            self._announce(f"Plan approved. {label.split()[0]} won't start on it.")
             message = PLAN_HELD_MESSAGE
         elif plan:
             self._announce("Kept planning")
@@ -9755,7 +9860,7 @@ class SessionPanel(wx.Panel):
         in the mailbox. `_worker` is cleared on this thread when `done`
         drains, so it agrees with the rest of the state these handlers read.
         """
-        return self._worker is not None
+        return self._worker is not None or getattr(self, "_codex_thread_changing", False)
 
     def send_now(self) -> None:
         """Public entry point so the frame can fire a seeded side-chat prompt."""
@@ -9852,11 +9957,7 @@ class SessionPanel(wx.Panel):
         elif name == "/export" and not argument:
             self.export_conversation()
         elif name == "/mcp" and not argument:
-            callback = getattr(wx.GetTopLevelParent(self), "_connected_tools_active", None)
-            if callable(callback):
-                wx.CallAfter(callback)
-            else:
-                self._announce("Error: Connected Tools is not available here")
+            wx.CallAfter(self.open_codex_mcp)
         elif name == "/copy" and not argument:
             response = next((turn.response for turn in reversed(self._turns) if turn.response), "")
             self._announce(
@@ -9875,17 +9976,21 @@ class SessionPanel(wx.Panel):
                 "auto": "auto",
                 "yolo": "bypassPermissions",
             }
+            profile = getattr(self, "_codex_profile", "")
             if not argument:
-                self._announce(f"Permission mode: {_MODE_LABEL_BY_VALUE.get(self.mode, self.mode)}")
+                said = f"Permission mode: {_MODE_LABEL_BY_VALUE.get(self.mode, self.mode)}"
+                self._announce(f"{said}. Codex profile: {profile}" if profile else said)
+            elif argument.lower().split()[0] == "profile":
+                self._codex_choose_profile(argument[len("profile") :].strip())
             elif argument.lower() in modes:
                 self._set_mode(modes[argument.lower()])
             else:
-                self._announce(f"Error: Choose a mode: {', '.join(modes)}")
+                self._announce(f"Error: Choose a mode: {', '.join(modes)}, or profile and its name")
                 return True
         elif name == "/plan":
             self._set_mode("plan")
             if argument:
-                self.prompt.SetValue(f"Plan this task without changing files:\n{argument}")
+                self.prompt.SetValue(argument)
                 return False
         elif name == "/rename":
             if not argument:
@@ -9909,6 +10014,11 @@ class SessionPanel(wx.Panel):
                     on_title(self, argument)
                 else:
                     self.tab_title = argument
+                ask = getattr(self, "_codex_ask", None)
+                if self._session_id and callable(ask):
+                    # Codex's own name for the thread, set in the background;
+                    # the local rename above is already done either way.
+                    ask("thread/name/set", {"name": argument}, lambda _result: None)
                 self._announce(f"Renamed to {argument}")
         elif name == "/init" and not argument:
             self.prompt.SetValue(_AGENTS_INIT_PROMPT)
@@ -10125,7 +10235,22 @@ class SessionPanel(wx.Panel):
         """
         name, _space, argument = raw.partition(" ")
         name, argument = name.lower(), argument.strip()
-        if name in ("/fast", "/ultrafast") and not argument:
+        browse = {
+            "/plugins": "open_codex_plugins",
+            "/apps": "open_codex_apps",
+            "/hooks": "open_codex_hooks",
+            "/import": "open_codex_import",
+            "/undo": "open_codex_undo",
+            "/approve": "open_codex_denials",
+        }
+        if raw.startswith("!") and raw[1:].strip():
+            return self._codex_shell(raw[1:].strip())
+        if name in browse and not argument:
+            # After this key press is over: these open dialogs.
+            wx.CallAfter(getattr(self, browse[name]))
+        elif name == "/cd":
+            self._codex_folder(argument)
+        elif name in ("/fast", "/ultrafast") and not argument:
             self._toggle_codex_speed(name[1:])
         elif name == "/goal":
             return self._codex_goal(argument)
@@ -10148,6 +10273,8 @@ class SessionPanel(wx.Panel):
                 {},
                 lambda _result: self._announce("Codex's background terminals are stopped"),
             )
+        elif codex_commands.dispatch(self, name, argument):
+            pass
         else:
             return False
         self.prompt.SetValue("")
@@ -10183,6 +10310,35 @@ class SessionPanel(wx.Panel):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _change_codex_thread(
+        self, change: Callable[[CodexAsk], object], done: Callable[[object], None]
+    ) -> None:
+        """Keep turns out while Codex changes the conversation's stored history."""
+        if self._run_in_progress():
+            self._announce("Error: Wait for the current operation to finish")
+            return
+        thread_id = self._session_id
+        self._codex_thread_changing = True
+
+        def work() -> None:
+            try:
+                result, error = self._codex_calls(change)
+            except Exception as exc:
+                result, error = None, str(exc)
+            _call_after_alive(answered, result, error)
+
+        def answered(result: object, error: str) -> None:
+            if not self:
+                return
+            self._codex_thread_changing = False
+            if self._session_id == thread_id:
+                if error:
+                    self._announce(f"Error: {error}")
+                else:
+                    done(result)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _start_codex_request(self, text: str, method: str, params: dict) -> None:
         """Start a turn with a request of its own rather than a message.
 
@@ -10196,6 +10352,361 @@ class SessionPanel(wx.Panel):
         typed = draft.strip().lower().startswith(("/goal", "/review"))
         if not typed or self._worker is None:
             self.prompt.SetValue(draft)
+
+    def _codex_calls(self, work: Callable[[CodexAsk], object]) -> tuple[object, str]:
+        """Run requests on the app-server this tab's conversation uses. Worker thread only."""
+        account = cast(Optional[PlanAccount], self._codex_conversation_account())
+        key = ""
+        if getattr(self, "api_credits", False):
+            import api_credits
+
+            key = api_credits.get_key("codex")
+        return codex_calls(work, account, key)
+
+    def _codex_browse(
+        self,
+        what: str,
+        list_label: str,
+        load: Callable[[str], codex_browsers.Work],
+        actions: Sequence[codex_browsers.Action] = (),
+        use: Optional[tuple[str, Callable[[codex_browsers.Row], None]]] = None,
+        empty: str = "Nothing to list.",
+    ) -> None:
+        if not self._codex_only(what):
+            return
+        work = load(self.cwd or "")
+        codex_browsers.show_browser(
+            self,
+            f"Codex {what}",
+            list_label,
+            lambda: self._codex_calls(work),
+            announce,
+            _call_after_alive,
+            actions,
+            self._codex_calls,
+            use,
+            empty,
+        )
+
+    def open_codex_mcp(self) -> None:
+        self._codex_browse(
+            "MCP Servers",
+            "&Servers:",
+            codex_browsers.load_mcp,
+            codex_browsers.MCP_ACTIONS,
+            empty="Codex has no MCP servers.",
+        )
+
+    def open_codex_plugins(self) -> None:
+        self._codex_browse(
+            "Plugins", "&Plugins:", codex_browsers.load_plugins, codex_browsers.PLUGIN_ACTIONS
+        )
+
+    def open_codex_apps(self) -> None:
+        self._codex_browse(
+            "Apps",
+            "&Apps:",
+            codex_browsers.load_apps,
+            codex_browsers.APP_ACTIONS,
+            ("&Use in Message", self._use_codex_app),
+            "No apps are connected. Install one from Codex Plugins.",
+        )
+
+    def _use_codex_app(self, row: codex_browsers.Row) -> None:
+        slug = codex_browsers.app_slug(row.data["name"])
+        codex_mentions[slug] = f"app://{row.data['id']}"
+        self._type_in_prompt(f"${slug}")
+        self._announce(f"{row.data['name']} added to your message")
+
+    def _type_in_prompt(self, text: str) -> None:
+        """Put text at the cursor, with a space on either side where words would run together."""
+        value, at = self.prompt.GetValue(), self.prompt.GetInsertionPoint()
+        before = " " if at and not value[:at].endswith((" ", "\n")) else ""
+        self.prompt.WriteText(f"{before}{text} ")
+        self.prompt.SetFocus()
+
+    def open_codex_hooks(self) -> None:
+        self._codex_browse(
+            "Hooks",
+            "&Hooks:",
+            codex_browsers.load_hooks,
+            codex_browsers.HOOK_ACTIONS,
+            empty="Codex has no hooks here.",
+        )
+
+    def open_codex_import(self) -> None:
+        self._codex_browse(
+            "Import",
+            "&What can be imported:",
+            codex_browsers.load_import,
+            codex_browsers.IMPORT_ACTIONS,
+            empty="Nothing from Claude Code or Cursor is left to import.",
+        )
+
+    def mention_file(self) -> None:
+        """Mention File (menu): pick a file of this project and put its path in the message."""
+        cwd = self.cwd
+        if not cwd:
+            self._announce("Error: This session has no folder")
+            return
+
+        def load() -> tuple[object, str]:
+            names = codex_browsers.folder_files(cwd)
+            return [codex_browsers.Row(name, name, {"path": name}) for name in names], ""
+
+        def use(row: codex_browsers.Row) -> None:
+            path = row.data["path"]
+            self._type_in_prompt(f'"{path}"' if " " in path else path)
+            self._announce(f"{path} added to your message")
+
+        codex_browsers.show_browser(
+            self,
+            "Mention a File",
+            "&Files:",
+            load,
+            announce,
+            _call_after_alive,
+            use=("&Use in Message", use),
+            empty="No files in this folder.",
+        )
+
+    def _codex_shell(self, command: str) -> bool:
+        """!command: run it in this conversation, outside Codex's sandbox."""
+        if self._run_in_progress():
+            self._announce("Error: Wait for the running task to finish, then run the command")
+            return True
+        self._start_codex_request(f"!{command}", "thread/shellCommand", {"command": command})
+        return True
+
+    def _codex_folder(self, argument: str) -> None:
+        """/cd: the folder the next message works in."""
+        if not argument:
+            self._announce(f"Folder: {self.cwd or 'none'}")
+            return
+        if self._run_in_progress():
+            self._announce("Error: Wait for the running task to finish, then change folder")
+            return
+        base = self.cwd
+        change = self._codex_folder_change = object()
+
+        def work() -> None:
+            folder = Path(argument.strip('"'))
+            try:
+                folder = ((Path(base) if base else Path.home()) / folder.expanduser()).resolve()
+                found = folder.is_dir()
+            except (OSError, RuntimeError, ValueError):
+                found = False
+            _call_after_alive(done, folder, found)
+
+        def done(folder: Path, found: bool) -> None:
+            if not self or self._codex_folder_change is not change or self.cwd != base:
+                return
+            if not found:
+                self._announce(f"Error: No folder at {folder}")
+                return
+            if self._run_in_progress():
+                self._announce("Error: Wait for the running task to finish, then change folder")
+                return
+            self.cwd = str(folder)
+            self._announce(f"Folder: {folder}, from the next message")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _codex_choose_profile(self, name: str) -> None:
+        """/permissions profile: list Codex's named profiles, use one, or stop using one."""
+        if name.lower() in ("off", "none"):
+            self._codex_profile = ""
+            self._announce("Codex profile off; the permission mode decides again")
+            return
+        cwd = self.cwd
+        self._announce("Reading Codex's permission profiles")
+
+        def work() -> None:
+            _call_after_alive(
+                done,
+                *self._codex_calls(lambda ask: ask.pages("permissionProfile/list", {"cwd": cwd})),
+            )
+
+        def done(rows: object, error: str) -> None:
+            if not self:
+                return
+            profiles = [
+                str(row.get("id"))
+                for row in (rows if isinstance(rows, list) else [])
+                if row.get("allowed")
+            ]
+            if error:
+                self._announce(f"Error: {error}")
+            elif not name:
+                self._announce(f"Codex profiles: {', '.join(profiles) or 'none'}")
+            elif name not in profiles:
+                self._announce(f"Error: No profile {name}. Codex has {', '.join(profiles)}")
+            else:
+                self._codex_profile = name
+                self._announce(f"Codex profile {name}, from the next message")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_codex_denials(self) -> None:
+        """/approve: let Codex retry one step its automatic review denied."""
+        if not self._codex_only("Denied steps"):
+            return
+        thread_id = self._session_id or ""
+        rows = codex_requests.denials(thread_id)
+        if not rows:
+            self._announce("Automatic review has denied nothing in this conversation")
+            return
+        with wx.SingleChoiceDialog(
+            self,
+            "Choose the step Codex may retry once. Automatic review denied it for the reason given.",
+            "Approve a Denied Step",
+            [row["line"] for row in rows],
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                self.prompt.SetFocus()
+                return
+            row = rows[dialog.GetSelection()]
+
+        def done(_result: object) -> None:
+            codex_requests.forget_denial(thread_id, row)
+            self._announce("Approved for one retry. Ask Codex to try it again")
+
+        self._codex_ask("thread/approveGuardianDeniedAction", {"event": row["event"]}, done)
+
+    def open_codex_undo(self) -> None:
+        """/undo: take one message and everything after it out of the conversation."""
+        if not self._codex_only("Undo"):
+            return
+        thread_id = self._session_id or ""
+        if not thread_id:
+            self._announce("Error: There is no Codex conversation here yet")
+            return
+        if self._run_in_progress():
+            self._announce("Error: Wait for the running task to finish, then undo")
+            return
+        self._announce("Reading the conversation")
+
+        def read(ask: CodexAsk) -> object:
+            # Codex reverts only a conversation it has loaded.
+            ask("thread/resume", {"threadId": thread_id, "excludeTurns": True}, 60)
+            return ask(
+                "thread/turns/list",
+                {
+                    "threadId": thread_id,
+                    "limit": 50,
+                    "sortDirection": "desc",
+                    "itemsView": "full",
+                },
+                60,
+            ).get("data")
+
+        def work() -> None:
+            _call_after_alive(chosen, *self._codex_calls(read))
+
+        def chosen(turns: object, error: str) -> None:
+            if not self or self._session_id != thread_id:
+                return
+            rows = codex_turn_rows(turns)
+            if error or not rows:
+                self._announce(f"Error: {error}" if error else "There is nothing to undo")
+                return
+            with wx.SingleChoiceDialog(
+                self,
+                "Choose the message to take back, newest first. It and everything after it "
+                "leave the conversation. Files Codex changed stay as they are.",
+                "Undo",
+                [label for _turn, label, _text in rows],
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    self.prompt.SetFocus()
+                    return
+                turn, _label, text = rows[dialog.GetSelection()]
+            self._undo_codex_turn(thread_id, turn, text)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _undo_codex_turn(self, thread_id: str, turn: str, text: str) -> None:
+        title = str(getattr(self, "tab_title", "") or "Codex conversation")
+        entry = HistoryEntry(
+            backend=BACKEND_CODEX, session_id=thread_id, title=title, path="", modified=0
+        )
+
+        def revert(ask: CodexAsk) -> object:
+            ask("thread/resume", {"threadId": thread_id, "excludeTurns": True}, 60)
+            reply = ask("thread/revert", {"threadId": thread_id, "beforeTurnId": turn}, 60)
+            cursor = reply.get("turnsBackwardsCursor")
+            if not cursor:
+                return []
+            retained = ask.pages(
+                "thread/turns/list",
+                {
+                    "threadId": thread_id,
+                    "cursor": cursor,
+                    "sortDirection": "desc",
+                    "itemsView": "full",
+                },
+                60,
+            )
+            return list(reversed(_codex_history_turns(retained)))
+
+        def done(result: object) -> None:
+            draft = self.prompt.GetValue()
+            self.restore_history(entry, cast(list[HistoryTurn], result))
+            if not draft.strip():
+                self.prompt.SetValue(text)
+                self.prompt.SetInsertionPointEnd()
+            self.prompt.SetFocus()
+            self._announce(
+                "Undone. Files stay as they are. "
+                + (
+                    "Your draft is still in the prompt"
+                    if draft.strip()
+                    else "Your message is back in the prompt"
+                )
+            )
+
+        self._change_codex_thread(revert, done)
+
+    def _ask_about_codex_plan(self, plan: str) -> None:
+        """Codex's plan has ended its turn: approve it, or say what to change."""
+        if not self or self._run_in_progress():
+            return
+        answer = self._show_permission_dialog(BACKEND_CODEX, "ExitPlanMode", {"plan": plan}, [])
+        self.decisions.append(
+            (
+                "Codex asked to approve its plan",
+                "You allowed it" if answer.get("behavior") == "allow" else "You denied it",
+            )
+        )
+        if answer.get("behavior") == "allow":
+            if answer.get("fresh"):
+                self.clear_conversation()
+                message = f"Implement this plan:\n\n{plan}"
+            else:
+                message = "Implement the plan."
+            # After the mode the dialog chose has been set.
+            wx.CallAfter(self._send_aside_from_draft, message)
+            return
+        message = str(answer.get("message") or "")
+        reason = message.partition(" They said: ")[2].strip()
+        if not reason:
+            return
+        if not message.startswith(PLAN_HELD_MESSAGE):
+            self._send_aside_from_draft(reason)
+        elif not self.prompt.GetValue().strip():
+            # Nothing is to be started, so a note waits in the prompt.
+            self.prompt.SetValue(reason)
+
+    def _send_aside_from_draft(self, message: str) -> None:
+        """Send a message without losing the one being typed."""
+        if not self or self._run_in_progress():
+            return
+        draft = self.prompt.GetValue()
+        self.prompt.SetValue(message)
+        self._on_send()
+        if draft.strip() and not self.prompt.GetValue():
+            self.prompt.SetValue(draft)
+            self.prompt.SetInsertionPointEnd()
 
     def _toggle_codex_speed(self, speed: str) -> None:
         """/fast and /ultrafast: on for this tab, or back to Standard."""
@@ -10429,6 +10940,13 @@ class SessionPanel(wx.Panel):
         raw = self.prompt.GetValue().strip()
         backend = self.selected_backend()
         command = raw.split(maxsplit=1)[0].lower() if raw else ""
+        if getattr(self, "_codex_thread_changing", False):
+            self._announce("Wait for Codex to finish changing this conversation")
+            return
+        if import_context is None and worker_extra is None and raw.lower() in ("@", "/mention"):
+            self.prompt.SetValue("")
+            wx.CallAfter(self.mention_file)
+            return
         if import_context is None and worker_extra is None and backend == BACKEND_CODEX:
             if SessionPanel._codex_task_command(self, raw) or SessionPanel._codex_command(
                 self, raw
@@ -10512,6 +11030,12 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue("")
             if low.split()[1:] == ["reset"]:
                 self._open_usage_reset()
+            elif backend == BACKEND_CODEX and low.split()[1:] in (
+                ["daily"],
+                ["weekly"],
+                ["cumulative"],
+            ):
+                codex_commands.show_usage(self, low.split()[1])
             else:
                 self.open_status_dialog()
             return
@@ -10785,6 +11309,7 @@ class SessionPanel(wx.Panel):
             extra["plan_account"] = self._codex_conversation_account()
             extra["service_tier"] = getattr(self, "_codex_tier", "")
             extra["skills"] = codex_mentioned_skills(send_text or "", self.cwd)
+            extra["profile"] = getattr(self, "_codex_profile", "")
             if getattr(self, "api_credits", False):
                 import api_credits
 
@@ -11145,7 +11670,10 @@ class SessionPanel(wx.Panel):
         noun = "file" if len(names) == 1 else "files"
         return f"[Sending {len(names)} {noun}: {', '.join(names)}]"
 
-    def clear_conversation(self) -> None:
+    def clear_conversation(
+        self,
+        announcement: str = "New conversation started. The previous one is in Recent Conversations",
+    ) -> None:
         """Forget this conversation and start a fresh one in the same tab.
 
         The backend is not told anything: dropping its session id is what makes
@@ -11194,7 +11722,7 @@ class SessionPanel(wx.Panel):
         # Nothing has been said in this conversation yet, so it has no name;
         # the tab falls back to the folder until the first message gives it one.
         self._on_title(self, "")
-        self._announce("New conversation started. The previous one is in Recent Conversations")
+        self._announce(announcement)
 
     def compact_conversation(self) -> None:
         """Ask the backend to summarise this conversation in place.
@@ -11532,6 +12060,19 @@ class SessionPanel(wx.Panel):
         if kind == "auto_route":
             SessionPanel._set_auto_route(self, text)
             return
+        if getattr(self, "_session_backend", "") == BACKEND_CODEX and (
+            kind == "notice" or (kind == "tool" and text.startswith("Codex warning:"))
+        ):
+            # /warnings reads this tab's list: the last fifty warnings and
+            # notices Codex sent it, newest last.
+            notices: Optional[list[str]] = getattr(self, "_codex_notices", None)
+            if notices is None:
+                fresh: list[str] = []
+                self._codex_notices = fresh
+                notices = fresh
+            if text.strip() and (not notices or notices[-1] != text.strip()):
+                notices.append(text.strip())
+                del notices[:-50]
         if kind == "replay_end":
             # The transcript a reopened Hermes conversation replays is over;
             # whatever follows is the attached turn itself.
@@ -11954,6 +12495,7 @@ class SessionPanel(wx.Panel):
             # for a process that had already gone reads nothing, and a blank
             # question with a blank answer is not an entry in a transcript.
             self._turns.pop()
+        plan = getattr(self._worker, "plan_text", "") if answered else ""
         self._worker = None
         self._replaying = False
         # Read and cleared here, because the next turn starts from whatever
@@ -11980,7 +12522,9 @@ class SessionPanel(wx.Panel):
             )
         waiting = getattr(self, "_late_turn_waiting", None)
         self._late_turn_waiting = None
-        if written and not queued and waiting is None and SETTINGS.ask_written_questions:
+        if plan and self.mode == "plan" and not queued:
+            wx.CallAfter(self._ask_about_codex_plan, plan)
+        elif written and not queued and waiting is None and SETTINGS.ask_written_questions:
             # Posted rather than opened, so the event batch this is being
             # drained from finishes first: a modal opened inside it would hold
             # every row, cue and announcement still queued behind it.
@@ -16989,6 +17533,30 @@ class MainFrame(wx.Frame):
             "Give Codex an objective it keeps working on until it is done",
             lambda: self._panel_action("open_codex_goal"),
         )
+        add(
+            browse,
+            "Mention a File…",
+            "Pick a file of this project and put its path in your message",
+            lambda: self._panel_action("mention_file"),
+        )
+        add(
+            browse,
+            "Prompt &History…",
+            "Put one of the prompts you sent in this conversation back in the prompt, unsent",
+            lambda: self._panel_action("open_prompt_history"),
+        )
+        codex = wx.Menu()
+        for label, about, method in (
+            ("&MCP Servers…", "Sign in to Codex's MCP servers, or turn one off", "open_codex_mcp"),
+            ("&Plugins…", "Browse, install or remove Codex plugins", "open_codex_plugins"),
+            ("&Apps…", "Use a connected app in a Codex message", "open_codex_apps"),
+            ("&Hooks…", "Trust or turn off the commands Codex runs itself", "open_codex_hooks"),
+            ("&Import…", "Bring Claude Code or Cursor setup into Codex", "open_codex_import"),
+            ("&Undo…", "Take back a message and everything after it", "open_codex_undo"),
+            ("Approve a &Denied Step…", "Allow one retry of a denied step", "open_codex_denials"),
+        ):
+            add(codex, label, about, lambda chosen=method: self._panel_action(chosen))
+        browse.AppendSubMenu(codex, "Code&x Tools")
         recovery = wx.Menu()
         for retry, label in ((False, "&Branch from Here…"), (True, "&Retry from Here…")):
             self._menu_item(

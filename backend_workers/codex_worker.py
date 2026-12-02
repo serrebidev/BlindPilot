@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import queue
 import tempfile
+import webbrowser
 from typing import Optional
 
 import agent_backends as ab
 import backend_pool
+import codex_requests
 from agent_backends import CodexServer, _TurnWorker
 from markdown_rows import SentenceStreamer
 
@@ -93,6 +95,7 @@ class CodexWorker(_TurnWorker):
         # threads are read on this turn's inbox so what they do reaches the
         # window and what they ask is answered, not declined unread.
         self._children: dict[str, str] = {}
+        self._child_names: dict[str, str] = {}
         self._child_turns: dict[str, str] = {}
         # The conversation given up after an unconfirmed interrupt. The next
         # turn resumes it from disk; the server stays, other tabs are on it.
@@ -141,6 +144,16 @@ class CodexWorker(_TurnWorker):
         # starts turn after turn by itself, and this worker reads them all.
         self._goal = ""
         self._review_text = ""
+        self._buffering_said: set[str] = set()
+        # Plan mode: the plan Codex proposed, offered for approval once the
+        # turn has ended, and whether the conversation was left in that mode.
+        self.plan_text = ""
+        self._was_planning = False
+        self._codex_effort: object = None
+        # A `!` command: what it printed is the answer, and it has no turn of
+        # its own in the reply that started it.
+        self._shell = self._request is not None and self._request[0] == "thread/shellCommand"
+        self._shell_output: list[str] = []
 
     @property
     def _stderr_lines(self) -> list[str]:
@@ -488,6 +501,54 @@ class CodexWorker(_TurnWorker):
         """
         return {"approvalsReviewer": "auto_review"} if mode == "auto" else {}
 
+    def _collaboration(self) -> dict:
+        """Codex's own Plan mode, or the way back out of it.
+
+        The setting stays with the conversation, so Default is sent only to
+        one known to have been planning: it carries a model and effort, which
+        must not replace the ones the conversation already has.
+        """
+        planning = self._permission_mode == "plan"
+        if not self._codex_model or not (
+            planning or self._was_planning or self._thread_id in ab.CODEX_PLANNING
+        ):
+            return {}
+        if planning:
+            ab.CODEX_PLANNING.add(self._thread_id)
+        else:
+            ab.CODEX_PLANNING.discard(self._thread_id)
+        return {
+            "collaborationMode": {
+                "mode": "plan" if planning else "default",
+                "settings": {
+                    "model": self._codex_model,
+                    "reasoning_effort": self._effort or self._codex_effort,
+                    "developer_instructions": None,
+                },
+            }
+        }
+
+    def _policy_params(self, sandbox_key: str = "sandboxPolicy") -> dict:
+        """The approval and sandbox settings this tab shows."""
+        approval, sandbox = self._policy(self._permission_mode)
+        if self._profile:
+            # A named permission profile replaces the sandbox; Codex refuses both.
+            return {
+                "approvalPolicy": approval,
+                "permissions": self._profile,
+                **self._reviewer(self._permission_mode),
+            }
+        kind = {
+            "readOnly": "read-only",
+            "workspaceWrite": "workspace-write",
+            "dangerFullAccess": "danger-full-access",
+        }.get(str(sandbox.get("type", "")), "workspace-write")
+        return {
+            "approvalPolicy": approval,
+            sandbox_key: kind if sandbox_key == "sandbox" else sandbox,
+            **self._reviewer(self._permission_mode),
+        }
+
     def _do_run(self) -> None:
         if self._compact and not self._session_id:
             self._fail("There is no Codex conversation to compact yet")
@@ -516,18 +577,10 @@ class CodexWorker(_TurnWorker):
                 "params": {"threadId": self._session_id},
             }
         else:
-            approval, sandbox = self._policy(self._permission_mode)
-            sandbox_type = str(sandbox.get("type", ""))
             params: dict = {
                 "cwd": self._cwd,
-                "approvalPolicy": approval,
-                "sandbox": {
-                    "readOnly": "read-only",
-                    "workspaceWrite": "workspace-write",
-                    "dangerFullAccess": "danger-full-access",
-                }.get(sandbox_type, "workspace-write"),
                 "serviceName": "blindpilot",
-                **self._reviewer(self._permission_mode),
+                **self._policy_params("sandbox"),
             }
             if self._model:
                 params["model"] = self._model
@@ -584,9 +637,13 @@ class CodexWorker(_TurnWorker):
                     self._discard_server()
                     self._fail(self._error_text(error, "Could not start a Codex session"))
                     return
-                thread = (message.get("result") or {}).get("thread") or {}
-                self._codex_model = self._model or str(
-                    (message.get("result") or {}).get("model") or ""
+                opened = message.get("result") or {}
+                thread = opened.get("thread") or {}
+                self._codex_model = self._model or str(opened.get("model") or "")
+                self._codex_effort = opened.get("reasoningEffort")
+                collaboration = opened.get("collaborationMode")
+                self._was_planning = (
+                    isinstance(collaboration, dict) and collaboration.get("mode") == "plan"
                 )
                 self._thread_id = str(thread.get("id") or self._session_id or "")
                 if not self._thread_id:
@@ -626,16 +683,15 @@ class CodexWorker(_TurnWorker):
                         }
                     )
                     continue
-                approval, sandbox = self._policy(self._permission_mode)
                 if self._request is not None:
                     # A review or goal takes no settings of its own, so the
                     # tab's are put on the conversation first. A resume's are
                     # ignored by a conversation the server already holds.
                     settings = {
                         "threadId": self._thread_id,
-                        "approvalPolicy": approval,
-                        "sandboxPolicy": sandbox,
-                        **self._reviewer(self._permission_mode),
+                        "cwd": self._cwd,
+                        **self._policy_params(),
+                        **self._collaboration(),
                     }
                     for key, value in (
                         ("model", self._model),
@@ -659,14 +715,17 @@ class CodexWorker(_TurnWorker):
                     "input": [
                         *codex_input(self._prompt, self._message_files),
                         *(
-                            {"type": "skill", "name": name, "path": path}
+                            {
+                                "type": "mention" if "://" in path else "skill",
+                                "name": name,
+                                "path": path,
+                            }
                             for name, path in self._skills
                         ),
                     ],
                     "cwd": self._cwd,
-                    "approvalPolicy": approval,
-                    "sandboxPolicy": sandbox,
-                    **self._reviewer(self._permission_mode),
+                    **self._policy_params(),
+                    **self._collaboration(),
                 }
                 if self._model:
                     params["model"] = self._model
@@ -731,6 +790,9 @@ class CodexWorker(_TurnWorker):
                     if not self._turn_id:
                         goal_deadline = ab.time.monotonic() + GOAL_NEXT_TURN_SECONDS
                     continue
+                if self._shell:
+                    # Answers empty; the command's own messages name its turn.
+                    continue
                 turn = result.get("turn") or {}
                 self._turn_id = str(turn.get("id") or "")
                 self._watch_turn()
@@ -762,10 +824,10 @@ class CodexWorker(_TurnWorker):
                     # is a request id Codex holds for ever.
                     self._send(ab._declined_request(message))
                 continue
-            if (self._compact or goal_deadline) and not self._turn_id:
-                # Only compaction and a goal: `thread/compact/start` answers
-                # empty and Codex starts a goal's turns itself, so nothing but
-                # the turn's own messages will ever name its turn.
+            if (self._compact or goal_deadline or self._shell) and not self._turn_id:
+                # Only compaction, a goal and a `!` command: the first and last
+                # answer empty and Codex starts a goal's turns itself, so
+                # nothing but the turn's own messages will ever name its turn.
                 # Everywhere else the `turn/start` reply names it, and adopting
                 # from a notification instead would give a straggler from the
                 # turn before this one a way in.
@@ -805,6 +867,7 @@ class CodexWorker(_TurnWorker):
             elif method == "item/autoApprovalReview/completed":
                 said = ab.auto_review_line(params)
                 if said:
+                    codex_requests.remember_denial(params, said)
                     self._on_activity("notice", said)
             elif method == "thread/goal/updated":
                 goal = params.get("goal")
@@ -836,6 +899,15 @@ class CodexWorker(_TurnWorker):
                     # true, it is deliberate, and repeating it at the top of
                     # every single turn is noise nobody can act on.
                     self._on_activity("tool", f"Codex warning: {warning}")
+            elif method in ab.CODEX_NOTICE_METHODS:
+                turn_key = str(params.get("turnId") or self._turn_id)
+                lines = ab.codex_notice_lines(
+                    method, params, buffering_said=turn_key in self._buffering_said
+                )
+                if lines and method == "model/safetyBuffering/updated":
+                    self._buffering_said.add(turn_key)
+                for line in lines:
+                    self._on_activity("notice", line)
             elif method == "turn/completed":
                 self._accepting_input.clear()
                 turn = params.get("turn") or {}
@@ -871,7 +943,10 @@ class CodexWorker(_TurnWorker):
 
     def _complete_turn(self) -> None:
         self._charge_turn()
-        self._on_complete("".join(self._assistant_parts).strip() or self._review_text)
+        answer = "".join(self._assistant_parts).strip() or self._review_text
+        if self._shell:
+            answer = "\n\n".join(self._shell_output) or "The command printed nothing."
+        self._on_complete(answer or self.plan_text)
 
     def _goal_news(self, status: str) -> None:
         """Say where the goal stands, once each time it changes."""
@@ -1142,34 +1217,94 @@ class CodexWorker(_TurnWorker):
                     "accept" if mode in ("acceptEdits", "auto", "bypassPermissions") else "decline"
                 )
             self._send({"id": request_id, "result": {"decision": decision}})
+        elif method == "item/permissions/requestApproval":
+            self._answer_permissions(request_id, message.get("params") or {})
+        elif method == "mcpServer/elicitation/request":
+            self._answer_elicitation(request_id, message.get("params") or {})
         elif method == "item/tool/requestUserInput":
             self._answer_user_input(request_id, message.get("params") or {})
         else:
             self._send(ab._unhandled_request(request_id))
 
-    def _ask_codex_permission(self, message: dict, kind: str) -> str:
+    def _asked(self, tool: str, payload: dict, suggestions: list) -> object:
+        """The permission dialog's answer, or None where nobody can be asked."""
+        ask = self._on_permission
+        if ask is None:
+            return None
+        try:
+            return ask(tool, payload, suggestions)
+        except Exception:
+            return None
+
+    def _ask_codex_permission(self, message: dict, kind: str) -> object:
         """Ask the person about a Codex approval request; worker thread blocks.
 
-        Translates the backend-neutral dialog answer to Codex's accept/decline.
+        Translates the backend-neutral dialog answer to Codex's decision.
         A stop or closed tab denies, the same as the dialog's default.
         """
         params = message.get("params") or {}
         if not isinstance(params, dict):
             params = {}
-        tool = str(params.get("command") or params.get("tool") or kind)
-        payload = {
-            key: params[key] for key in ("command", "cwd", "reason", "explanation") if key in params
-        }
-        ask = self._on_permission
-        if ask is None:
-            return "decline"
-        try:
-            answer = ask(tool, payload, [])
-        except Exception:
-            return "decline"
-        if isinstance(answer, dict) and answer.get("behavior") == "allow":
-            return "accept"
-        return "decline"
+        named = getattr(self, "_child_names", {}).get(str(params.get("threadId") or ""), "")
+        agent = ab.subagent_line(named, 60)
+        tool, payload = codex_requests.approval_request(params, kind, agent)
+        suggestions = codex_requests.approval_suggestions(params, tool)
+        answer = self._asked(tool, payload, suggestions)
+        return codex_requests.approval_decision(answer, suggestions)
+
+    def _answer_permissions(self, request_id: object, params: dict) -> None:
+        """Codex asks for wider access than its sandbox gives, for this turn or longer."""
+        wanted = params.get("permissions")
+        wanted = wanted if isinstance(wanted, dict) else {}
+        mode = self._permission_mode
+        answer: object = {"behavior": "allow"} if mode == "bypassPermissions" else None
+        if mode in ("default", "acceptEdits", "auto"):
+            payload = {
+                "permissions": codex_requests.permission_lines(wanted),
+                "reason": str(params.get("reason") or "none given"),
+            }
+            session = codex_requests.approval_suggestions({}, "extra permissions")
+            answer = self._asked("extra permissions", payload, session)
+        decision = codex_requests.approval_decision(answer, [])
+        granted = {key: value for key, value in wanted.items() if value is not None}
+        result: dict = {"permissions": granted if decision != "decline" else {}}
+        if decision == "acceptForSession":
+            result["scope"] = "session"
+        self._send({"id": request_id, "result": result})
+
+    def _answer_elicitation(self, request_id: object, params: dict) -> None:
+        """An MCP server asks to allow a tool, open a page, or fill in a form."""
+        mode = self._permission_mode
+        result: dict = {"action": "decline", "content": None}
+        if params.get("mode") == "url":
+            url = str(params.get("url") or "")
+            if url.lower().startswith(("https://", "http://")):
+                server = str(params.get("serverName") or "An MCP server")
+                payload = {"request": str(params.get("message") or ""), "address": url}
+                answer = self._asked(f"your web browser, for {server}", payload, [])
+                if codex_requests.approval_decision(answer, []) != "decline":
+                    webbrowser.open(url)
+                    result = {"action": "accept", "content": None}
+        elif codex_requests.is_confirmation(params):
+            name, payload, suggestions = codex_requests.tool_approval(params)
+            answer = None
+            if mode == "bypassPermissions":
+                answer = {"behavior": "allow"}
+            elif mode not in ("plan", "dontAsk"):
+                answer = self._asked(name, payload, suggestions)
+            result = codex_requests.tool_approval_result(answer)
+        elif self._on_question is not None:
+            asked = codex_requests.elicitation_questions(params)
+            message = str(params.get("message") or "")
+            if message:
+                self._on_activity("notice", message)
+            answers = self._on_question(asked) if asked else None
+            result = codex_requests.elicitation_result(params, answers)
+            if result["action"] != "accept" and answers is not None:
+                self._on_activity(
+                    "notice", "The form was not sent: a required answer was missing or not valid."
+                )
+        self._send({"id": request_id, "result": result})
 
     def _answer_user_input(self, request_id: object, params: dict) -> None:
         """Put request_user_input in front of the person and answer it.
@@ -1217,6 +1352,7 @@ class CodexWorker(_TurnWorker):
                 if thread in self._children:
                     continue
                 self._children[thread] = ab.SUBAGENT_RUNNING
+                self._child_names[thread] = prompt or "Subagent"
                 if server is not None and inbox is not None:
                     server.attach(thread, inbox)
                 self._on_subagent(
@@ -1325,6 +1461,12 @@ class CodexWorker(_TurnWorker):
         elif kind == "exitedReviewMode":
             # The same text normally follows as the answer; kept in case not.
             self._review_text = str(item.get("review") or "").strip()
+        elif kind == "plan" and str(item.get("text") or "").strip():
+            # The plan is the answer in Plan mode, so it is read as one.
+            self._reasoning_streams.pop(item_id, None)
+            self.plan_text = str(item["text"]).strip()
+            self._assistant_parts.append(f"\n\n{self.plan_text}")
+            self._on_activity("assistant", self.plan_text)
         elif kind in ("reasoning", "plan"):
             reasoning = "".join(self._reasoning_streams.pop(item_id, []))
             if reasoning:
@@ -1332,7 +1474,12 @@ class CodexWorker(_TurnWorker):
         elif kind == "commandExecution":
             chunks = self._tool_outputs.pop(item_id, [])
             output = "".join(chunks) or str(item.get("aggregatedOutput") or "")
-            if output.strip():
+            if self._shell:
+                code = item.get("exitCode")
+                failed = f"Exit code {code}" if code else ""
+                text = f"```\n{output.strip()}\n```" if output.strip() else ""
+                self._shell_output.extend(part for part in (text, failed) if part)
+            elif output.strip():
                 self._on_activity("result", output.strip())
         elif kind == "fileChange":
             changes = item.get("changes") or []
@@ -1342,3 +1489,16 @@ class CodexWorker(_TurnWorker):
                     summary.append(f"{change.get('kind') or 'changed'}: {change['path']}")
             if summary:
                 self._on_activity("result", "\n".join(summary))
+        elif kind == "mcpToolCall":
+            # A failed MCP call otherwise completes in silence: its error is
+            # the result, the way a failed command's output is.
+            error = item.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            if not message and item.get("status") == "failed":
+                message = "the call failed"
+            if message:
+                self._on_activity(
+                    "result",
+                    f"Using {item.get('server') or 'MCP'}: {item.get('tool') or 'tool'} "
+                    f"failed: {message}",
+                )

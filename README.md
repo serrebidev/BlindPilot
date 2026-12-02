@@ -186,8 +186,17 @@ These work in Codex sessions. Type them in the prompt, or pick them from Slash C
 - **`/side` and a message** opens a new tab with a copy of this conversation, even while Codex is working, so you can ask about it without disturbing it.
 - **`/fast`** and **`/ultrafast`** turn a faster speed on or off for this tab, where your model and account offer it. They use more allowance. Session Status says when one is on, and choosing another model goes back to Standard.
 - **`/ps`** lists Codex's background terminals so you can stop one; **`/stop`** stops them all.
-- **`/diff`**, **`/copy`**, **`/export`**, **`/mcp`**, **`/permissions`**, **`/plan`**, **`/rename`** and **`/fork`** run what BlindPilot already has: Changed Files, copying the last response, Export, Connected Tools, the permission mode, plan mode, the conversation's name, and Branch from Here. **`/init`** asks Codex to write AGENTS.md, and **`/recap`** asks for a short summary so far.
+- **`/diff`**, **`/copy`**, **`/export`**, and **`/fork`** open Changed Files, copy the last response, export the conversation, and branch from the selected message. **`/init`** asks Codex to write AGENTS.md, and **`/recap`** asks for a short summary.
 - **Skills** are in the Slash Command list as `$name`. Put `$name` anywhere in a message to use one.
+
+### Codex tools and settings
+
+- **`/mcp`**, **`/plugins`**, **`/apps`**, **`/hooks`**, and **`/import`** open the corresponding Codex lists. These are also under Conversation, Find and Browse, Codex Tools. From Apps, choose an app to insert its mention in the draft.
+- **`/plan [task]`** uses Codex Plan mode. When Codex proposes a plan, BlindPilot asks whether to implement it or keep planning. **`/permissions profile [name]`** lists or selects named permission profiles. **`/approve`** lets you approve one retry of a step Codex's automatic review denied.
+- **`/undo`** takes back a selected message and all later messages. It leaves file changes in place. **`/archive`**, **`/unarchive`**, **`/delete`**, and **`/rename [name]`** manage Codex conversations. **`/app`** opens the conversation in the Codex app.
+- **`/cd <folder>`** changes the working folder. **`/pwd`** and **`/cwd`** say which folder is in use. Start your message with **`!`** to run a shell command directly outside Codex's sandbox.
+- **`/warnings`** reads recent Codex notices for this tab. **`/debug-config`** shows which keys come from each config layer. **`/experimental`**, **`/memories`**, **`/skills`**, and **`/search`** manage Codex features, memories, skills, and web search. **`/usage daily`**, **`/usage weekly`**, and **`/usage cumulative`** report token use.
+- **`/feedback`** opens a form for sending feedback to OpenAI. **`/logout`** signs out. On Windows, **`/setup-default-sandbox`** checks the sandbox and offers to set it up.
 
 Chat Permissions, also under Conversation, Find and Browse, lists what this session may do without asking: its permission mode, the rules you granted it with Allow for this session (kept with the conversation, so they are still listed after you reopen it), and, for Claude Code, the rules in Claude Code's own settings files that apply to this folder, each named with the file it came from. BlindPilot only reads those files; change them in Claude Code, for example with /permissions.
 
@@ -200,6 +209,8 @@ Other Machines (Ctrl+Shift+U) reaches your Claude Code sessions on other compute
 Copy Session Link copies a Markdown link that reopens this conversation in BlindPilot, to paste into a note or another session. With the installer's copy on Windows, opening the link brings BlindPilot forward, starting it if it isn't running, and reopens the conversation in a tab. A link only ever reopens a conversation: it never sends anything.
 
 ### Saved Prompts
+
+Prompt History, under Conversation, Find and Browse, lets you search messages you sent in the current conversation. Select a prompt and press Enter to insert it at the cursor. Mention a File in the same menu inserts a path from the working folder. You can also type `/mention` or `@` by itself and press Enter to open the file picker. Both features work with every Agent backend.
 
 Ctrl+Shift+P opens your saved prompts: messages you send a lot, each with a name. Arrow through them and the full text shows underneath. Enter puts the prompt where your cursor is in the prompt box, ready to change and send. Nothing is sent until you press Enter.
 

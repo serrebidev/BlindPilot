@@ -74,15 +74,24 @@ def test_commands_open_what_blindpilot_already_has(command, method):
     assert tab.prompt.GetValue() == ""
 
 
-def test_mcp_opens_connected_tools_on_the_frame(monkeypatch):
+def test_mcp_opens_codex_servers(monkeypatch):
     opened = []
-    frame = type("Frame", (), {"_connected_tools_active": lambda _self: opened.append(True)})()
-    monkeypatch.setattr(app.wx, "GetTopLevelParent", lambda _tab: frame)
     monkeypatch.setattr(app.wx, "CallAfter", lambda fn: fn())
-    tab = panel("/mcp")
+    tab = panel("/mcp", open_codex_mcp=lambda: opened.append(True))
     assert tab._codex_command("/mcp") is True
     assert opened == [True]
     assert tab.prompt.GetValue() == ""
+
+
+@pytest.mark.parametrize("backend", [app.BACKEND_CODEX, app.BACKEND_CLAUDE])
+@pytest.mark.parametrize("command", ["@", "/mention"])
+def test_file_picker_opens_without_sending(monkeypatch, backend, command):
+    drafts = []
+    tab = panel(command, selected_backend=lambda: backend)
+    tab.mention_file = lambda: drafts.append(tab.prompt.GetValue())
+    monkeypatch.setattr(app.wx, "CallAfter", lambda fn: fn())
+    app.SessionPanel._on_send(tab)
+    assert drafts == [""]
 
 
 def test_copy_copies_the_last_response(monkeypatch):
@@ -121,12 +130,12 @@ def test_permissions_announces_and_sets_the_mode():
     assert modes == ["acceptEdits", "bypassPermissions"]
 
 
-def test_plan_switches_mode_and_sends_the_task_as_a_planning_request():
+def test_plan_switches_to_codex_plan_mode_and_sends_the_task():
     modes = []
     tab = panel("/plan add a search feature", _set_mode=modes.append)
     assert tab._codex_command("/plan add a search feature") is False
     assert modes == ["plan"]
-    assert tab.prompt.GetValue() == "Plan this task without changing files:\nadd a search feature"
+    assert tab.prompt.GetValue() == "add a search feature"
     bare = panel("/plan", _set_mode=modes.append)
     assert bare._codex_command("/plan") is True
     assert bare.prompt.GetValue() == ""

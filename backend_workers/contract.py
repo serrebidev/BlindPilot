@@ -84,6 +84,8 @@ class CodexOptions:
     # An app-server request that starts this turn in place of a message:
     # (method, parameters without the thread id).
     request: tuple[str, dict] | None = None
+    # A named Codex permission profile in place of the mode's own sandbox.
+    profile: str = ""
 
 
 @dataclass(frozen=True)

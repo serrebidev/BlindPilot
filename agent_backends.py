@@ -1447,6 +1447,74 @@ def _codex_rate_limits(server: "CodexServer", timeout: int) -> object:
     return _codex_server_request(server, timeout, "account/rateLimits/read", {})
 
 
+class CodexRefused(Exception):
+    """Codex answered one request with an error, or not at all."""
+
+
+class CodexAsk:
+    """Several questions put to one app-server while it is held for them."""
+
+    def __init__(self, server: "CodexServer"):
+        self.server = server
+
+    def __call__(self, method: str, params: dict, timeout: int = 15) -> dict:
+        result, error = _codex_server_answer(self.server, timeout, method, params)
+        if error:
+            raise CodexRefused(error)
+        return result if isinstance(result, dict) else {}
+
+    def pages(self, method: str, params: dict, timeout: int = 15) -> list[dict]:
+        """Every row of a paged list."""
+        rows: list[dict] = []
+        cursor: object = None
+        # Bounded, so a server that repeats a cursor cannot hold the worker.
+        for _page in range(50):
+            asked = {**params, "cursor": cursor} if cursor else params
+            result = self(method, asked, timeout)
+            data = result.get("data")
+            rows.extend(
+                row for row in (data if isinstance(data, list) else []) if isinstance(row, dict)
+            )
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+        return rows
+
+
+def codex_calls(
+    work: Callable[[CodexAsk], object], account: Optional[PlanAccount], api_key: str = ""
+) -> tuple[object, str]:
+    """Run ``work`` against the app-server a conversation runs on: (result, why not).
+
+    For requests that must reach one process in turn, such as a sign-in whose
+    browser callback it listens for. The held process is used where there is
+    one; otherwise one is started and stopped again.
+    """
+    key = codex_credits_pool_key(api_key) if api_key else codex_pool_key(account)
+    shared = backend_pool.pool()
+    server: Optional[CodexServer] = None
+    with _CODEX_START_LOCK:
+        held = shared.take(key)
+        if held is not None:
+            shared.keep(key, held)
+            server = cast(CodexServer, held.handle)
+            server.borrow()
+    started: Optional[CodexServer] = None
+    try:
+        if server is None:
+            started = _start_codex_server(plan_account=account, api_key=api_key)
+            if not _codex_usage_handshake(started):
+                return None, "Codex did not start"
+        return work(CodexAsk(cast(CodexServer, server or started))), ""
+    except (CodexRefused, OSError) as exc:
+        return None, str(exc)
+    finally:
+        if server is not None:
+            server.give_back()
+        if started is not None:
+            started.stop()
+
+
 def codex_conversation_call(
     method: str, params: dict, account: Optional[PlanAccount], api_key: str = "", timeout: int = 15
 ) -> tuple[object, str]:
@@ -1506,6 +1574,10 @@ def _codex_speed_rows(result: object, model: str) -> dict[str, str]:
     }
 
 
+# Conversations BlindPilot put in Codex's Plan mode, which they stay in until told otherwise.
+CODEX_PLANNING: set[str] = set()
+# Apps and plugins chosen for a message, as $name to what Codex calls them.
+codex_mentions: dict[str, str] = {}
 _codex_skill_lists: dict[str, dict[str, tuple[str, str]]] = {}
 _CODEX_SKILL_MENTION = re.compile(r"(?<!\S)\$([\w:.-]+)")
 
@@ -1546,7 +1618,11 @@ def codex_mentioned_skills(text: str, cwd: Optional[str]) -> tuple[tuple[str, st
     """
     known = _codex_skill_lists.get(cwd or "", {})
     names = dict.fromkeys(_CODEX_SKILL_MENTION.findall(text))
-    return tuple((name, known[name][1]) for name in names if name in known)
+    return tuple((name, known[name][1]) for name in names if name in known) + tuple(
+        (name, codex_mentions[name])
+        for name in names
+        if name in codex_mentions and name not in known
+    )
 
 
 def _codex_call(binary: str, timeout: int, method: str, params: dict) -> object:
@@ -3557,8 +3633,12 @@ def _declined_request(message: dict) -> dict:
             question.id or question.question: {"answers": []} for question in questions
         }
         return {"id": request_id, "result": {"answers": answers}}
+    if method == "item/permissions/requestApproval":
+        return {"id": request_id, "result": {"permissions": {}}}
     if method.endswith("requestApproval"):
         return {"id": request_id, "result": {"decision": "decline"}}
+    if method == "mcpServer/elicitation/request":
+        return {"id": request_id, "result": {"action": "cancel", "content": None}}
     return _unhandled_request(request_id)
 
 
@@ -4201,6 +4281,7 @@ class _TurnWorker(threading.Thread):
         service_tier: str = "",
         skills: tuple[tuple[str, str], ...] = (),
         request: Optional[tuple[str, dict]] = None,
+        profile: str = "",
     ) -> None:
         super().__init__(daemon=True)
         self._prompt = prompt
@@ -4236,6 +4317,8 @@ class _TurnWorker(threading.Thread):
         self._service_tier = service_tier
         self._skills = skills
         self._request = request
+        # A named Codex permission profile used in place of the mode's sandbox.
+        self._profile = profile
         self._fork_source = fork_source
         self._fork_at = fork_at
         self._cancelled = False
@@ -4324,6 +4407,10 @@ def auto_review_line(params: dict) -> str:
             what = f"network access to {action['host']}"
         elif kind == "mcpToolCall" and action.get("toolName"):
             what = f"the {action['toolName']} tool"
+        elif kind == "writeStdin":
+            what = "input to a running command"
+        elif kind == "requestPermissions":
+            what = "extra permissions"
     line = f"Automatic review {verdict} {what}"
     risk = review.get("riskLevel")
     if isinstance(risk, str) and risk:
@@ -4354,7 +4441,123 @@ def _codex_item_label(item: dict) -> str:
         return f"Viewing {item.get('path') or 'image'}"
     if kind == "enteredReviewMode":
         return f"Reviewing {item.get('review') or 'changes'}"
+    if kind == "contextCompaction":
+        return "Compacting the conversation"
+    if kind == "dynamicToolCall":
+        return f"Calling {item.get('tool') or 'a dynamic tool'}"
+    if kind == "imageGeneration":
+        return "Generating an image"
     return ""
+
+
+#: The app-server notifications BlindPilot turns into spoken notices. Every
+#: other notification is either handled by name in the worker's loop or is
+#: progress nobody needs read aloud.
+CODEX_NOTICE_METHODS = frozenset(
+    {
+        "model/rerouted",
+        "model/safetyBuffering/updated",
+        "model/verification",
+        "guardianWarning",
+        "deprecationNotice",
+        "hook/completed",
+        "mcpServer/startupStatus/updated",
+        "error",
+    }
+)
+
+
+def _notice_text(value: object) -> str:
+    """One notification field as a single spoken line, or nothing."""
+    if isinstance(value, str):
+        return " ".join(value.split())
+    if isinstance(value, dict):
+        for key in ("message", "text", "summary"):
+            text = _notice_text(value.get(key))
+            if text:
+                return text
+    return ""
+
+
+def codex_notice_lines(method: str, params: object, *, buffering_said: bool = False) -> list[str]:
+    """The spoken notice for one Codex notification, or nothing.
+
+    Pure: the worker owns the one piece of state (buffering is said once
+    per turn) and passes it in as ``buffering_said``. Notifications that
+    carry no news for a listener -- a hook that ran fine, an MCP server
+    that started, an error Codex is not retrying -- return nothing.
+    """
+    if not isinstance(params, dict):
+        return []
+    if method == "model/rerouted":
+        came = _notice_text(params.get("fromModel") or params.get("from"))
+        went = _notice_text(params.get("toModel") or params.get("to"))
+        if came and went:
+            return [f"Model rerouted from {came} to {went}"]
+        return ["Model rerouted to a different model"]
+    if method == "model/safetyBuffering/updated":
+        if params.get("showBufferingUi") is not True or buffering_said:
+            return []
+        faster = _notice_text(params.get("fasterModel"))
+        if faster:
+            return [f"Safety buffering: {faster} is answering while the reply is checked"]
+        return ["Safety buffering is on for this reply"]
+    if method == "model/verification":
+        detail = _notice_text(
+            params.get("summary") or params.get("verification") or params.get("status")
+        )
+        return [f"Model verification: {detail}" if detail else "Model verification updated"]
+    if method == "guardianWarning":
+        detail = _notice_text(params.get("message") or params.get("text"))
+        return [f"Guardian warning: {detail}" if detail else "Guardian warning from Codex"]
+    if method == "deprecationNotice":
+        summary = _notice_text(params.get("summary"))
+        details = _notice_text(params.get("details"))
+        line = f"Deprecation notice: {summary}" if summary else "Deprecation notice from Codex"
+        if details and details != summary:
+            line += f" {details}"
+        return [line]
+    if method == "hook/completed":
+        run = params.get("run")
+        run = run if isinstance(run, dict) else params
+        status = str(run.get("status") or "")
+        if status not in ("failed", "blocked", "stopped"):
+            return []
+        event = _notice_text(run.get("eventName") or run.get("event") or run.get("name"))
+        line = f"Hook {event + ' ' if event else ''}{status}"
+        message = _notice_text(run.get("statusMessage"))
+        if message:
+            line += f": {message}"
+        entries = run.get("entries")
+        texts = []
+        if isinstance(entries, list):
+            texts = [
+                _notice_text(entry.get("text") or entry.get("message"))
+                for entry in entries
+                if isinstance(entry, dict)
+            ]
+        texts = [text for text in texts if text]
+        if texts:
+            line += " " + " ".join(texts)
+        return [line]
+    if method == "mcpServer/startupStatus/updated":
+        if str(params.get("status") or "") != "failed":
+            return []
+        server = _notice_text(params.get("name") or params.get("server"))
+        line = f"MCP server {server + ' ' if server else ''}failed to start"
+        reason = _notice_text(params.get("error") or params.get("message"))
+        if str(params.get("failureReason") or "") == "reauthenticationRequired":
+            line += ". Sign-in is needed; use /mcp to reconnect"
+        elif reason:
+            line += f": {reason}"
+        return [line]
+    if method == "error":
+        if params.get("willRetry") is not True:
+            return []
+        detail = _notice_text(params.get("error") or params.get("message"))
+        line = "Codex hit an error and will retry"
+        return [f"{line}: {detail}" if detail else line]
+    return []
 
 
 def _line_change_counts(old: str, new: str) -> tuple[int, int]:
