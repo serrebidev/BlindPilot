@@ -147,6 +147,12 @@ def test_fallback_model_note_is_announced(monkeypatch):
         def _hide_working(self):
             pass
 
+        def _focus_is_on_bottom_row(self):
+            # No bottom row on this stand-in; with an earlier GUI test's wx
+            # app still alive the real check reached for attach_btn and
+            # failed the v0.68.0 release run.
+            return False
+
         def _note_context(self, value):
             pass
 

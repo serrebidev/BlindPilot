@@ -1,3 +1,11 @@
+# BlindPilot 0.68.1
+
+**The send-time focus fix, released.** 0.68.0 was never published, so its changes below reach you in this version: focus stays on the prompt after sending, a finished turn returns focus there, and Ctrl+Enter sends from anywhere on the bottom row.
+
+**Tab works along the bottom row during a turn.** Tab and Shift+Tab move through Attach, Slash, Send, Steer, Stop, and Permission mode while a turn runs, so Stop can be reached from the keyboard.
+
+**The focus log says what moved focus.** With "Record focus changes in the log" on in Preferences, every focus change says whether BlindPilot moved it or Windows did, and every Tab and Enter key is noted. It still never records what you typed. Thanks to István Tábor for the detailed logs.
+
 # BlindPilot 0.68.0
 
 **Focus stays on the prompt while a turn runs.** After sending, focus slid away from the prompt by itself -- through Attach, Slash, Send, and Permission mode, one step a second, with no keys pressed -- and Ctrl+Enter in the prompt landed on Attach instead of sending, so a second Ctrl+Enter opened the Attach menu. The prompt was never disabled by the app, but nothing held focus there either, so whatever moved it won. Now a move onto the bottom row during a run, with no Tab and no click behind it, goes straight back to the prompt. Sending puts focus on the prompt, and a finished turn returns it there. Ctrl+Enter sends from anywhere on the bottom row, so it can no longer open Attach by accident.

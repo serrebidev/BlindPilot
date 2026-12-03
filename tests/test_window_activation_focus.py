@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 
 import pytest
 import wx
@@ -422,7 +423,12 @@ def test_focus_log_names_the_responses_control(monkeypatch, tmp_path, caplog, te
             with caplog.at_level(logging.DEBUG, logger="blindpilot.focus"):
                 responses.GetEventHandler().ProcessEvent(wx.ChildFocusEvent(responses))
 
-            assert f"focused {type(responses).__name__}(Responses) (remembered)" in caplog.messages
+            # The line also says what moved focus: here, the test itself.
+            assert any(
+                line.startswith(f"focused {type(responses).__name__}(Responses) by ")
+                and line.endswith(" (remembered)")
+                for line in caplog.messages
+            )
             assert frame._last_focused_child is responses
         finally:
             frame.Destroy()
@@ -522,7 +528,7 @@ def test_a_tab_move_during_a_run_is_allowed(monkeypatch, tmp_path):
         try:
             app.ProcessPendingEvents()
             _show_page(page)
-            frame._tab_routed_focus = True
+            frame._tab_pressed_at = time.monotonic()
             _slide(page, page.attach_btn)
 
             assert taken == []
@@ -557,7 +563,7 @@ def test_a_click_move_during_a_run_is_allowed(monkeypatch, tmp_path):
 
 
 def test_routing_a_tab_marks_the_move_as_user_initiated(monkeypatch, tmp_path):
-    """Tab from the prompt routes through the hook and sets the flag."""
+    """Tab from the prompt routes through the hook and marks the move."""
     with _running_app() as app:
         frame = _frame(monkeypatch, tmp_path)
         try:
@@ -570,7 +576,7 @@ def test_routing_a_tab_marks_the_move_as_user_initiated(monkeypatch, tmp_path):
             event.SetKeyCode(wx.WXK_TAB)
             frame.GetEventHandler().ProcessEvent(event)
 
-            assert frame._tab_routed_focus is True
+            assert time.monotonic() - frame._tab_pressed_at < blindpilot_app._TAB_FOCUS_SECONDS
         finally:
             frame.Destroy()
 
@@ -668,3 +674,55 @@ def test_turn_end_leaves_focus_in_the_responses(monkeypatch, tmp_path):
             assert taken == []
         finally:
             frame.Destroy()
+
+
+def test_a_native_tab_along_the_row_during_a_run_is_allowed(monkeypatch, tmp_path):
+    """Tab from Attach to Slash is native, not routed, and still the user's own.
+
+    0.68.0 trusted only routed Tabs, so a mid-run Tab from Attach went back
+    to the prompt and Stop could not be reached from the keyboard.
+    """
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.attach_btn))
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(wx.WXK_TAB)
+            frame.GetEventHandler().ProcessEvent(event)
+            _slide(page, page.slash_btn)
+
+            assert taken == []
+            assert frame._last_focused_child is page.slash_btn
+        finally:
+            frame.Destroy()
+
+
+def test_an_old_tab_does_not_wave_a_later_slide_through(monkeypatch, tmp_path):
+    """A Tab seconds ago is not behind a move now: the slide still goes back."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            frame._tab_pressed_at = time.monotonic() - 5
+            _slide(page, page.attach_btn)
+
+            assert taken == ["prompt"]
+        finally:
+            frame.Destroy()
+
+
+def test_the_focus_log_names_the_code_that_moved_focus():
+    """The focus log says which function moved focus, innermost first."""
+
+    def _on_child_focus() -> str:
+        return blindpilot_app._focus_mover()
+
+    def focus_prompt() -> str:
+        return _on_child_focus()
+
+    assert focus_prompt().startswith("by focus_prompt:")

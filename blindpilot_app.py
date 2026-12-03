@@ -45,6 +45,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -434,7 +435,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.68.0"
+APP_VERSION = "0.68.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -15480,6 +15481,54 @@ def _mouse_button_down() -> bool:
     return state.LeftIsDown() or state.RightIsDown()
 
 
+# How long after a Tab a focus landing still counts as that Tab's. A Tab
+# from the prompt moves focus 75 ms later (focus_first_action_delayed); the
+# slide István logged took a step a second, well outside this.
+_TAB_FOCUS_SECONDS = 0.5
+
+
+def _key_label(event: wx.KeyEvent) -> str:
+    """A Tab or Enter key with its modifiers, for the focus log."""
+    name = "Tab" if event.GetKeyCode() == wx.WXK_TAB else "Enter"
+    held = [
+        mod
+        for mod, down in (
+            ("Ctrl", event.ControlDown()),
+            ("Shift", event.ShiftDown()),
+            ("Alt", event.AltDown()),
+        )
+        if down
+    ]
+    return "+".join([*held, name])
+
+
+def _focus_mover() -> str:
+    """What moved focus, for the focus log: the app's own code, or Windows.
+
+    Called from the child-focus handler, which runs inside whatever moved
+    focus. App frames between it and main() name the code that asked; none
+    means Windows moved it -- a key, a click, or the focused control being
+    disabled, which in wx on Windows hands focus to the next control just as
+    Tab would (issue #25). wx's own Python frames (CallAfter, CallLater) are
+    plumbing and skipped.
+    """
+    stack = traceback.extract_stack()[:-2]  # this function and the handler
+    start = max(
+        (
+            i
+            for i, f in enumerate(stack)
+            if f.name == "main" and f.filename.endswith("blindpilot_app.py")
+        ),
+        default=-1,
+    )
+    code = [
+        f"{f.name}:{f.lineno}" for f in stack[start + 1 :] if "wx" not in Path(f.filename).parts
+    ]
+    if not code:
+        return "by Windows"
+    return "by " + " < ".join(reversed(code[-3:]))
+
+
 def _apply_focus_logging() -> None:
     """Let the focus log through even when the general level is INFO.
 
@@ -15571,10 +15620,11 @@ class MainFrame(wx.Frame):
         self._activation_focus_timer: Optional[wx.CallLater] = None
         self._activation_focus_target: Optional[wx.Window] = None
         self._activation_restore_pending: bool = False
-        # Set by the char hook when it routes a Tab that really moved focus,
-        # so the focus guard can tell a Tab apart from a move that arrived
-        # on its own. Consumed by the next child-focus event, whatever it is.
-        self._tab_routed_focus: bool = False
+        # When the char hook last saw a Tab or Shift+Tab, so the focus guard
+        # can tell the person's own move -- routed or native -- apart from a
+        # move that arrived on its own. A time, not a flag: a Tab that moved
+        # nothing must not wave through a slide seconds later.
+        self._tab_pressed_at: float = float("-inf")
         self._activation_settle_attempts: int = 0
         self._activation_settle_max: int = _ACTIVATION_FOCUS_SETTLE_ATTEMPTS
         self.Bind(wx.EVT_ACTIVATE, self._on_window_activate)
@@ -16228,6 +16278,11 @@ class MainFrame(wx.Frame):
         return False
 
     def _on_agent_char_hook(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() in (wx.WXK_TAB, wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            # Only these keys, never typed text: they are the ones that move
+            # focus or send, so the log can show whether a slide had a key
+            # behind it (issue #25).
+            _log_focus(f"key {_key_label(event)}")
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and (
             event.ControlDown() or event.CmdDown()
         ):
@@ -16260,8 +16315,11 @@ class MainFrame(wx.Frame):
             # hook from swallowing it as a plain Tab.
             self._cycle_tab(-1 if event.ShiftDown() else +1)
             return
+        # Every Tab is the person's own move, the native ones from Attach to
+        # Slash or back from the permission picker included; 0.68.0 trusted
+        # only routed Tabs and threw a mid-run Tab to Stop back to the prompt.
+        self._tab_pressed_at = time.monotonic()
         if self._route_agent_tab(wx.Window.FindFocus(), event.ShiftDown()):
-            self._tab_routed_focus = True
             return
         event.Skip()
 
@@ -16463,7 +16521,8 @@ class MainFrame(wx.Frame):
         focused = event.GetWindow()
         if focused is None or focused is self or focused.GetTopLevelParent() is not self:
             return
-        allowed, self._tab_routed_focus = self._tab_routed_focus, False
+        mover = _focus_mover() if SETTINGS.debug_focus else ""
+        allowed = time.monotonic() - self._tab_pressed_at < _TAB_FOCUS_SECONDS
         if self._focus_slid_during_run(focused) and not allowed and not _mouse_button_down():
             # A turn is running and focus arrived on a bottom-row control
             # with no Tab and no click behind it: the slide István's log
@@ -16471,13 +16530,15 @@ class MainFrame(wx.Frame):
             # a second, no keys pressed). The prompt is where the next
             # message is typed, so it goes back there, and the slide is
             # never remembered as the place to restore to (issue #25).
-            _log_focus(f"focus slid to {_focus_label(focused)} during a run; back to the prompt")
+            _log_focus(
+                f"focus slid to {_focus_label(focused)} {mover} during a run; back to the prompt"
+            )
             page = self.notebook.GetCurrentPage()
             if isinstance(page, SessionPanel):
                 page.focus_prompt()
             return
         if focused is not self._last_focused_child:
-            _log_focus(f"focused {_focus_label(focused)} (remembered)")
+            _log_focus(f"focused {_focus_label(focused)} {mover} (remembered)")
         self._last_focused_child = focused
 
     def _focus_slid_during_run(self, focused: wx.Window) -> bool:

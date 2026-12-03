@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.68.1 - 2026-12-03
+
+v0.68.0 was tagged but never published: one test stand-in lacked the bottom row, and the release run stopped. This release carries its focus fixes, with one correction. The 0.68.0 guard trusted only a Tab routed out of the prompt, so a Tab from Attach to Slash, or on to Stop, during a run was thrown back to the prompt; any Tab or Shift+Tab in the last half second now counts as the person's own move. With focus logging on, the log records Tab and Enter keys and says what moved focus each time: the app's own code, by function and line, or Windows (a key, a click, or a disabled control) (Forgejo #25, GitHub #157).
+
 ## v0.68.0 - 2026-12-02
 
 After sending, focus slid away from the prompt by itself -- prompt, Attach, Slash, Send, Permission mode, one step a second, no keys pressed -- and Ctrl+Enter in the prompt landed on Attach instead of sending (Forgejo #25, GitHub #157). The prompt was never disabled by the app, but nothing held focus there either. A move onto the bottom row during a run, with no Tab and no click behind it, now goes back to the prompt; sending anchors focus on the prompt; a finished turn returns it there; and Ctrl+Enter sends from anywhere on the bottom row. The prompt stays editable while a turn runs, so the next message can be typed during it.
