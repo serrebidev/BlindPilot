@@ -1495,7 +1495,19 @@ class CodexWorker(_TurnWorker):
             error = item.get("error")
             message = error.get("message") if isinstance(error, dict) else error
             if not message and item.get("status") == "failed":
-                message = "the call failed"
+                # MCP tool errors can arrive as text content instead of an RPC error.
+                result = item.get("result") or {}
+                message = (
+                    "\n".join(
+                        entry["text"].strip()
+                        for entry in result.get("content") or []
+                        if isinstance(entry, dict)
+                        and entry.get("type") == "text"
+                        and isinstance(entry.get("text"), str)
+                        and entry["text"].strip()
+                    )
+                    or "the call failed"
+                )
             if message:
                 self._on_activity(
                     "result",

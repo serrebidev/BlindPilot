@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.68.2 - 2026-12-03
+
+Show error text returned inside failed Codex MCP tool results. Document how to use Brave with Codex through Playwright MCP on Linux.
+
 ## v0.68.1 - 2026-12-03
 
 v0.68.0 was tagged but never published: one test stand-in lacked the bottom row, and the release run stopped. This release carries its focus fixes, with one correction. The 0.68.0 guard trusted only a Tab routed out of the prompt, so a Tab from Attach to Slash, or on to Stop, during a run was thrown back to the prompt; any Tab or Shift+Tab in the last half second now counts as the person's own move. With focus logging on, the log records Tab and Enter keys and says what moved focus each time: the app's own code, by function and line, or Windows (a key, a click, or a disabled control) (Forgejo #25, GitHub #157).

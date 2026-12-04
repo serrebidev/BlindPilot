@@ -135,9 +135,43 @@ def test_an_mcp_tool_error_is_reported_as_a_result():
     said = []
     worker._on_activity = lambda kind, text: said.append((kind, text))
     worker._item_completed(
-        {"type": "mcpToolCall", "server": "docs", "tool": "search", "error": {"message": "denied"}}
+        {
+            "type": "mcpToolCall",
+            "server": "docs",
+            "tool": "search",
+            "status": "failed",
+            "error": {"message": "denied"},
+            "result": {"content": [{"type": "text", "text": "other detail"}]},
+        }
     )
-    assert said and said[0][0] == "result" and "denied" in said[0][1]
+    assert said == [("result", "Using docs: search failed: denied")]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("failed", [("result", "Using node_repl: js failed: Browser connection lost")]),
+        ("completed", []),
+    ],
+)
+def test_mcp_error_text_can_be_in_the_tool_result(status, expected):
+    from backend_workers.codex_worker import CodexWorker
+
+    worker = object.__new__(CodexWorker)
+    worker._collab = lambda _item: None
+    said = []
+    worker._on_activity = lambda kind, text: said.append((kind, text))
+    worker._item_completed(
+        {
+            "type": "mcpToolCall",
+            "server": "node_repl",
+            "tool": "js",
+            "status": status,
+            "error": None,
+            "result": {"content": [{"type": "text", "text": "Browser connection lost"}]},
+        }
+    )
+    assert said == expected
 
 
 def test_panel_keeps_the_last_fifty_codex_notices():

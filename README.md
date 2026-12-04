@@ -200,6 +200,14 @@ These work in Codex sessions. Type them in the prompt, or pick them from Slash C
 
 Chat Permissions, also under Conversation, Find and Browse, lists what this session may do without asking: its permission mode, the rules you granted it with Allow for this session (kept with the conversation, so they are still listed after you reopen it), and, for Claude Code, the rules in Claude Code's own settings files that apply to this folder, each named with the file it came from. BlindPilot only reads those files; change them in Claude Code, for example with /permissions.
 
+On Linux, Codex can drive Brave through [Playwright MCP](https://github.com/microsoft/playwright-mcp). With Node.js and Brave installed, run this as the user who runs BlindPilot:
+
+```sh
+codex mcp add playwright -- npx --yes @playwright/mcp@0.0.86 --executable-path "$(command -v brave-browser)"
+```
+
+Restart BlindPilot, open a Codex tab, and ask it to use Playwright. Playwright opens a separate Brave profile. In a remote desktop session, run BlindPilot on that desktop so Brave can use its display. OpenAI's [native desktop Computer Use](https://learn.chatgpt.com/docs/computer-use) is available on Windows and macOS.
+
 ### Remote Control, other machines and session links
 
 Remote Control, in Conversation, Find and Browse, lets you reach a Claude Code session from claude.ai or the Claude app while one of its turns runs. It asks first, because turning it on copies the conversation to claude.ai, where it stays, and anyone signed in to your Claude account can then type into it or answer its questions there. It starts with your next message, and the same claude.ai session is joined every turn, even after you reopen the conversation from Recent Conversations. Choose Remote Control again to copy its claude.ai address or turn it off.

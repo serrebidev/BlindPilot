@@ -1,3 +1,9 @@
+# BlindPilot 0.68.2
+
+**Codex reports the full tool error.** When a browser, computer-use, or other MCP tool returns an error message, BlindPilot includes it in the conversation. This helps you tell a browser connection error from an error inside the tool.
+
+**Brave on Linux.** The README explains how to connect Codex to Brave through Playwright MCP. It uses a separate browser profile. The Windows Computer Use and Brave browser connection continue to use the OpenAI tools.
+
 # BlindPilot 0.68.1
 
 **The send-time focus fix, released.** 0.68.0 was never published, so its changes below reach you in this version: focus stays on the prompt after sending, a finished turn returns focus there, and Ctrl+Enter sends from anywhere on the bottom row.
