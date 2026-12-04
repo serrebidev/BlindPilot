@@ -390,12 +390,12 @@ def test_tab_from_either_responses_view_goes_to_the_prompt(monkeypatch, tmp_path
             frame.Destroy()
 
 
-def test_prompt_actions_follow_attach_slash_send_order(monkeypatch, tmp_path):
+def test_prompt_actions_follow_send_attach_slash_order(monkeypatch, tmp_path):
     with _running_app():
         frame = _frame(monkeypatch, tmp_path)
         try:
             page = frame.notebook.GetCurrentPage()
-            expected = [page.prompt, page.attach_btn, page.slash_btn, page.send_btn]
+            expected = [page.prompt, page.send_btn, page.attach_btn, page.slash_btn]
             assert [child for child in page.GetChildren() if child in expected] == expected
 
             focused = []

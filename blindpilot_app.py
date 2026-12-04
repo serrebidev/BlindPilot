@@ -435,7 +435,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.68.2"
+APP_VERSION = "0.68.3"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -7387,6 +7387,11 @@ class SessionPanel(wx.Panel):
         self.prompt.SetMinSize(wx.Size(-1, char_h * 5 + self.FromDIP(PAD)))
 
         # Create the buttons in Tab order so native traversal follows the row.
+        self.send_btn = wx.Button(self, label="Send")
+        self.send_btn.SetName("Send")
+        self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
+        self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
+
         self.attach_btn = wx.Button(self, label="Attach")
         self.attach_btn.SetName("Attach files")
         self.attach_btn.Bind(wx.EVT_BUTTON, lambda _e: self.attach_files())
@@ -7395,13 +7400,7 @@ class SessionPanel(wx.Panel):
         self.slash_btn.SetName("Slash command picker")
         self.slash_btn.Bind(wx.EVT_BUTTON, lambda _e: self._pick_slash_command())
 
-        self.send_btn = wx.Button(self, label="Send")
-        self.send_btn.SetName("Send")
-        self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
-        self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
-
-        # Steer sits right after Send in the tab order. Enabled only while a
-        # run is actually listening.
+        # Steer is enabled only while a run is actually listening.
         self.steer_btn = wx.Button(self, label="Steer")
         self.steer_btn.SetName("Steer the running task")
         self.steer_btn.SetToolTip("Send this message into the task that is already running")
@@ -7433,9 +7432,9 @@ class SessionPanel(wx.Panel):
         # groups (message, run, mode) sit a dialog margin apart.
         group_gap = self.FromDIP(PAD_DIALOG)
         bottom_row = wx.BoxSizer(wx.HORIZONTAL)
+        bottom_row.Add(self.send_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.attach_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.slash_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
-        bottom_row.Add(self.send_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.steer_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.stop_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(self.working, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
@@ -7573,9 +7572,9 @@ class SessionPanel(wx.Panel):
             self.mode_picker,
             self.stop_btn,
             self.steer_btn,
-            self.send_btn,
             self.slash_btn,
             self.attach_btn,
+            self.send_btn,
             self.prompt,
             self._responses_ctrl(),
         ):
@@ -7585,14 +7584,7 @@ class SessionPanel(wx.Panel):
 
     def focus_first_action(self) -> None:
         """Focus the first available control after Prompt."""
-        for control in (
-            self.attach_btn,
-            self.slash_btn,
-            self.send_btn,
-            self.steer_btn,
-            self.stop_btn,
-            self.mode_picker,
-        ):
+        for control in self._bottom_row_controls():
             if control.IsShown() and control.IsEnabled():
                 control.SetFocus()
                 return
@@ -7609,9 +7601,9 @@ class SessionPanel(wx.Panel):
     def _bottom_row_controls(self) -> tuple[wx.Window, ...]:
         """The controls in the row under the prompt, in tab order."""
         return (
+            self.send_btn,
             self.attach_btn,
             self.slash_btn,
-            self.send_btn,
             self.steer_btn,
             self.stop_btn,
             self.mode_picker,

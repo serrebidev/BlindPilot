@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.68.3 - 2026-12-04
+
+In Agent mode, Tab moves from Prompt to Send, then Attach and Slash. Ctrl+Enter still sends from the prompt (Forgejo #25, GitHub #157).
+
 ## v0.68.2 - 2026-12-03
 
 Show error text returned inside failed Codex MCP tool results. Document how to use Brave with Codex through Playwright MCP on Linux.

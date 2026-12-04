@@ -1,3 +1,7 @@
+# BlindPilot 0.68.3
+
+**Send is the first Tab stop after the Agent prompt.** From Prompt, press Tab to reach Send. Attach and Slash come next, followed by Steer and Stop when available, then Permission mode. Ctrl+Enter still sends directly from the prompt. Thanks to István Tábor for the suggestion.
+
 # BlindPilot 0.68.2
 
 **Codex reports the full tool error.** When a browser, computer-use, or other MCP tool returns an error message, BlindPilot includes it in the conversation. This helps you tell a browser connection error from an error inside the tool.
