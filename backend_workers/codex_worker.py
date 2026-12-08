@@ -1181,7 +1181,13 @@ class CodexWorker(_TurnWorker):
         if detail:
             return detail
         server = self._server
-        return (server.read_error() if server is not None else "") or fallback
+        said = server.read_error() if server is not None else ""
+        if said:
+            return said
+        proc = getattr(server, "proc", None) if server is not None else None
+        poll = getattr(proc, "poll", None)
+        shutdown = ab.process_utils.windows_shutdown_words(poll() if poll else None, "Codex")
+        return shutdown or fallback
 
     def _await_last_words(self) -> None:
         """Let the final line of stderr land before reporting why Codex died.

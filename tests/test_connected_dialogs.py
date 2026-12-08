@@ -8,8 +8,10 @@ from connected_dialogs import (
     _parse_codex_mcp_servers,
     _parse_copilot_mcp,
     _parse_mcp_servers,
+    empty_tools_lines,
     list_connected_tools,
     open_session_rows,
+    restored_selection,
 )
 
 
@@ -122,6 +124,27 @@ def test_codex_toml_malformed_is_unavailable_not_fatal(tmp_path):
     assert len(found) == 1
     assert found[0].available is False
     assert "not valid TOML" in found[0].note
+
+
+def test_empty_tools_lines_say_where_tools_come_from():
+    lines = empty_tools_lines()
+    text = " ".join(lines)
+    assert "No connected tools are set up yet" in text
+    assert ".mcp.json" in text and "/mcp" in text
+    assert "config.toml" in text and "[mcp_servers]" in text
+    assert "mcp-config.json" in text
+    assert "Refresh" in text
+
+
+def test_restored_selection_follows_the_same_server():
+    keys = ["a\0one", "b\0two", "c\0three"]
+    # b moved from index 1 to index 2 after a refresh added a server above it.
+    moved = ["z\0new", "a\0one", "b\0two", "c\0three"]
+    assert restored_selection(moved, "b\0two", 1) == 2
+    # A vanished row keeps the place; an empty list selects nothing.
+    assert restored_selection(moved, "gone\0x", 9) == 3
+    assert restored_selection([], "b\0two", 1) == -1
+    assert restored_selection(keys, "", -1) == 0
 
 
 def test_list_connected_tools_reads_codex_global_and_project_configs(tmp_path, monkeypatch):

@@ -57,6 +57,7 @@ from process_utils import (
     no_window_kwargs,
     own_group_kwargs,
     read_stderr_lines,
+    windows_shutdown_words,
 )
 from commandcode_router import (
     LIMIT_LABELS,
@@ -1315,10 +1316,14 @@ class CommandcodeWorker(threading.Thread):
         if self._result_error:
             message = f"{message} {self._result_error}" if message else self._result_error
         if message is None:
-            message = "Command Code stopped before the turn completed"
-            # A missing code and a clean exit 0 with no result line say
-            # different things to whoever debugs them, so both are named.
-            message += f" (exit code {code})." if code is not None else "."
+            shutdown = windows_shutdown_words(code, "Command Code")
+            if shutdown:
+                message = shutdown
+            else:
+                message = "Command Code stopped before the turn completed"
+                # A missing code and a clean exit 0 with no result line say
+                # different things to whoever debugs them, so both are named.
+                message += f" (exit code {code})." if code is not None else "."
         detail = self._error_tail()
         if detail:
             message = f"{message} {detail}"

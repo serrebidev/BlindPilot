@@ -222,6 +222,20 @@ def _contains_code(tokens: list) -> bool:
     return any(t.type in _CODE_TYPES for t in tokens)
 
 
+def _sentence_ended(text: str) -> str:
+    """`text` with a full stop when it does not already end a sentence."""
+    flat = _flatten(text)
+    if not flat or flat[-1] in ".!?…":
+        return flat
+    return f"{flat}."
+
+
+def _list_sentences(text: str) -> str:
+    """List items as sentences, so they do not run together when read aloud."""
+    items = [_sentence_ended(line) for line in text.splitlines() if line.strip()]
+    return " ".join(item for item in items if item)
+
+
 def _prose_label(kind: str, text: str) -> str:
     flat = _flatten(text)
     # Headings read as plain text (no "Heading:" prefix). Lists and quotes keep
@@ -255,9 +269,9 @@ def _code_row(tok, response_number: int) -> Row:
     n = _line_count(code)
     lines_word = "line" if n == 1 else "lines"
     if lang:
-        label = f"Code, {lang}, {n} {lines_word}"
+        label = f"Code block, {lang}, {n} {lines_word}"
     else:
-        label = f"Code, {n} {lines_word}"
+        label = f"Code block, {n} {lines_word}"
     return Row(
         kind="code",
         label=label,
@@ -324,6 +338,8 @@ def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
                 _emit(inner, rows, response_number)
             else:
                 payload = _tidy_prose(_block_plain_text(inner))
+                if payload and _kind_for(tok.type) == "list":
+                    payload = _list_sentences(payload)
                 if payload:
                     kind = _kind_for(tok.type)
                     rows.append(
@@ -557,3 +573,21 @@ def release_remainder(text: str, streamed: int, emit: Callable[[str], None]) -> 
     if text[streamed:].strip():
         emit(text[streamed:])
     return len(text)
+
+
+def spoken_text(text: str) -> str:
+    """A whole reply as it should be read aloud, in sentences.
+
+    No markdown marks: emphasis, headings and links come out as their words.
+    A code block is named, never read out ("Code block, Python, 3 lines.").
+    List items are sentences, and a heading is closed with a full stop so it
+    does not run into the text after it. For announcements and last-message
+    summaries; the navigable rows keep their own labels.
+    """
+    parts: List[str] = []
+    for row in parse_response(text, 1)[1:]:
+        if row.kind == "code":
+            parts.append(f"{row.label}.")
+        elif row.payload.strip():
+            parts.append(_sentence_ended(row.payload))
+    return " ".join(parts)

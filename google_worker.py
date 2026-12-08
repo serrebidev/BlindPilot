@@ -67,6 +67,7 @@ from process_utils import (
     no_window_kwargs,
     own_group_kwargs,
     read_stderr_lines,
+    windows_shutdown_words,
 )
 from markdown_rows import SentenceStreamer
 
@@ -373,8 +374,12 @@ class _GoogleTurnWorker(_TurnWorker):
         if _GEMINI_SHUT_OFF in detail:
             self._fail(_GEMINI_SHUT_OFF_MESSAGE)
             return
-        message = f"{self._label()} stopped before the turn completed"
-        message += f" (exit code {code})." if code else "."
+        shutdown = windows_shutdown_words(code, self._label())
+        if shutdown:
+            message = shutdown
+        else:
+            message = f"{self._label()} stopped before the turn completed"
+            message += f" (exit code {code})." if code else "."
         if detail:
             message = f"{message} {detail}"
         # Gemini CLI exits 41 when it has no sign-in it can use headless.

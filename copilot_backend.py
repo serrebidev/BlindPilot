@@ -69,6 +69,7 @@ from process_utils import (
     no_window_kwargs,
     own_group_kwargs,
     read_stderr_lines,
+    windows_shutdown_words,
 )
 from markdown_rows import SentenceStreamer
 
@@ -602,8 +603,12 @@ class CopilotWorker(_TurnWorker):
             (readable_error(line) for line in tail if line.startswith("Error:")),
             self._errors[-1] if self._errors else "",
         )
-        message = "GitHub Copilot CLI stopped before the turn completed"
-        message += f" (exit code {code})." if code else "."
+        shutdown = windows_shutdown_words(code, "GitHub Copilot CLI")
+        if shutdown:
+            message = shutdown
+        else:
+            message = "GitHub Copilot CLI stopped before the turn completed"
+            message += f" (exit code {code})." if code else "."
         self._streamer.flush()
         self._fail(f"{message} {detail}".strip()[:700])
 

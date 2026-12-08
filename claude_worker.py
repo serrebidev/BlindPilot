@@ -44,7 +44,7 @@ import claude_session
 from claude_session import _find_claude
 import diagnostics
 from markdown_rows import SentenceStreamer
-from process_utils import no_window_kwargs
+from process_utils import no_window_kwargs, windows_shutdown_words
 from questions import AskQuestions, Question, _questions, question_summary
 import remote_sessions
 from task_list import CLAUDE_TASK_TOOLS
@@ -299,6 +299,9 @@ class ClaudeWorker(threading.Thread):
         is not always a code to give. "Claude Code exited with code None" read
         as a bug in BlindPilot; saying there was no code says what happened.
         """
+        shutdown = windows_shutdown_words(rc, "Claude Code")
+        if shutdown:
+            return f"{shutdown}{detail}"
         if rc is None:
             return f"Claude Code exited without a code{detail}"
         return f"Claude Code exited with code {rc}{detail}"

@@ -140,7 +140,7 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
         if project_codex.resolve() != codex_config.resolve():
             candidates.append((project_codex, "Codex, this folder", "this folder"))
     for path, backend, _scope in candidates:
-        if not path.is_file():
+        if not os.path.isfile(path):
             continue
         source = f"{backend}: {path}"
         if path.name == "mcp-config.json":
@@ -159,6 +159,32 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
     return servers, notes
 
 
+def empty_tools_lines() -> list[str]:
+    """What an empty Connected Tools list says: why, and how to add one.
+
+    Each backend BlindPilot reads keeps its servers in its own file, so the
+    empty list names every file it looked in and the command that adds to it.
+    """
+    return [
+        "No connected tools are set up yet.",
+        "Claude Code tools come from .mcp.json in the project folder. Add one "
+        "with Claude Code's /mcp command, or by editing that file.",
+        "Codex tools come from the [mcp_servers] section of Codex's "
+        "config.toml. Add one there, or with Codex's own settings.",
+        "Copilot tools come from mcp-config.json in the .copilot folder in your home folder.",
+        "After adding a server to a file, choose Refresh and it appears here without reopening.",
+    ]
+
+
+def restored_selection(keys: list[str], chosen: str, index: int) -> int:
+    """Where focus lands after a refresh: the same row's key, else its place."""
+    if chosen and chosen in keys:
+        return keys.index(chosen)
+    if not keys:
+        return -1
+    return min(max(index, 0), len(keys) - 1)
+
+
 def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], None]) -> None:
     import wx
 
@@ -173,22 +199,19 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             outer.Add(wx.StaticText(self, label="&Connected tools (MCP servers):"), 0, wx.ALL, pad)
             self.list = wx.ListBox(self)
             self.list.SetName("Connected tools")
+            self.list.SetHelpText(
+                "Servers from the config files BlindPilot knows. Refresh reads "
+                "them again after you add one."
+            )
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            servers, notes = list_connected_tools(cwd)
-            if not servers:
-                self.list.Append("No MCP servers found in the known config files.")
-            for server in servers:
-                line = f"{server.name} ({server.transport}), in {server.source}"
-                if server.note:
-                    line += f", {server.note}"
-                self.list.Append(line)
-            for note in notes:
-                self.list.Append(note)
+            self._keys: list[str] = []
+            self._fill(restore=False)
             outer.Add(
                 wx.StaticText(
                     self,
                     label="Enabling, disabling and signing in stay with the backend that owns "
-                    "the file (for Claude Code, its /mcp command). This list only reads.",
+                    "the file (for Claude Code, its /mcp command). Add a server to its config "
+                    "file, then Refresh. This list only reads.",
                 ),
                 0,
                 wx.ALL,
@@ -197,17 +220,55 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             self.status = wx.StaticText(self, label="")
             outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
+            refresh = wx.Button(self, label="&Refresh")
             reveal = wx.Button(self, label="&Open config folder")
             close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            row.Add(refresh, 0, wx.RIGHT, pad)
             row.Add(reveal, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
             self.SetSizer(outer)
+            refresh.Bind(wx.EVT_BUTTON, self._refresh)
             reveal.Bind(wx.EVT_BUTTON, self._reveal)
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
             self.list.SetFocus()
             self.CentreOnParent()
+
+        def _fill(self, restore: bool) -> None:
+            """Rebuild the rows from the config files, keeping the place."""
+            chosen = ""
+            index = self.list.GetSelection()
+            if restore and 0 <= index < len(self._keys):
+                chosen = self._keys[index]
+            servers, notes = list_connected_tools(cwd)
+            lines: list[str] = []
+            keys: list[str] = []
+            if not servers:
+                empty = empty_tools_lines()
+                lines += empty
+                keys += [f"empty:{number}" for number in range(len(empty))]
+            for server in servers:
+                line = f"{server.name} ({server.transport}), in {server.source}"
+                if server.note:
+                    line += f", {server.note}"
+                lines.append(line)
+                keys.append(f"{server.name}\0{server.source}")
+            for note in notes:
+                lines.append(note)
+                keys.append(f"note:{note}")
+            self._keys = keys
+            self.list.Clear()
+            for line in lines:
+                self.list.Append(line)
+            if lines:
+                self.list.SetSelection(restored_selection(keys, chosen, index))
+
+        def _refresh(self, _event) -> None:
+            self._fill(restore=True)
+            count = self.list.GetCount()
+            self.list.SetFocus()
+            speak(f"Connected tools refreshed. {count} rows.")
 
         def _reveal(self, _event) -> None:
             import os

@@ -54,20 +54,20 @@ def test_fenced_code_is_pristine_with_language_and_line_count():
     assert code.payload == "x = 1\ny = 2"  # no backticks, no language line
     assert "`" not in code.payload
     assert code.language == "Python"
-    assert code.label == "Code, Python, 2 lines"
+    assert code.label == "Code block, Python, 2 lines"
 
 
 def test_single_line_code_says_line_singular():
     rows = parse_response("```js\nconsole.log(1)\n```", 1)
     code = [r for r in rows if r.kind == "code"][0]
-    assert code.label == "Code, JavaScript, 1 line"
+    assert code.label == "Code block, JavaScript, 1 line"
 
 
 def test_code_without_language():
     rows = parse_response("```\nplain\n```", 1)
     code = [r for r in rows if r.kind == "code"][0]
     assert code.language is None
-    assert code.label == "Code, 1 line"
+    assert code.label == "Code block, 1 line"
 
 
 def test_multiple_code_blocks_each_own_row():

@@ -24,6 +24,28 @@ from typing import Iterable, Optional
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+# STATUS_CONTROL_C_EXIT: Windows ended the process because the session is
+# ending -- a restart, a sign-out, or the console being closed. The code
+# arrives unsigned (3221225786) or signed (-1073741510) by returncode.
+WINDOWS_SHUTDOWN_EXIT = 0xC000013A
+
+
+def windows_shutdown_words(returncode: object, subject: str = "The backend") -> str:
+    """Say a Windows-ended turn in words, or "" when the code is something else.
+
+    A bare "exit code 3221225786" tells a listener nothing; the words name
+    the restart or sign-out that actually happened.
+    """
+    if not isinstance(returncode, int) or isinstance(returncode, bool):
+        return ""
+    if returncode & 0xFFFFFFFF != WINDOWS_SHUTDOWN_EXIT:
+        return ""
+    return (
+        f"{subject} was closed by Windows before it finished the turn, "
+        "as happens when Windows restarts or signs out."
+    )
+
+
 def no_window_kwargs() -> dict:
     """``subprocess`` keyword arguments that keep children off the screen."""
     return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
