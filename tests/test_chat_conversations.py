@@ -394,3 +394,70 @@ def test_deleting_the_last_conversation_does_not_promise_a_selection(tmp_path, m
     finally:
         dialog.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_clear_all_deletes_every_conversation_and_says_how_many(tmp_path, monkeypatch):
+    app = _app()
+    db, first, _other = _seeded(tmp_path)
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, db)
+        _started(panel, first, "a/one", "first one")
+        panel.current_conversation_id = None
+        _started(panel, first, "a/one", "second one")
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()
+
+    spoken: list[str] = []
+    dialog = ConversationsDialog(None, db, speak=spoken.append)
+    try:
+        dialog.filter_box.SetValue("second")  # the filter narrows the list, not Clear All
+        monkeypatch.setattr(wx, "MessageBox", lambda *args, **kwargs: wx.YES)
+        dialog.on_clear_all(wx.CommandEvent())
+
+        assert db.list_conversations() == []
+        with db.connect() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        assert spoken == ["Deleted 2 conversations."]
+        assert not dialog.clear_all_button.IsEnabled()
+    finally:
+        dialog.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_clear_all_keeps_everything_when_not_confirmed(tmp_path, monkeypatch):
+    app = _app()
+    db, first, _other = _seeded(tmp_path)
+    frame = wx.Frame(None)
+    try:
+        _started(_panel(frame, db), first, "a/one", "kept")
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()
+
+    dialog = ConversationsDialog(None, db)
+    try:
+        monkeypatch.setattr(wx, "MessageBox", lambda *args, **kwargs: wx.NO)
+        dialog.on_clear_all(wx.CommandEvent())
+        assert [each.title for each in db.list_conversations()] == ["kept"]
+    finally:
+        dialog.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_a_message_after_its_conversation_was_deleted_starts_a_new_one(tmp_path):
+    app = _app()
+    db, first, _other = _seeded(tmp_path)
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, db)
+        _started(panel, first, "a/one", "before")
+        gone = panel.current_conversation_id
+        db.delete_all_conversations()
+        _started(panel, first, "a/one", "after")
+        assert panel.current_conversation_id not in (None, gone)
+        assert [each.title for each in db.list_conversations()] == ["after"]
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()

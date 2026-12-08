@@ -57,10 +57,22 @@ def openrouter_report(account: Account, credentials: CredentialStore) -> UsageRe
         checked_at=time.strftime("%Y-%m-%d %H:%M:%S"),
     )
     key = credentials.get_api_key(int(account.id)).strip() if account.id is not None else ""
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    if not key:
+        report.error = "No API key is saved for this account. Add one with Edit in Chat, Accounts."
+        return report
+    headers = {"Authorization": f"Bearer {key}"}
     base = account.base_url.rstrip("/") + "/"
     try:
         current = _get_json(urljoin(base, "key"), headers, float(account.timeout_seconds))
+    except httpx.HTTPStatusError as exc:
+        # str(exc) ends with a link to MDN's page on the status, read out in full.
+        status = exc.response.status_code
+        report.error = (
+            "OpenRouter did not accept the API key (401)."
+            if status == 401
+            else f"Could not check OpenRouter usage: OpenRouter answered {status}."
+        )
+        return report
     except httpx.HTTPError as exc:
         report.error = f"Could not check OpenRouter usage: {exc}"
         return report

@@ -293,6 +293,8 @@ Ask Aside opens a separate question about completed messages. Choose the Chat ac
 
 File, Recent Conversations, Export Conversations exports selected saved Agent and Chat conversations as Markdown, HTML or plain text. Filter and select conversations, choose a format, then choose a folder. Existing files are kept and duplicate names get numbers. Cancel keeps completed exports and removes unfinished files. Textual exports name attachments; their binary contents are not exported. If source history changes while the dialog is open, reopen it to refresh the list.
 
+Chat, Recent conversations reopens a saved chat. Delete removes the selected one, and Clear All removes every saved chat and its messages after asking; neither can be undone. A chat that is open in a tab carries on as a new conversation with your next message.
+
 Chat requests retry transient connection or service failures at most twice, with cancellable delays. Requests are not replayed after answer text, thinking, tool activity or an accepted batch. Partial failures remain visible so you can decide what to do next.
 
 ### Accounts and profiles

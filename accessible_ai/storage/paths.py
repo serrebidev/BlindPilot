@@ -41,8 +41,10 @@ def system_config_dir() -> Path:
         return Path(base) / APP_NAME if base else Path.home() / f".{APP_NAME.lower()}"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / APP_NAME
-    base = os.environ.get("XDG_CONFIG_HOME")
-    return Path(base) / APP_NAME if base else Path.home() / ".config" / APP_NAME
+    # Beside config.json (agent_backends.blindpilot_config_dir), as the README
+    # says. This was $XDG_CONFIG_HOME/BlindPilot, a second folder that differs
+    # only in case; agent_backends.migrate_linux_chat_dir moves it once.
+    return Path.home() / ".config" / APP_NAME.lower()
 
 
 def app_data_dir() -> Path:

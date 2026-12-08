@@ -551,6 +551,12 @@ class Database:
         with self.connect() as conn:
             conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
 
+    def delete_all_conversations(self) -> int:
+        """Delete every conversation, and with them their messages and
+        attachments (both cascade). Returns how many conversations went."""
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM conversations").rowcount
+
     def last_message(self, conversation_id: int) -> Message | None:
         """The newest message alone, without its attachments.
 

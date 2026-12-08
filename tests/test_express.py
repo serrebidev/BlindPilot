@@ -59,3 +59,23 @@ def test_express_latest_reply_is_spoken_clean():
     p = panel(reply="## Result\n\n```python\nx = 1\n```\n\n- First\n- Second")
     assert app.express_latest_reply(p) == ("Result. Code block, Python, 1 line. First. Second.")
     assert app.express_latest_reply(panel()) == ""
+
+
+def test_express_buttons_have_their_own_alt_letters(wx_app):
+    """Read latest reply, Reply and Refresh were all Alt+R."""
+    import wx
+
+    from tests.test_menu_mnemonics import _mnemonic
+
+    frame = wx.Frame(None)
+    dlg = app.ExpressDialog(frame, app.express_rows([panel()]), frame)
+    try:
+        letters = [
+            _mnemonic(child.GetLabel())
+            for child in dlg.GetChildren()
+            if isinstance(child, (wx.Button, wx.StaticText)) and _mnemonic(child.GetLabel())
+        ]
+        assert len(letters) == len(set(letters)), letters
+    finally:
+        dlg.Destroy()
+        frame.Destroy()

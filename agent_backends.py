@@ -2689,6 +2689,22 @@ def migrate_macos_legacy_dirs() -> None:
         _move_dir_contents(source, destination)
 
 
+def migrate_linux_chat_dir() -> None:
+    """Move Linux chat data from ~/.config/BlindPilot to beside config.json.
+
+    The chat database, kept transcripts and backups went to
+    ``$XDG_CONFIG_HOME/BlindPilot`` while settings were in
+    ``~/.config/blindpilot``, so copying the documented folder left every chat
+    behind. Moved once, never overwriting; a no-op on other platforms.
+    """
+    if platform.system() != "Linux":
+        return
+    base = os.environ.get("XDG_CONFIG_HOME")
+    legacy = (Path(base) if base else Path.home() / ".config") / "BlindPilot"
+    if legacy != blindpilot_config_dir():
+        _move_dir_contents(legacy, blindpilot_config_dir())
+
+
 def _move_dir_contents(source: Path, destination: Path) -> None:
     """Move the entries of *source* into *destination*, never overwriting.
 
@@ -4157,6 +4173,15 @@ def _plan_token_or_report(account: PlanAccount) -> None:
     command = plan_token_command(account.account_id)
     try:
         done = _run_token_command(command)
+    except subprocess.TimeoutExpired as exc:
+        # str(exc) is the whole argv, which a screen reader then reads out.
+        raise PlanTokenError(
+            _plan_token_failure(
+                account,
+                f"It did not answer within {PLAN_TOKEN_TIMEOUT_MS // 60_000} minutes. "
+                "The system keyring may be locked and waiting for its password.",
+            )
+        ) from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise PlanTokenError(_plan_token_failure(account, str(exc).strip())) from exc
     printed = (done.stdout or "").strip()

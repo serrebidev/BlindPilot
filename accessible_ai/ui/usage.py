@@ -22,9 +22,16 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
             self._cancel = Event()
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            self.report = wx.StaticText(self, label="Checking…")
+            # A read-only text, not a label: Tab reaches it, and focus goes there
+            # when the report arrives, so it is read rather than only announced.
+            self.report = wx.TextCtrl(
+                self,
+                value="Checking…",
+                size=self.FromDIP(wx.Size(460, 160)),
+                style=wx.TE_MULTILINE | wx.TE_READONLY,
+            )
             self.report.SetName("Usage report")
-            outer.Add(self.report, 0, wx.ALL, pad)
+            outer.Add(self.report, 1, wx.EXPAND | wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.refresh = wx.Button(self, label="&Refresh")
             close = wx.Button(self, wx.ID_CANCEL, "&Close")
@@ -40,7 +47,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
             self.CentreOnParent()
 
         def _fetch(self) -> None:
-            self.report.SetLabel("Checking…")
+            self.report.SetValue("Checking…")
 
             def work() -> str:
                 return format_report(usage_report(account, credentials))
@@ -49,11 +56,11 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
 
         def _shown(self, text, error) -> None:
             if error:
-                self.report.SetLabel(f"Could not check usage: {error}")
+                self.report.SetValue(f"Could not check usage: {error}")
                 speak(f"Could not check usage: {error}")
                 return
-            self.report.SetLabel(str(text))
-            speak("Usage report ready.")
+            self.report.SetValue(str(text))
+            self.report.SetFocus()
 
         def _close(self, _event) -> None:
             self._cancel.set()

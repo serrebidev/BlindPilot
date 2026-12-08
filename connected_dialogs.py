@@ -290,7 +290,8 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
 def open_session_rows(frame) -> list[tuple[str, str, bool]]:
     """(label, session id, running) for every open session panel."""
     rows = []
-    for page in frame.notebook.GetPages():
+    book = frame.notebook  # a wx.Simplebook, which has no GetPages
+    for page in (book.GetPage(i) for i in range(book.GetPageCount())):
         title = getattr(page, "tab_title", None) or getattr(page, "cwd", "") or "Session"
         session_id = str(getattr(page, "_session_id", "") or "")
         running = bool(getattr(page, "_run_in_progress", None) and page._run_in_progress())
@@ -307,7 +308,7 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
                 parent, title="Open Sessions", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
             )
             self.SetSize(self.FromDIP(wx.Size(640, 380)))
-            outer = wx.BoxSizer(wx.TYPE)
+            outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
             outer.Add(wx.StaticText(self, label="&Open sessions:"), 0, wx.ALL, pad)
             self.list = wx.ListBox(self, style=wx.LB_EXTENDED)
@@ -329,8 +330,13 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
                 wx.ALL,
                 pad,
             )
+            outer.Add(wx.Button(self, wx.ID_CANCEL, "&Close"), 0, wx.ALL | wx.ALIGN_RIGHT, pad)
             self.SetSizer(outer)
             self.list.SetFocus()
             self.CentreOnParent()
 
-    SessionsDialog().ShowModal()
+    dialog = SessionsDialog()
+    try:
+        dialog.ShowModal()
+    finally:
+        dialog.Destroy()

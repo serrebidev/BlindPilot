@@ -221,9 +221,8 @@ class ChatPanel(wx.Panel):
         outer.Add(self.message_input, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         model_row = wx.BoxSizer(wx.HORIZONTAL)
-        model_row.Add(
-            wx.StaticText(panel, label="Model:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
-        )
+        model_label = wx.StaticText(panel, label="Model:")
+        model_row.Add(model_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         # A model identifier is chosen from the provider's catalog.  Keeping
         # this as a Choice prevents a misspelling or a retired model being
         # sent as a request, and gives screen readers the native list model.
@@ -231,7 +230,10 @@ class ChatPanel(wx.Panel):
         self.model_combo.SetName("Model")
         model_row.Add(self.model_combo, 1, wx.EXPAND)
         outer.Add(model_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-        self.model_combo.MoveAfterInTabOrder(self.message_input)
+        # The label moves too: on GTK a control is named by the label just
+        # before it, and left behind it named nothing.
+        model_label.MoveAfterInTabOrder(self.message_input)
+        self.model_combo.MoveAfterInTabOrder(model_label)
 
         self.attachment_label = wx.StaticText(panel, label="Attachments:")
         outer.Add(self.attachment_label, 0, wx.LEFT | wx.RIGHT, pad)
@@ -1260,7 +1262,13 @@ class ChatPanel(wx.Panel):
         self.message_input.SetFocus()
 
     def _ensure_conversation(self, first_message: str, account: Account, model: str) -> None:
-        if self.current_conversation_id is not None:
+        # Recent Conversations can delete the open one (Delete, Clear All): then
+        # this message starts a new conversation instead of failing on a
+        # conversation that is gone.
+        if (
+            self.current_conversation_id is not None
+            and self.db.get_conversation(self.current_conversation_id) is not None
+        ):
             return
         profile = self.selected_profile()
         self.current_system_prompt = profile.system_prompt if profile else ""

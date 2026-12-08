@@ -2813,3 +2813,19 @@ def test_native_fork_starts_the_prompt_only_on_the_copy(monkeypatch):
     worker._do_run()
     assert sessions == ["copy"] and not failures
     assert not any(json.loads(line).get("method") == "thread/resume" for line in proc.stdin.written)
+
+
+def test_a_token_command_that_hangs_is_reported_in_words(monkeypatch):
+    """A locked Linux keyring held the token command until its timeout, and
+    the error then read out the whole Python argv."""
+
+    def hang(command, **_kwargs):
+        raise subprocess.TimeoutExpired(list(command), 120)
+
+    monkeypatch.setattr(agent_backends, "_run_token_command", hang)
+    with pytest.raises(agent_backends.PlanTokenError) as raised:
+        agent_backends._plan_token_or_report(_plan_account())
+    said = str(raised.value)
+    assert "--print-plan-token" not in said
+    assert "did not answer within 2 minutes" in said
+    assert "keyring" in said

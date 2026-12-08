@@ -103,7 +103,8 @@ class ConversationsDialog(wx.Dialog):
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.open_button = wx.Button(panel, wx.ID_OK, "&Open")
         self.delete_button = wx.Button(panel, label="&Delete")
-        for button in (self.open_button, self.delete_button):
+        self.clear_all_button = wx.Button(panel, label="Clear &All…")
+        for button in (self.open_button, self.delete_button, self.clear_all_button):
             row.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         row.AddStretchSpacer()
         self.close_button = wx.Button(panel, wx.ID_CLOSE, "Close")
@@ -119,6 +120,7 @@ class ConversationsDialog(wx.Dialog):
         self.listbox.Bind(wx.EVT_LISTBOX_DCLICK, self.on_open)
         self.open_button.Bind(wx.EVT_BUTTON, self.on_open)
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
+        self.clear_all_button.Bind(wx.EVT_BUTTON, self.on_clear_all)
         self.close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         # Escape presses Close, as it does in every other dialog here.
         self.SetEscapeId(wx.ID_CLOSE)
@@ -190,6 +192,8 @@ class ConversationsDialog(wx.Dialog):
         has_one = self.selected() is not None
         self.open_button.Enable(has_one)
         self.delete_button.Enable(has_one)
+        # Every conversation, filtered out or not: the filter only narrows the list.
+        self.clear_all_button.Enable(bool(self.conversations))
 
     # ----- What the buttons do -----
 
@@ -199,6 +203,25 @@ class ConversationsDialog(wx.Dialog):
             return
         self.chosen = conversation
         self.EndModal(wx.ID_OK)
+
+    def on_clear_all(self, event: wx.CommandEvent) -> None:
+        if not self.conversations:
+            return
+        messages = sum(conversation.message_count for conversation in self.conversations)
+        answer = wx.MessageBox(
+            f"Delete all {_plural(len(self.conversations), 'conversation')} and their "
+            f"{_plural(messages, 'message')}? This cannot be undone.",
+            "Clear All Conversations",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+            self,
+        )
+        if answer != wx.YES:
+            return
+        deleted = self.db.delete_all_conversations()
+        self.reload()
+        self.filter_box.SetFocus()
+        if self._speak is not None:
+            self._speak(f"Deleted {_plural(deleted, 'conversation')}.")
 
     def on_delete(self, event: wx.CommandEvent) -> None:
         conversation = self.selected()

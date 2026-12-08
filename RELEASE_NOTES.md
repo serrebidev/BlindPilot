@@ -1,3 +1,19 @@
+# BlindPilot 0.69.1
+
+**System Speech opens again.** Options, System Speech did nothing on any platform: its rate and volume sliders were built with the wrong arguments. It opens now, with both sliders named.
+
+**Open Sessions opens.** Conversation, Find and Browse, Open Sessions crashed before it showed. It now lists your open tabs and has a Close button.
+
+**Clear all Chat conversations.** Chat, Recent conversations has Clear All (Alt+A). It asks first, then deletes every saved chat and its messages. A chat still open in a tab carries on as a new conversation with your next message.
+
+**Linux keeps chats with your settings.** Chats, kept transcripts and backups now live in ~/.config/blindpilot beside config.json. The first launch moves them from ~/.config/BlindPilot, without overwriting anything.
+
+**Linux screen readers hear more.** Tested with Linda. Lists say their label, and lists in choice dialogs say the question they answer. Read-only texts such as Keyboard Shortcuts and Session Status, and sliders, say their names. The Mode, Effort and note-place pickers are one Tab stop each. Tab no longer stops on an empty panel under the tab strip. The Chat Model box is labelled. Preferences opens on Narration.
+
+**No repeated Alt letters.** Every menu now has its own letter for each item, and so do Express, Remote Hermes, Back Up, Import and the custom cue sounds dialog. In Express, Alt+R replies to the selected tab.
+
+**Smaller fixes.** Usage Report puts focus on its result, says when no API key is saved, and says when the key is rejected without reading out a web address. Sound Pack starts on Built-in instead of a blank box. When a ChatGPT plan token does not arrive, BlindPilot says the keyring may be locked instead of reading out a command line.
+
 # BlindPilot 0.69.0
 
 **Express: every tab in one list (Ctrl+0).** Press Ctrl+0 to hear all your Agent tabs at once: each tab's name, its backend, whether it needs you, is working or is idle, and its newest line. A summary line at the top says how many need you and how many are working. Enter switches to a tab. Shift+Enter reads its whole latest reply. R replies to it from a box named for that tab, without opening it: Ctrl+Enter sends, Enter starts a new line, and slash commands work there as they do in the tab's own Prompt. Press Ctrl+0 again to go back to exactly where you were, with your draft and caret as you left them.

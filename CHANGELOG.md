@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.69.1 - 2026-12-08
+
+Fixes from a full screen-reader pass on Linux with Linda. Options, System Speech opened nothing on any platform (its sliders were built with the wrong arguments), and Open Sessions crashed before showing. Recent conversations in Chat mode gains Clear All. Linux keeps chats beside config.json in ~/.config/blindpilot, moving them once from ~/.config/BlindPilot. On Linux, lists, read-only texts and sliders are named, choice-dialog lists read their question, and the Mode and Effort pickers, the tab strip page and the Chat Model box no longer give extra or unnamed Tab stops. Menus and dialogs no longer repeat an Alt letter. Express replies with Alt+R. Usage Report focuses its result and says plainly when a key is missing or rejected. Sound Pack starts on Built-in. A ChatGPT plan token that never arrives is explained in words.
+
 ## v0.69.0 - 2026-12-08
 
 Express (Ctrl+0) lists every Agent tab with its backend, state and newest line; Enter switches, Shift+Enter reads the latest reply, R replies without opening the tab, and Ctrl+0 again returns to the exact focus and draft. About models, in Model and Effort and in New Session, lists every model with its purpose, version, effort levels and API price, with Use selected model, a send-nothing Refresh, per-model Codex efforts and older selectable Claude versions. Your own answers, deny reasons and plan notes take Enter as a new line and Ctrl+Enter to send. Completed replies are announced without markdown marks, with code blocks and lists read as sentences. Connected Tools says where tools come from when none are set up and Refreshes in place. A turn Windows ended by restarting or signing out says so in words. Parity with The Chat Place 0.6.5/0.6.6; see docs/aichat-parity-0.6.6.md.

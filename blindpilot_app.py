@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, List, Optional, Sequence, cast
 
 from linux_accessibility import announce as _linux_native_announce
+import linux_accessibility
 
 import wx
 import wx.adv
@@ -140,6 +141,7 @@ from agent_backends import (
     blindpilot_config_dir,
     blindpilot_data_dir,
     migrate_macos_legacy_dirs,
+    migrate_linux_chat_dir,
     codex_model_options_full,
     codex_calls,
     codex_conversation_call,
@@ -436,7 +438,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.69.0"
+APP_VERSION = "0.69.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -3100,6 +3102,8 @@ class _Settings:
 # ~/Library/Application Support. The move is on the import path because
 # `SETTINGS` immediately below reads config.json to build itself.
 migrate_macos_legacy_dirs()
+# Linux kept chats in ~/.config/BlindPilot, away from config.json.
+migrate_linux_chat_dir()
 
 SETTINGS = _Settings()
 
@@ -4470,8 +4474,13 @@ class AddNoteDialog(wx.Dialog):
         self, parent: wx.Window, title: str, place: str, places: list[str], editable: bool
     ):
         super().__init__(parent, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
-        style = wx.CB_DROPDOWN if editable else wx.CB_READONLY
-        self.place = wx.ComboBox(self, choices=places, style=style)
+        # A read-only wx.ComboBox is an entry plus a button on GTK: two Tab
+        # stops, the first unnamed. wx.Choice is one control everywhere.
+        self.place: wx.ComboBox | wx.Choice = (
+            wx.ComboBox(self, choices=places, style=wx.CB_DROPDOWN)
+            if editable
+            else wx.Choice(self, choices=places)
+        )
         self.place.SetName(place.replace("&", "").rstrip(":"))
         if places:
             self.place.SetSelection(0)
@@ -4840,11 +4849,8 @@ class ModelDialog(wx.Dialog):
 
         effort_caption = f"&Effort for {tab_name}:" if tab_name else "&Effort:"
         effort_label = wx.StaticText(self, label=effort_caption)
-        self.effort_box = wx.ComboBox(
-            self,
-            choices=self._effort_choices(self._underlying_model()),
-            style=wx.CB_DROPDOWN | wx.CB_READONLY,
-        )
+        # wx.Choice, not a read-only wx.ComboBox: one Tab stop on GTK too.
+        self.effort_box = wx.Choice(self, choices=self._effort_choices(self._underlying_model()))
         self.effort_box.SetName(f"Effort for {tab_name}" if tab_name else "Effort")
         self._select_effort(selected_effort)
 
@@ -4930,7 +4936,7 @@ class ModelDialog(wx.Dialog):
         model = self._underlying_model()
         if model in (DEFAULT_CHOICE, self._model_keep, AUTO_MODEL):
             model = _current_model_id(self._options)
-        previous = _without_now(self.effort_box.GetValue().strip())
+        previous = _without_now(self.effort_box.GetStringSelection().strip())
         self.effort_box.SetItems(self._effort_choices(model))
         self._select_effort("" if previous in (DEFAULT_CHOICE, self._effort_keep) else previous)
 
@@ -4939,7 +4945,7 @@ class ModelDialog(wx.Dialog):
         if not self:
             return
         previous_model = self._underlying_model()
-        previous_effort = _without_now(self.effort_box.GetValue().strip())
+        previous_effort = _without_now(self.effort_box.GetStringSelection().strip())
         self._options = options
         self._model_keep = _keep_choice(options.current_model)
         self._effort_keep = _keep_choice(options.current_effort)
@@ -5045,7 +5051,7 @@ class ModelDialog(wx.Dialog):
     def selection(self) -> tuple[str, str]:
         """(model, effort), with "" for either one left as the backend has it."""
         model = self._underlying_model()
-        effort = _without_now(self.effort_box.GetValue().strip())
+        effort = _without_now(self.effort_box.GetStringSelection().strip())
         return (
             "" if model in (DEFAULT_CHOICE, self._model_keep) else model,
             "" if effort in (DEFAULT_CHOICE, self._effort_keep) else effort,
@@ -5704,7 +5710,8 @@ class ExpressDialog(wx.Dialog):
     """Every open Agent tab in one list, without opening any of them.
 
     Enter switches to the tab. Shift+Enter reads its whole latest reply.
-    R replies from a box named for the tab, through that tab's own send path,
+    R or Alt+R replies from a box named for the tab, through that tab's own send
+    path (on GTK the list takes letter keys for its own search, so only Alt+R),
     so slash commands work there as they do in its Prompt. Ctrl+0 (or Escape)
     closes and the frame puts focus and draft back where they were.
     """
@@ -5728,18 +5735,18 @@ class ExpressDialog(wx.Dialog):
         self.list = wx.ListBox(self)
         self.list.SetName("Express")
         self.list.SetHelpText(
-            "Enter switches to the tab. Shift+Enter reads its latest reply. R replies to it."
+            "Enter switches to the tab. Shift+Enter reads its latest reply. Alt+R replies to it."
         )
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         switch = wx.Button(self, label="&Switch to tab")
         switch.Bind(wx.EVT_BUTTON, lambda _e: self._switch())
-        read = wx.Button(self, label="&Read latest reply")
+        read = wx.Button(self, label="Read &latest reply")
         read.Bind(wx.EVT_BUTTON, lambda _e: self._read_latest())
         reply = wx.Button(self, label="&Reply…")
         reply.Bind(wx.EVT_BUTTON, lambda _e: self._reply())
-        refresh = wx.Button(self, label="&Refresh")
+        refresh = wx.Button(self, label="Re&fresh")
         refresh.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
         close = wx.Button(self, wx.ID_CANCEL, "&Close")
         for button in (switch, read, reply, refresh, close):
@@ -5748,7 +5755,9 @@ class ExpressDialog(wx.Dialog):
         self.SetSizerAndFit(sizer)
         self.SetEscapeId(wx.ID_CANCEL)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
-        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._switch())
+        # On GTK the list's tree view takes Enter itself and reports it as
+        # this event, so Shift+Enter is told apart here, not in _on_key.
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._activate())
         self._fill(list(rows))
         self.list.SetFocus()
         self.CentreOnParent()
@@ -5777,6 +5786,12 @@ class ExpressDialog(wx.Dialog):
         self.chosen = row
         self.action = "switch"
         self.EndModal(wx.ID_OK)
+
+    def _activate(self) -> None:
+        if wx.GetKeyState(wx.WXK_SHIFT):
+            self._read_latest()
+        else:
+            self._switch()
 
     def _read_latest(self) -> None:
         row = self._selected_row()
@@ -6175,6 +6190,11 @@ class NewSessionDialog(wx.Dialog):
             rows.Add(name_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
             rows.Add(self.name_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
             rows.Add(name_help, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+            # Created first, shown after the branch: without this Tab reached
+            # Name last, after OK, and screen readers read its hint first.
+            name_label.MoveAfterInTabOrder(branch_box)
+            self.name_box.MoveAfterInTabOrder(name_label)
+            name_help.MoveAfterInTabOrder(self.name_box)
 
         about_row = wx.BoxSizer(wx.HORIZONTAL)
         about_button = wx.Button(self, label="&About models…")
@@ -7939,6 +7959,26 @@ def _codex_goal_line(goal: dict) -> str:
         f"Goal {status}: {str(goal['objective']).rstrip('.')}. "
         f"{tokens:,} tokens and {minutes} minute{'' if minutes == 1 else 's'} used"
     )
+
+
+class _StripPage(wx.Panel):
+    """An empty page of the tab strip: holds a tab, never focus.
+
+    A wx.Panel with no focusable child takes focus itself, and on GTK Tab
+    stopped on it: Linda said "panel" between the tabs and the conversation.
+    GTK reads focusability at creation, before these overrides exist, hence
+    SetCanFocus as well.
+    """
+
+    def __init__(self, parent: wx.Window) -> None:
+        super().__init__(parent)
+        self.SetCanFocus(False)
+
+    def AcceptsFocus(self) -> bool:
+        return False
+
+    def AcceptsFocusFromKeyboard(self) -> bool:
+        return False
 
 
 class SessionPanel(wx.Panel):
@@ -15701,7 +15741,7 @@ class RemoteHermesDialog(wx.Dialog):
         name_number_box(self._port, "Port")
         self._port.SetToolTip("The port hermes serve listens on")
 
-        self._secure = wx.CheckBox(self, label="Connect over &TLS (wss)")
+        self._secure = wx.CheckBox(self, label="Connect over TL&S (wss)")
         self._secure.SetValue(REMOTE_HERMES.secure)
         self._secure.SetToolTip("Connect over TLS (wss) rather than plain ws")
 
@@ -15720,7 +15760,7 @@ class RemoteHermesDialog(wx.Dialog):
             "or a username and password from another computer"
         )
 
-        user_label = wx.StaticText(self, label="&Username:")
+        user_label = wx.StaticText(self, label="Use&rname:")
         self._user = wx.TextCtrl(self, value=REMOTE_HERMES.username)
         self._user.SetToolTip("Only needed when signing in with a password")
 
@@ -16113,6 +16153,9 @@ class PreferencesDialog(wx.Dialog):
         root.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         panel.SetSizer(root)
         root.Fit(self)
+        # Said outright, and after the dialog is shown: left to GTK it opened
+        # on the last radio box, Appearance, with the rest behind a wrap-around.
+        wx.CallAfter(self._narration_box.SetFocus)
         self.CentreOnParent()
 
     def _sync_sound_checks(self) -> None:
@@ -16468,7 +16511,7 @@ class MainFrame(wx.Frame):
         )
         self._sounds_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Play &sound cues",
+            "Pla&y sound cues",
             "Play sounds when a message is sent, while it is working, when a response "
             "arrives, and when a turn fails",
         )
@@ -16485,14 +16528,14 @@ class MainFrame(wx.Frame):
         options_menu.AppendSeparator()
         self._text_view_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Responses as a read-o&nly text field",
+            "Responses as a read-only te&xt field",
             "Show the responses as a read-only edit field, one row per line, "
             "so NVDA can review and select across them",
         )
         options_menu.AppendSeparator()
         silent_response_item = options_menu.Append(
             wx.ID_ANY,
-            "&Silent until the response mode",
+            "Silen&t until the response mode",
             "Turn both off: nothing appears or is spoken until the whole response is ready",
         )
         options_menu.AppendSeparator()
@@ -16521,7 +16564,7 @@ class MainFrame(wx.Frame):
         options_menu.AppendSeparator()
         speech_item = options_menu.Append(
             wx.ID_ANY,
-            "System &Speech...",
+            "Syst&em Speech...",
             "Independent voice for responses, separate from screen-reader speech",
         )
         self.Bind(
@@ -16807,15 +16850,17 @@ class MainFrame(wx.Frame):
 
         picker_row = wx.BoxSizer(wx.HORIZONTAL)
         mode_label = wx.StaticText(root, label="Mode:")
-        self.mode_combo = wx.ComboBox(
+        # wx.Choice, not a read-only wx.ComboBox: on GTK the combo is an entry
+        # plus a button, two Tab stops, and Linda read the first as an unnamed
+        # read-only edit.
+        self.mode_combo = wx.Choice(
             root,
             choices=[APP_MODE_LABELS[APP_MODE_AGENT], APP_MODE_LABELS[APP_MODE_CHAT]],
-            style=wx.CB_READONLY,
         )
         self.mode_combo.SetName("Mode")
         self.mode_combo.SetSelection(1 if self._app_mode == APP_MODE_CHAT else 0)
         self.mode_combo.SetToolTip("Choose coding-agent sessions or provider chat")
-        self.mode_combo.Bind(wx.EVT_COMBOBOX, self._on_app_mode_changed)
+        self.mode_combo.Bind(wx.EVT_CHOICE, self._on_app_mode_changed)
         self.mode_combo.Bind(wx.EVT_KEY_DOWN, self._on_mode_combo_key)
         picker_row.Add(mode_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, self.FromDIP(PAD))
         picker_row.Add(self.mode_combo, 0, wx.ALIGN_CENTER_VERTICAL)
@@ -17979,7 +18024,7 @@ class MainFrame(wx.Frame):
                 self.tab_switcher.DeletePage(self.tab_switcher.GetPageCount() - 1)
             added = False
             while self.tab_switcher.GetPageCount() < count:
-                self.tab_switcher.AddPage(wx.Panel(self.tab_switcher), "")
+                self.tab_switcher.AddPage(_StripPage(self.tab_switcher), "")
                 added = True
             if added:
                 # A page added after the first sits at its default size in
@@ -18252,7 +18297,7 @@ class MainFrame(wx.Frame):
         )
         self._menu_item(
             history_menu,
-            "&Restore from Backup…",
+            "Res&tore from Backup…",
             "Install a backup; current history is kept aside first",
             lambda: self._restore_history_active(),
         )
@@ -20347,7 +20392,7 @@ class MainFrame(wx.Frame):
         if not relay or not relay.get("waiting"):
             announce(
                 "No reply is waiting to be passed on. To answer a tab, type "
-                "in its Prompt box, or press Ctrl+0 for Express and R on its "
+                "in its Prompt box, or press Ctrl+0 for Express and Alt+R on its "
                 "row to reply from there."
             )
             return
@@ -20970,7 +21015,7 @@ F6, Shift+F6: move between the tab strip, the responses and the prompt, and read
 Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
-Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, R replies. Ctrl+0 again goes back.
+Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+0 again goes back.
 Ctrl+Shift+H: Recent Conversations. In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
@@ -21101,6 +21146,7 @@ def main() -> int:
     # says "Python" when BlindPilot is run from source.
     app.SetAppName(APP_NAME)
     app.SetAppDisplayName(APP_NAME)
+    linux_accessibility.name_controls_when_created(app)
     # One copy per user. A second one shares the config, the history and
     # Codex's app server with the first and fights it over all three; starting
     # it again is almost always somebody looking for the window they lost.

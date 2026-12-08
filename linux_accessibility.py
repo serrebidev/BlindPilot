@@ -72,3 +72,142 @@ def announce(text: str) -> bool:
         # also mirror the message to status text that the review cursor can read.
         _ANNOUNCER = False
         return False
+
+
+# wx's own default names: a control left with one of these was never named.
+_DEFAULT_NAMES = {
+    "",
+    "text",
+    "listBox",
+    "listCtrl",
+    "treeCtrl",
+    "slider",
+    "panel",
+}
+
+
+def set_accessible_name(handle: int, name: str) -> bool:
+    """Give a GTK widget, and the child inside it, an ATK name it lacks.
+
+    wx.Window.SetName never reaches ATK on GTK, so Linda and Orca read a
+    named wx.ListBox as just "list" and a named read-only text as just
+    "edit". A wx.ListBox, like a multiline wx.TextCtrl, is a GtkScrolledWindow
+    around the widget that takes focus, so the child is named too. A name GTK
+    already has, from a label pointing at the control, is left alone.
+    """
+    if platform.system() != "Linux" or not handle or not name:
+        return False
+    try:
+        gtk = ctypes.CDLL(ctypes.util.find_library("gtk-3") or "libgtk-3.so.0")
+        atk = ctypes.CDLL(ctypes.util.find_library("atk-1.0") or "libatk-1.0.so.0")
+        gobject = ctypes.CDLL(ctypes.util.find_library("gobject-2.0") or "libgobject-2.0.so.0")
+        gtk.gtk_widget_get_accessible.argtypes = [ctypes.c_void_p]
+        gtk.gtk_widget_get_accessible.restype = ctypes.c_void_p
+        gtk.gtk_bin_get_type.restype = ctypes.c_size_t
+        gtk.gtk_bin_get_child.argtypes = [ctypes.c_void_p]
+        gtk.gtk_bin_get_child.restype = ctypes.c_void_p
+        gtk.gtk_container_get_type.restype = ctypes.c_size_t
+        gobject.g_type_check_instance_is_a.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        gobject.g_type_check_instance_is_a.restype = ctypes.c_int
+        atk.atk_object_get_name.argtypes = [ctypes.c_void_p]
+        atk.atk_object_get_name.restype = ctypes.c_char_p
+        atk.atk_object_set_name.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        atk.atk_object_set_name.restype = None
+        widgets = [handle]
+        if gobject.g_type_check_instance_is_a(handle, gtk.gtk_bin_get_type()):
+            child = gtk.gtk_bin_get_child(handle)
+            if child:
+                widgets.append(child)
+        elif gobject.g_type_check_instance_is_a(handle, gtk.gtk_container_get_type()):
+            # A wx.Slider is a GtkBox around its GtkScale. Name only the part
+            # that takes focus: a named box is read as an extra "panel".
+            focusable = _focusable_children(gtk, handle)
+            if focusable:
+                widgets = focusable[:1]
+        accessibles = [gtk.gtk_widget_get_accessible(widget) for widget in widgets]
+        # The last one is what takes focus and what a screen reader names.
+        if not accessibles[-1] or atk.atk_object_get_name(accessibles[-1]):
+            return False
+        for accessible in accessibles:
+            if accessible:
+                atk.atk_object_set_name(accessible, name.encode("utf-8", "replace"))
+        return True
+    except Exception:
+        return False
+
+
+class _GList(ctypes.Structure):
+    pass
+
+
+_GList._fields_ = [
+    ("data", ctypes.c_void_p),
+    ("next", ctypes.POINTER(_GList)),
+    ("prev", ctypes.POINTER(_GList)),
+]
+
+
+def _focusable_children(gtk, container: int) -> list[int]:
+    gtk.gtk_container_get_children.argtypes = [ctypes.c_void_p]
+    gtk.gtk_container_get_children.restype = ctypes.POINTER(_GList)
+    gtk.gtk_widget_get_can_focus.argtypes = [ctypes.c_void_p]
+    gtk.gtk_widget_get_can_focus.restype = ctypes.c_int
+    glib = ctypes.CDLL(ctypes.util.find_library("glib-2.0") or "libglib-2.0.so.0")
+    glib.g_list_free.argtypes = [ctypes.POINTER(_GList)]
+    children = gtk.gtk_container_get_children(container)
+    found = []
+    node = children
+    while node:
+        if node.contents.data and gtk.gtk_widget_get_can_focus(node.contents.data):
+            found.append(node.contents.data)
+        node = node.contents.next
+    if children:
+        glib.g_list_free(children)
+    return found
+
+
+def name_controls_when_created(app) -> None:
+    """Pass a control's wx name on to ATK as GTK realizes it, where GTK has none."""
+    if platform.system() != "Linux" or not hasattr(app, "Bind"):
+        return
+    import wx
+
+    # Not combo boxes: GTK reads a combo box's ATK name as its current value.
+    lists = (wx.ListBox, wx.ListCtrl, wx.TreeCtrl)
+    kinds = (wx.TextCtrl, wx.Slider, *lists)
+
+    def on_create(event) -> None:
+        event.Skip()
+        window = event.GetWindow()
+        if isinstance(window, kinds):
+            name = window.GetName()
+            parent = window.GetParent()
+            if (
+                name in _DEFAULT_NAMES
+                and parent is not None
+                and parent.GetClassName() in ("wxSingleChoiceDialog", "wxMultiChoiceDialog")
+            ):
+                # Its list is otherwise unnamed, and Linda does not read the
+                # message above it: the message is the question being asked.
+                name = " ".join(
+                    child.GetLabel()
+                    for child in parent.GetChildren()
+                    if isinstance(child, wx.StaticText)
+                ).strip()
+            elif name in _DEFAULT_NAMES and parent is not None and isinstance(window, lists):
+                # Windows names a list after the label created just before it;
+                # GTK does not, so Linda read a bare "list".
+                siblings = list(parent.GetChildren())
+                # A new sip.voidptr each call: they compare equal only as integers.
+                widget = int(window.GetGtkWidget())
+                index = next(
+                    (i for i, c in enumerate(siblings) if int(c.GetGtkWidget()) == widget), 0
+                )
+                before = siblings[index - 1] if index else None
+                if isinstance(before, wx.StaticText):
+                    name = wx.StripMenuCodes(before.GetLabel()).strip().rstrip(":").strip()
+            if name not in _DEFAULT_NAMES:
+                # GetHandle is the X11 window id on GTK; this is the GtkWidget*.
+                set_accessible_name(int(window.GetGtkWidget()), name)
+
+    app.Bind(wx.EVT_WINDOW_CREATE, on_create)

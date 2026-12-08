@@ -108,3 +108,40 @@ def test_a_partial_failure_leaves_everything_else_in_place(darwin_home, monkeypa
     # The entry that failed to move stayed where it was, not half-moved.
     assert (legacy / "freebuff-model.json").read_text(encoding="utf-8") == "{}"
     assert not (base / "freebuff-model.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Path.home() follows HOME only on POSIX")
+def test_linux_chat_data_moves_beside_the_settings(monkeypatch, darwin_home):
+    """Chats lived in ~/.config/BlindPilot, settings in ~/.config/blindpilot."""
+    monkeypatch.setattr(agent_backends.platform, "system", lambda: "Linux")
+    monkeypatch.delenv("BLINDPILOT_HOME", raising=False)
+    legacy = darwin_home / ".config" / "BlindPilot"
+    legacy.mkdir(parents=True)
+    (legacy / "chat.sqlite3").write_bytes(b"old chats")
+    (legacy / "kept_transcripts").mkdir()
+    home = darwin_home / ".config" / "blindpilot"
+    home.mkdir(parents=True)
+    (home / "config.json").write_text("{}", encoding="utf-8")
+
+    agent_backends.migrate_linux_chat_dir()
+    agent_backends.migrate_linux_chat_dir()  # idempotent
+
+    assert (home / "chat.sqlite3").read_bytes() == b"old chats"
+    assert (home / "kept_transcripts").is_dir()
+    assert not legacy.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Path.home() follows HOME only on POSIX")
+def test_linux_chat_move_never_overwrites(monkeypatch, darwin_home):
+    monkeypatch.setattr(agent_backends.platform, "system", lambda: "Linux")
+    legacy = darwin_home / ".config" / "BlindPilot"
+    legacy.mkdir(parents=True)
+    (legacy / "chat.sqlite3").write_bytes(b"old")
+    home = darwin_home / ".config" / "blindpilot"
+    home.mkdir(parents=True)
+    (home / "chat.sqlite3").write_bytes(b"new")
+
+    agent_backends.migrate_linux_chat_dir()
+
+    assert (home / "chat.sqlite3").read_bytes() == b"new"
+    assert (legacy / "chat.sqlite3").read_bytes() == b"old"

@@ -72,8 +72,11 @@ def test_open_session_rows_flag_running():
             return True
 
     class Notebook:
-        def GetPages(self):
-            return [Page()]
+        def GetPageCount(self):
+            return 1
+
+        def GetPage(self, index):
+            return Page()
 
     class Frame:
         notebook = Notebook()
@@ -168,3 +171,30 @@ def test_list_connected_tools_reads_codex_global_and_project_configs(tmp_path, m
     assert by_name["local"].available is False
     assert by_name["local"].note == "Turned off"
     assert "Codex, this folder" in by_name["local"].source
+
+
+def test_open_sessions_dialog_opens_lists_and_closes(wx_app, monkeypatch):
+    """It built its sizer from wx.TYPE and failed before it ever showed."""
+    import wx
+
+    from connected_dialogs import show_open_sessions_dialog
+
+    window = wx.Frame(None)
+
+    class Frame:
+        # The real kind of book: a fake once offered a GetPages it does not have.
+        notebook = wx.Simplebook(window)
+
+    seen: list[list[str]] = []
+
+    def show(dialog) -> int:
+        seen.append([dialog.list.GetString(i) for i in range(dialog.list.GetCount())])
+        assert dialog.FindWindow(wx.ID_CANCEL) is not None
+        return wx.ID_CANCEL
+
+    monkeypatch.setattr(wx.Dialog, "ShowModal", show)
+    try:
+        show_open_sessions_dialog(None, Frame(), lambda _text: None)
+    finally:
+        window.Destroy()
+    assert seen == [["No sessions are open."]]

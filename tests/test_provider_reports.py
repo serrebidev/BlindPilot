@@ -196,3 +196,31 @@ def test_compacted_conversation_defaults_to_source_snapshot_when_summary_empty(t
     assert conversation is not None
     assert conversation.system_prompt_snapshot == "ORIGINAL PROMPT"
     assert db.list_messages(new_id) == []
+
+
+def test_openrouter_report_without_a_key_says_so_without_asking(tmp_path, monkeypatch):
+    from accessible_ai.providers import provider_reports
+
+    class NoKey(CredentialStore):
+        def get_api_key(self, account_id: int) -> str:
+            return ""
+
+    monkeypatch.setattr(provider_reports.httpx, "Client", lambda **kwargs: 1 / 0)
+    report = openrouter_report(_account(tmp_path), NoKey())
+    assert report.error.startswith("No API key is saved")
+
+
+def test_openrouter_rejected_key_is_said_without_the_http_library_text(tmp_path, monkeypatch):
+    import httpx
+
+    from accessible_ai.providers import provider_reports
+
+    request = httpx.Request("GET", "https://openrouter.ai/api/v1/key")
+    error = httpx.HTTPStatusError(
+        "Client error '401 Unauthorized'", request=request, response=httpx.Response(401)
+    )
+    monkeypatch.setattr(
+        provider_reports.httpx, "Client", lambda **kwargs: FakeClient([], error=error)
+    )
+    report = openrouter_report(_account(tmp_path), FakeCredentials())
+    assert report.error == "OpenRouter did not accept the API key (401)."

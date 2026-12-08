@@ -123,6 +123,21 @@ def test_remote_mode_offers_no_browse_button(frame) -> None:
         dlg.Destroy()
 
 
+def test_local_mode_tabs_to_the_name_where_it_is_shown(frame) -> None:
+    """Locally Name sits under the worktree branch. It was created first, so
+    Tab reached it last, after OK."""
+    dlg = _open(frame)
+    try:
+        order = list(dlg.GetChildren())
+        assert order.index(dlg.branch_box) < order.index(dlg.name_box)
+        about = next(
+            c for c in order if isinstance(c, wx.Button) and "About models" in c.GetLabel()
+        )
+        assert order.index(dlg.name_box) < order.index(about)
+    finally:
+        dlg.Destroy()
+
+
 def test_local_mode_still_offers_browse(frame) -> None:
     """Negative control: removing Browse everywhere would be a regression, not
     a fix. Locally the folder is the right question and a picker can answer it."""

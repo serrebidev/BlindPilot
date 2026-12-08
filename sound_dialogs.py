@@ -59,8 +59,11 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             self.choice.SetName("Sound pack")
             outer.Add(self.choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             current = str(_config().get("sound_pack") or "")
-            if current in self._packs:
-                self.choice.SetSelection(1 + self._packs.index(current))
+            # Built-in when nothing else is chosen: unselected, the box read as
+            # blank and Use this pack had no row to use.
+            self.choice.SetSelection(
+                1 + self._packs.index(current) if current in self._packs else 0
+            )
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.use = wx.Button(self, label="&Use this pack")
             self.import_button = wx.Button(self, label="&Import pack…")
@@ -153,10 +156,11 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 field.SetName(f"{label} sound file")
                 field.SetValue(str(overrides.get(cue) or ""))
                 row.Add(field, 1, wx.RIGHT, pad)
-                choose = wx.Button(self, label="&Choose…")
+                # No Alt letters: every cue row has one, and Close is Alt+C.
+                choose = wx.Button(self, label="Choose…")
                 choose.Bind(wx.EVT_BUTTON, lambda _e, f=field: self._choose(f))
                 row.Add(choose, 0, wx.RIGHT, pad)
-                clear = wx.Button(self, label="&Clear")
+                clear = wx.Button(self, label="Clear")
                 clear.Bind(wx.EVT_BUTTON, lambda _e, f=field: f.SetValue(""))
                 row.Add(clear, 0, 0, 0)
                 self._rows.append((cue, field))
@@ -234,11 +238,13 @@ def show_speech_dialog(
             if self._settings.voice in speech.voices():
                 self.voice.SetSelection(list(speech.voices()).index(self._settings.voice))
             outer.Add(self.voice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.rate = wx.Slider(self, -10, 10, int(self._settings.rate))
+            self.rate = wx.Slider(self, value=int(self._settings.rate), minValue=-10, maxValue=10)
             self.rate.SetName("Speech rate")
             outer.Add(wx.StaticText(self, label="Rate (slow to fast):"), 0, wx.LEFT | wx.RIGHT, pad)
             outer.Add(self.rate, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.volume = wx.Slider(self, 0, 100, int(self._settings.volume))
+            self.volume = wx.Slider(
+                self, value=int(self._settings.volume), minValue=0, maxValue=100
+            )
             self.volume.SetName("Speech volume")
             outer.Add(wx.StaticText(self, label="Volume:"), 0, wx.LEFT | wx.RIGHT, pad)
             outer.Add(self.volume, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
