@@ -113,6 +113,40 @@ def _price(table: Mapping[str, Any], model: str) -> Any:
     return None
 
 
+def _dollars(amount: float) -> str:
+    return f"${amount:g}"
+
+
+def model_price_line(provider: str, model: str, label: str = "") -> str:
+    """A model's API price in words, or "" when the table does not know it.
+
+    `label` is the display name a picker resolved an alias to ("opus" ->
+    "Opus 5.5"), turned back into table-id shape ("claude-opus-5-5") so an
+    alias tab can still be priced.
+    """
+    import re
+
+    tables: dict[str, Mapping[str, Any]] = {"claude": CLAUDE_PRICES, "codex": OPENAI_PRICES}
+    table = tables.get(provider)
+    if table is None:
+        return ""
+    price = _price(table, model)
+    if price is None and label:
+        words = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+        candidates = [words, f"claude-{words}"] if provider == "claude" else [words]
+        for candidate in candidates:
+            price = _price(table, candidate)
+            if price is not None:
+                break
+    if price is None:
+        return ""
+    if provider == "claude":
+        fresh, out, _read, _write = price
+    else:
+        fresh, _cached, out = price
+    return f"{_dollars(fresh)} input, {_dollars(out)} output per million tokens"
+
+
 def _count(usage: Mapping[str, Any], name: str) -> float:
     try:
         return max(0.0, float(usage.get(name) or 0))

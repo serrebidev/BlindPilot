@@ -151,14 +151,26 @@ class QuestionDialog(wx.Dialog):
             )
             # Codex can mark a question whose answer is a secret. Masking it is
             # the whole of what that means here: the transcript already keeps
-            # the fact of an answer rather than the answer.
-            style = wx.TE_PROCESS_ENTER | (wx.TE_PASSWORD if question.secret else 0)
-            entry = wx.TextCtrl(self._scroll, style=style)
+            # the fact of an answer rather than the answer. A secret box stays
+            # one line, where Enter sends; any other answer may run to several
+            # lines, so Enter starts a new line and Ctrl+Enter sends it.
+            if question.secret:
+                entry = wx.TextCtrl(self._scroll, style=wx.TE_PROCESS_ENTER | wx.TE_PASSWORD)
+                entry.SetHelpText("Enter sends your answer.")
+                # TE_PROCESS_ENTER takes Enter away from the dialog's default
+                # button and gives it to the box, so without this the key does
+                # nothing whatsoever in the one place a turn waits to be let go.
+                entry.Bind(wx.EVT_TEXT_ENTER, self._on_text_enter)
+            else:
+                entry = wx.TextCtrl(self._scroll, style=wx.TE_MULTILINE | wx.TE_RICH2)
+                entry.SetMinSize(self.FromDIP(wx.Size(-1, 70)))
+                entry.SetHelpText("Enter starts a new line. Ctrl+Enter sends your answer.")
+
+                def _answer_key(event: wx.KeyEvent, box: wx.TextCtrl = entry) -> None:
+                    self._on_answer_key(event, box)
+
+                entry.Bind(wx.EVT_KEY_DOWN, _answer_key)
             entry.SetName(f"Your answer to {question.question}")
-            # TE_PROCESS_ENTER takes Enter away from the dialog's default
-            # button and gives it to the box, so without this the key does
-            # nothing whatsoever in the one place a turn waits to be let go.
-            entry.Bind(wx.EVT_TEXT_ENTER, self._on_text_enter)
             label.Show(picker is None)
             entry.Show(picker is None)
             questions_sizer.Add(label, 0, wx.LEFT | wx.RIGHT, indent)
@@ -322,6 +334,22 @@ class QuestionDialog(wx.Dialog):
         """Enter in the answer box sends it, the way it does in the prompt."""
         if self._answered():
             self.EndModal(wx.ID_OK)
+
+    def _on_answer_key(self, event: wx.KeyEvent, box: wx.TextCtrl) -> None:
+        """Ctrl+Enter sends a multiline answer; Shift+Enter writes a plain "\n".
+
+        Plain Enter is the control's own: a new line. Shift+Enter is written
+        rather than skipped because the rich edit control inserts a vertical
+        tab (\x0b) for it, which would go out in the answer as-is.
+        """
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            if (event.CmdDown() or event.ControlDown()) and not event.AltDown():
+                self._on_text_enter(event)  # type: ignore[arg-type]
+                return
+            if event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
+                box.WriteText("\n")
+                return
+        event.Skip()
 
     def _chosen(self, index: int) -> list[str]:
         """The answers picked for one question, with "Other" resolved to text."""

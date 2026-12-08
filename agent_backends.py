@@ -2537,8 +2537,8 @@ def _codex_model_payload(binary: str, cwd: Optional[str], extra: Sequence[str]) 
         return None
 
 
-def _codex_catalog(payload: object) -> tuple[list[str], list[str]]:
-    """(models, efforts) out of a `debug models` payload.
+def _codex_catalog(payload: object) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """(models, efforts, per-model efforts) out of a `debug models` payload.
 
     Only the models Codex's own picker shows are kept. The catalog also carries
     entries marked ``visibility: "hide"`` - models being retired, and internal
@@ -2547,11 +2547,12 @@ def _codex_catalog(payload: object) -> tuple[list[str], list[str]]:
     """
     models: list[str] = []
     efforts: list[str] = []
+    per_model: dict[str, list[str]] = {}
     entries = payload if isinstance(payload, list) else None
     if entries is None and isinstance(payload, dict):
         entries = payload.get("models", [])
     if not isinstance(entries, list):
-        return models, efforts
+        return models, efforts, per_model
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("visibility", "list") != "list":
             continue
@@ -2559,12 +2560,17 @@ def _codex_catalog(payload: object) -> tuple[list[str], list[str]]:
         if isinstance(model, str) and model and model not in models:
             models.append(model)
         supported = entry.get("supported_reasoning_levels") or []
+        own: list[str] = []
         if isinstance(supported, list):
             for level in supported:
                 effort = level.get("effort") if isinstance(level, dict) else level
                 if isinstance(effort, str) and effort and effort not in efforts:
                     efforts.append(effort)
-    return models, efforts
+                if isinstance(effort, str) and effort and effort not in own:
+                    own.append(effort)
+        if isinstance(model, str) and model and own:
+            per_model[model] = own
+    return models, efforts, per_model
 
 
 def codex_model_options(
@@ -2579,18 +2585,30 @@ def codex_model_options(
     model used to stay on offer until the CLI itself was updated; it is kept as
     the fallback for a machine that cannot reach the service.
     """
+    models, efforts, _current, _effort, error, _per_model = codex_model_options_full(cwd)
+    return models, efforts, _current, _effort, error
+
+
+def codex_model_options_full(
+    cwd: Optional[str] = None,
+) -> tuple[list[str], list[str], str, str, str, dict[str, list[str]]]:
+    """`codex_model_options`, plus each model's own effort levels."""
     binary = find_backend_cli(BACKEND_CODEX)
     efforts: list[str] = []
     if not binary:
-        return [], efforts, "", "", "Codex was not found."
+        return [], efforts, "", "", "Codex was not found.", {}
 
     stale = False
-    models, efforts = _codex_catalog(_codex_model_payload(binary, cwd, ()))
+    per_model: dict[str, list[str]] = {}
+    models, efforts, per_model = _codex_catalog(_codex_model_payload(binary, cwd, ()))
     if not models:
-        models, fallback_efforts = _codex_catalog(_codex_model_payload(binary, cwd, ("--bundled",)))
+        models, fallback_efforts, fallback_per_model = _codex_catalog(
+            _codex_model_payload(binary, cwd, ("--bundled",))
+        )
         if models:
             stale = True
             efforts = fallback_efforts or efforts
+            per_model = fallback_per_model or per_model
     if not efforts:
         efforts = ["low", "medium", "high", "xhigh"]
 
@@ -2615,7 +2633,7 @@ def codex_model_options(
         error = "Could not refresh Codex's model list; showing the installed release's copy."
     else:
         error = ""
-    return models, efforts, current_model, current_effort, error
+    return models, efforts, current_model, current_effort, error, per_model
 
 
 def blindpilot_config_dir() -> Path:

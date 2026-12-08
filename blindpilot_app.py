@@ -140,7 +140,7 @@ from agent_backends import (
     blindpilot_config_dir,
     blindpilot_data_dir,
     migrate_macos_legacy_dirs,
-    codex_model_options,
+    codex_model_options_full,
     codex_calls,
     codex_conversation_call,
     codex_mentioned_skills,
@@ -197,6 +197,7 @@ from markdown_rows import (
     _MD,
     _strip_noise,
     parse_response,
+    spoken_text,
     reassemble,
     markdown_page,
     reassemble_all,
@@ -713,6 +714,9 @@ class ModelOptions:
     # backend has none to offer or they could not be read.
     agents: Optional[List["claude_session.Agent"]] = None
     fable_in_plan: bool = False
+    # model id -> the effort levels that model takes, where the backend
+    # reports them per model (Codex). Empty means the flat efforts list.
+    model_efforts: dict[str, List[str]] = field(default_factory=dict)
 
 
 def _parse_model_aliases(text: str) -> List[str]:
@@ -933,8 +937,10 @@ def _probe_claude_models(cwd: Optional[str], binary: Optional[str]) -> ModelOpti
 
 
 def _probe_codex_models(cwd: Optional[str], binary: Optional[str]) -> ModelOptions:
-    models, efforts, current_model, current_effort, error = codex_model_options(cwd)
-    options = ModelOptions(models, efforts, current_model, current_effort, error)
+    models, efforts, current_model, current_effort, error, per_model = codex_model_options_full(cwd)
+    options = ModelOptions(
+        models, efforts, current_model, current_effort, error, model_efforts=per_model
+    )
     if models and binary is not None:
         _remember_model_options(BACKEND_CODEX, cwd, binary, options)
     return options
@@ -4329,6 +4335,7 @@ class AgentFileList(wx.Dialog):
         prompt = wx.StaticText(self, label=hint)
         self.list = wx.ListBox(self, choices=labels, style=wx.LB_SINGLE)
         self.list.SetName(kind)
+        self.list.SetHelpText(hint)
         self.list.SetMinSize(self.FromDIP(wx.Size(560, 320)))
         if labels:
             self.list.SetSelection(min(selected, len(labels) - 1))
@@ -4498,6 +4505,239 @@ def agent_about(agent: Optional["claude_session.Agent"], known: bool, names: Ite
     return text or f"{agent.name} has no description."
 
 
+# Older Claude Code versions About models still offers, as full model ids.
+# The live probe lists only the aliases ("opus"), which always resolve to the
+# newest version; these stay selectable for work pinned to an older release.
+_OLDER_CLAUDE_MODELS = (
+    "claude-opus-4-1",
+    "claude-opus-4",
+    "claude-sonnet-4",
+    "claude-haiku-4-5",
+)
+_NOW_SUFFIX = " (now)"
+
+
+def _with_now(choice: str, is_now: bool) -> str:
+    return f"{choice}{_NOW_SUFFIX}" if is_now else choice
+
+
+def _without_now(choice: str) -> str:
+    return choice[: -len(_NOW_SUFFIX)] if choice.endswith(_NOW_SUFFIX) else choice
+
+
+def _model_is_current(model: str, options: "ModelOptions", current: str) -> bool:
+    """Whether `model` is the one the backend reports using right now."""
+    if not current:
+        return False
+    return (
+        model == current
+        or options.labels.get(model, "") == current
+        or _model_choice(model, options.labels) == current
+    )
+
+
+def _current_model_id(options: "ModelOptions") -> str:
+    """The offered model id the backend's current model name resolves to."""
+    for model in options.models:
+        if _model_is_current(model, options, options.current_model):
+            return model
+    return options.current_model
+
+
+def _model_purpose(backend_id: str, model: str) -> str:
+    """What a model is for, where that is known without asking the backend."""
+    if backend_id == BACKEND_CLAUDE:
+        name = model.lower()
+        if "opus" in name:
+            return "For the hardest, longest tasks."
+        if "sonnet" in name:
+            return "Everyday coding, balanced speed and quality."
+        if "haiku" in name:
+            return "Fast answers for lighter tasks."
+        if "fable" in name or "mythos" in name:
+            return "For long-running autonomous work."
+    return ""
+
+
+def _model_efforts_for(options: "ModelOptions", model: str) -> List[str]:
+    """The effort levels `model` takes: its own where reported, else the list."""
+    own = options.model_efforts.get(model) if model else None
+    return list(own) if own else list(options.efforts)
+
+
+def about_model_rows(
+    backend_id: str,
+    options: "ModelOptions",
+    current_model: str = "",
+    api_credits_on: bool = False,
+) -> List[tuple[str, str]]:
+    """(model id, row text) for every model About models lists.
+
+    A row is one spoken line: the choice as the picker shows it, marked
+    "(now)" when current, what it is for where known, the effort levels it
+    takes, and its API price when this tab is on API credits.
+    """
+    from api_credits import model_price_line
+
+    provider = {BACKEND_CLAUDE: "claude", BACKEND_CODEX: "codex"}.get(backend_id, "")
+    current = current_model or options.current_model
+    models = list(options.models)
+    if backend_id == BACKEND_CLAUDE:
+        models += [name for name in _OLDER_CLAUDE_MODELS if name not in models]
+    rows = []
+    for model in models:
+        choice = _model_choice(model, options.labels)
+        if _model_is_current(model, options, current):
+            choice = _with_now(choice, True)
+        parts = [choice]
+        purpose = _model_purpose(backend_id, model)
+        if purpose:
+            parts.append(purpose)
+        levels = _model_efforts_for(options, model)
+        parts.append(
+            f"Effort: {', '.join(levels)}." if levels else "Effort: the backend's default."
+        )
+        if api_credits_on and provider:
+            price = model_price_line(provider, model, options.labels.get(model, ""))
+            if price:
+                parts.append(f"API price: {price}.")
+        text = parts[0] if len(parts) == 1 else f"{parts[0]}. " + " ".join(parts[1:])
+        rows.append((model, text))
+    return rows
+
+
+class AboutModelsDialog(wx.Dialog):
+    """Every model a backend offers, and what each one is for.
+
+    Opened from the Model and Effort dialog and from New Session. "Use
+    selected model" hands the choice back through `on_use`; "Refresh model
+    list" re-asks the backend through `on_refresh` (which probes off the GUI
+    thread and calls `set_options` with the answer), and sends nothing.
+    """
+
+    def __init__(
+        self,
+        parent: wx.Window,
+        backend_id: str,
+        backend_name: str,
+        options: "ModelOptions",
+        current_model: str = "",
+        api_credits_on: bool = False,
+        on_use=None,
+        on_refresh=None,
+    ):
+        super().__init__(
+            parent, title="About models", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+        )
+        self._backend_id = backend_id
+        self._backend_name = backend_name
+        self._options = options
+        self._current_model = current_model
+        self._api_credits_on = api_credits_on
+        self._on_use = on_use
+        self._on_refresh = on_refresh
+        self.selected_model = ""
+        pad = self.FromDIP(PAD_DIALOG)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        intro = wx.StaticText(
+            self, label=f"Models {backend_name} offers. Arrow to one to hear about it."
+        )
+        sizer.Add(intro, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        self.list = wx.ListBox(self)
+        self.list.SetName("About models")
+        self.list.SetHelpText(
+            "Use selected model chooses the highlighted model. Refresh model "
+            "list asks the backend again and sends nothing."
+        )
+        self.list.SetMinSize(self.FromDIP(wx.Size(620, 300)))
+        sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.use_button = wx.Button(self, label="&Use selected model")
+        self.use_button.Bind(wx.EVT_BUTTON, self._on_use_click)
+        buttons.Add(self.use_button, 0, wx.RIGHT, pad)
+        if on_refresh is not None:
+            refresh = wx.Button(self, label="Ref&resh model list")
+            refresh.Bind(wx.EVT_BUTTON, self._on_refresh_click)
+            buttons.Add(refresh, 0, wx.RIGHT, pad)
+        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        buttons.Add(close, 0, wx.RIGHT, pad)
+        sizer.Add(buttons, 0, wx.ALL, pad)
+        self.SetSizerAndFit(sizer)
+        self.SetEscapeId(wx.ID_CANCEL)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._on_use_click(None))
+        self._fill()
+        self.list.SetFocus()
+        self.CentreOnParent()
+
+    def _fill(self) -> None:
+        rows = about_model_rows(
+            self._backend_id, self._options, self._current_model, self._api_credits_on
+        )
+        self._row_models = [model for model, _text in rows]
+        self.list.Clear()
+        for _model, text in rows:
+            self.list.Append(text)
+        if rows:
+            current = self._current_model or self._options.current_model
+            chosen = next(
+                (
+                    at
+                    for at, model in enumerate(self._row_models)
+                    if _model_is_current(model, self._options, current)
+                ),
+                -1,
+            )
+            self.list.SetSelection(chosen if chosen >= 0 else 0)
+
+    def set_options(self, options: "ModelOptions") -> None:
+        """A refreshed catalog: rebuild the rows, keeping the place."""
+        if not self:
+            return
+        chosen_model = self._chosen_model()
+        index = self.list.GetSelection()
+        self._options = options
+        self._fill()
+        if chosen_model in self._row_models:
+            self.list.SetSelection(self._row_models.index(chosen_model))
+        elif 0 <= index < len(self._row_models):
+            self.list.SetSelection(index)
+        self.list.SetFocus()
+        announce(f"Model list refreshed. {len(self._row_models)} models.")
+
+    def _chosen_model(self) -> str:
+        index = self.list.GetSelection()
+        if 0 <= index < len(getattr(self, "_row_models", [])):
+            return self._row_models[index]
+        return ""
+
+    def _on_refresh_click(self, _event) -> None:
+        announce("Refreshing the model list.")
+        if self._on_refresh is not None:
+            self._on_refresh(self)
+
+    def _on_use_click(self, _event) -> None:
+        model = self._chosen_model()
+        if not model:
+            announce("Select a model first.")
+            return
+        self.selected_model = model
+        if self._on_use is not None:
+            self._on_use(model)
+        self.EndModal(wx.ID_OK)
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_ESCAPE:
+            self.EndModal(wx.ID_CANCEL)
+            return
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and (
+            self.FindFocus() is self.list
+        ):
+            self._on_use_click(None)
+            return
+        event.Skip()
+
+
 class ModelDialog(wx.Dialog):
     """Model picker for /model: one combo box for the model, one for effort.
 
@@ -4520,8 +4760,20 @@ class ModelDialog(wx.Dialog):
         backend_name: str = "CLI",
         allow_auto_model: bool = False,
         selected_agent: Optional[str] = None,
+        tab_name: str = "",
+        backend_id: str = "",
+        api_credits_on: bool = False,
+        on_refresh=None,
     ):
         super().__init__(parent, title="Model")
+        self._options = options
+        self._backend_name = backend_name
+        self._backend_id = backend_id
+        self._tab_name = tab_name
+        self._api_credits_on = api_credits_on
+        self._on_refresh = on_refresh
+        self._selected_effort = selected_effort
+        self._allow_auto_model = allow_auto_model
 
         current = _plain(options.current_model) or "unknown"
         if options.current_effort:
@@ -4544,42 +4796,57 @@ class ModelDialog(wx.Dialog):
         # leaving it alone actually means rather than just "(CLI default)".
         self._model_keep = _keep_choice(options.current_model)
         # Each alias is shown with the version it resolves to, "opus: Opus 5.5",
-        # and mapped back to the bare alias when picked.
-        self._model_by_choice = {_model_choice(m, options.labels): m for m in options.models}
+        # and mapped back to the bare alias when picked. The entry the backend
+        # is using right now is marked "(now)".
+        self._model_by_choice = {
+            _with_now(
+                _model_choice(m, options.labels),
+                _model_is_current(m, options, options.current_model),
+            ): m
+            for m in options.models
+        }
         if allow_auto_model:
             self._model_by_choice[AUTO_MODEL_CHOICE] = AUTO_MODEL
         self._effort_keep = _keep_choice(options.current_effort)
 
-        model_label = wx.StaticText(self, label="&Model:")
+        model_caption = f"&Model for {tab_name}:" if tab_name else "&Model:"
+        model_label = wx.StaticText(self, label=model_caption)
         self.model_box = wx.ComboBox(
             self,
             choices=[self._model_keep, *self._model_by_choice],
             style=wx.CB_DROPDOWN,
         )
-        self.model_box.SetName("Model")
-        self.model_box.SetValue(
-            (
-                AUTO_MODEL_CHOICE
-                if selected_model == AUTO_MODEL and allow_auto_model
-                else _model_choice(selected_model, options.labels)
-                if selected_model
-                else self._model_keep
-            )
+        self.model_box.SetName(f"Model for {tab_name}" if tab_name else "Model")
+        initial_model = (
+            AUTO_MODEL_CHOICE
+            if selected_model == AUTO_MODEL and allow_auto_model
+            else _model_choice(selected_model, options.labels)
+            if selected_model
+            else self._model_keep
         )
+        # The "(now)" spelling of the same entry, when the tab's choice is the
+        # backend's current model.
+        if selected_model and initial_model in self._model_by_choice:
+            self.model_box.SetValue(initial_model)
+        elif selected_model:
+            marked = _with_now(initial_model, True)
+            self.model_box.SetValue(marked if marked in self._model_by_choice else initial_model)
+        else:
+            self.model_box.SetValue(initial_model)
+        # EVT_TEXT, not a combobox-selected event (not every wx build names
+        # one): picking from the dropdown sets the text, and typing a full
+        # model id refilters the effort box the same way.
+        self.model_box.Bind(wx.EVT_TEXT, lambda _e: self._apply_model_efforts())
 
-        efforts = list(options.efforts)
-        if selected_effort and selected_effort not in efforts:
-            # Kept as a choice. A read-only box cannot show a value it does not
-            # list, so OK would have silently cleared this tab's override.
-            efforts.append(selected_effort)
-        effort_label = wx.StaticText(self, label="&Effort:")
+        effort_caption = f"&Effort for {tab_name}:" if tab_name else "&Effort:"
+        effort_label = wx.StaticText(self, label=effort_caption)
         self.effort_box = wx.ComboBox(
             self,
-            choices=[self._effort_keep, *efforts],
+            choices=self._effort_choices(self._underlying_model()),
             style=wx.CB_DROPDOWN | wx.CB_READONLY,
         )
-        self.effort_box.SetName("Effort")
-        self.effort_box.SetStringSelection(selected_effort or self._effort_keep)
+        self.effort_box.SetName(f"Effort for {tab_name}" if tab_name else "Effort")
+        self._select_effort(selected_effort)
 
         # rows=0: the agent rows are only there for Claude, and a grid with
         # fewer rows than children asserts in an installed build.
@@ -4599,6 +4866,17 @@ class ModelDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(summary, 0, wx.ALL, pad)
         sizer.Add(grid, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
+        effort_note = wx.StaticText(
+            self,
+            label="Changing the model keeps your effort level. If the new model "
+            "does not take that level, the backend's default applies. "
+            "About models says what each model is for and what it takes.",
+        )
+        effort_note.Wrap(self.FromDIP(520))
+        sizer.Add(effort_note, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        about_button = wx.Button(self, label="&About models…")
+        about_button.Bind(wx.EVT_BUTTON, lambda _e: self._open_about())
+        sizer.Add(about_button, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -4612,6 +4890,101 @@ class ModelDialog(wx.Dialog):
             self.EndModal(wx.ID_CANCEL)
             return
         event.Skip()
+
+    def _underlying_model(self) -> str:
+        """The model id the box shows, with any "(now)" mark removed."""
+        text = self.model_box.GetValue().strip()
+        mapped = self._model_by_choice.get(text)
+        if mapped is None:
+            mapped = self._model_by_choice.get(_without_now(text), _without_now(text))
+        return mapped
+
+    def _effort_choices(self, model: str) -> List[str]:
+        """Keep-entry plus the levels `model` takes, current one marked."""
+        if model in (DEFAULT_CHOICE, self._model_keep, AUTO_MODEL):
+            model = _current_model_id(self._options)
+        levels = _model_efforts_for(self._options, model)
+        if (
+            self._selected_effort
+            and self._selected_effort not in levels
+            and not self._options.model_efforts.get(model)
+        ):
+            # Kept as a choice. A read-only box cannot show a value it does not
+            # list, so OK would have silently cleared this tab's override.
+            levels.append(self._selected_effort)
+        return [
+            self._effort_keep,
+            *(_with_now(level, level == self._options.current_effort) for level in levels),
+        ]
+
+    def _select_effort(self, effort: str) -> None:
+        if effort:
+            for choice in self.effort_box.GetItems():
+                if _without_now(choice) == effort:
+                    self.effort_box.SetStringSelection(choice)
+                    return
+        self.effort_box.SetStringSelection(self._effort_keep)
+
+    def _apply_model_efforts(self) -> None:
+        """Refill the effort box with only the levels the chosen model takes."""
+        model = self._underlying_model()
+        if model in (DEFAULT_CHOICE, self._model_keep, AUTO_MODEL):
+            model = _current_model_id(self._options)
+        previous = _without_now(self.effort_box.GetValue().strip())
+        self.effort_box.SetItems(self._effort_choices(model))
+        self._select_effort("" if previous in (DEFAULT_CHOICE, self._effort_keep) else previous)
+
+    def set_options(self, options: "ModelOptions") -> None:
+        """A refreshed catalog: rebuild both boxes, keeping the choices."""
+        if not self:
+            return
+        previous_model = self._underlying_model()
+        previous_effort = _without_now(self.effort_box.GetValue().strip())
+        self._options = options
+        self._model_keep = _keep_choice(options.current_model)
+        self._effort_keep = _keep_choice(options.current_effort)
+        self._model_by_choice = {
+            _with_now(
+                _model_choice(m, options.labels),
+                _model_is_current(m, options, options.current_model),
+            ): m
+            for m in options.models
+        }
+        if self._allow_auto_model:
+            self._model_by_choice[AUTO_MODEL_CHOICE] = AUTO_MODEL
+        self.model_box.SetItems([self._model_keep, *self._model_by_choice])
+        shown = next((c for c, m in self._model_by_choice.items() if m == previous_model), "")
+        self.model_box.SetValue(shown or self._model_keep)
+        self._apply_model_efforts()
+        self._select_effort(
+            "" if previous_effort in (DEFAULT_CHOICE, self._effort_keep) else previous_effort
+        )
+
+    def _open_about(self) -> None:
+        model = self._underlying_model()
+        if model in (DEFAULT_CHOICE, self._model_keep, AUTO_MODEL):
+            model = self._options.current_model
+        dlg = AboutModelsDialog(
+            self,
+            self._backend_id,
+            self._backend_name,
+            self._options,
+            current_model=model,
+            api_credits_on=self._api_credits_on,
+            on_use=self._use_about_model,
+            on_refresh=self._on_refresh,
+        )
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+        self.model_box.SetFocus()
+
+    def _use_about_model(self, model: str) -> None:
+        shown = next((c for c, m in self._model_by_choice.items() if m == model), "")
+        self.model_box.SetValue(shown or model)
+        self._apply_model_efforts()
+        announce(f"Model set to {shown or model}. Effort now offers its levels.")
 
     def _add_agent_rows(
         self,
@@ -4671,9 +5044,8 @@ class ModelDialog(wx.Dialog):
 
     def selection(self) -> tuple[str, str]:
         """(model, effort), with "" for either one left as the backend has it."""
-        model = self.model_box.GetValue().strip()
-        model = self._model_by_choice.get(model, model)
-        effort = self.effort_box.GetValue().strip()
+        model = self._underlying_model()
+        effort = _without_now(self.effort_box.GetValue().strip())
         return (
             "" if model in (DEFAULT_CHOICE, self._model_keep) else model,
             "" if effort in (DEFAULT_CHOICE, self._effort_keep) else effort,
@@ -4825,8 +5197,11 @@ class PermissionDialog(wx.Dialog):
         sizer.Add(self._details, 1, wx.EXPAND | wx.ALL, pad)
         reason_label = "What to &change (optional):" if plan else "Reason, if you &deny (optional):"
         sizer.Add(wx.StaticText(self, label=reason_label), 0, wx.LEFT | wx.RIGHT, pad)
-        self._reason = wx.TextCtrl(self)
+        self._reason = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_RICH2)
+        self._reason.SetMinSize(self.FromDIP(wx.Size(-1, 56)))
         self._reason.SetName(reason_label.replace("&", "").rstrip(":"))
+        self._reason.SetHelpText("Enter starts a new line. Ctrl+Enter sends the dialog's choice.")
+        self._reason.Bind(wx.EVT_KEY_DOWN, self._on_reason_key)
         sizer.Add(self._reason, 0, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         if plan:
@@ -4882,6 +5257,19 @@ class PermissionDialog(wx.Dialog):
             # on a button or in the reason field reaches that control.
             self.EndModal(self.DENY)
             return
+        event.Skip()
+
+    def _on_reason_key(self, event: wx.KeyEvent) -> None:
+        """Ctrl+Enter in the reason box takes the safe default, as Enter on a
+        button does. Shift+Enter writes a plain "\\n" rather than the rich
+        edit control's vertical tab; plain Enter is a new line."""
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            if (event.CmdDown() or event.ControlDown()) and not event.AltDown():
+                self.EndModal(self.DENY)
+                return
+            if event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
+                self._reason.WriteText("\n")
+                return
         event.Skip()
 
     def reason(self) -> str:
@@ -5228,6 +5616,309 @@ class ConnectDialog(wx.Dialog):
         self._refresh()
 
 
+@dataclass
+class ExpressRow:
+    """One tab as Express shows it: name, backend, state and newest line."""
+
+    panel: object
+    title: str
+    backend: str
+    state: str  # "needs you" | "working" | "idle"
+    newest: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.title}, {self.backend}, {self.state}: {self.newest}"
+
+
+def express_state(panel) -> str:
+    """What a tab needs from the person: an answer, work, or nothing."""
+    waiting = getattr(panel, "_question_in_the_answer", "")
+    if getattr(panel, "_question_dialog", None) is not None or waiting:
+        return "needs you"
+    running = getattr(panel, "_run_in_progress", None)
+    if callable(running) and running():
+        return "working"
+    return "idle"
+
+
+def express_newest(panel) -> str:
+    """The first spoken sentence of a tab's latest reply, or its absence."""
+    turns = getattr(panel, "_turns", None) or []
+    text = ""
+    for turn in reversed(turns):
+        text = str(getattr(turn, "response", "") or "")
+        if text.strip():
+            break
+    spoken = spoken_text(text)
+    if not spoken:
+        return "No reply yet."
+    first = spoken.split(". ")[0]
+    if not first.endswith((".", "!", "?", "…")):
+        first += "."
+    if len(first) > 200:
+        first = first[:199].rstrip() + "…"
+    return first
+
+
+def express_rows(panels) -> List[ExpressRow]:
+    """Express rows for `panels`, in tab order."""
+    rows = []
+    for panel in panels:
+        title = _tab_label(
+            str(getattr(panel, "tab_title", "") or ""), str(getattr(panel, "cwd", "") or "")
+        )
+        try:
+            backend = backend_label(panel.selected_backend())
+        except Exception:
+            backend = "Agent"
+        rows.append(ExpressRow(panel, title, backend, express_state(panel), express_newest(panel)))
+    return rows
+
+
+def express_summary(rows: Sequence[ExpressRow]) -> str:
+    """The Express summary line, such as '2 need you, 1 working'."""
+    need = sum(1 for row in rows if row.state == "needs you")
+    working = sum(1 for row in rows if row.state == "working")
+    parts = []
+    if need:
+        parts.append(f"{need} need{'s' if need == 1 else ''} you")
+    if working:
+        parts.append(f"{working} working")
+    if not parts:
+        return "No tab needs you. None working."
+    return ", ".join(parts) + "."
+
+
+def express_latest_reply(panel) -> str:
+    """A tab's whole latest reply, as it should be read aloud."""
+    turns = getattr(panel, "_turns", None) or []
+    for turn in reversed(turns):
+        text = str(getattr(turn, "response", "") or "")
+        if text.strip():
+            return spoken_text(text)
+    return ""
+
+
+class ExpressDialog(wx.Dialog):
+    """Every open Agent tab in one list, without opening any of them.
+
+    Enter switches to the tab. Shift+Enter reads its whole latest reply.
+    R replies from a box named for the tab, through that tab's own send path,
+    so slash commands work there as they do in its Prompt. Ctrl+0 (or Escape)
+    closes and the frame puts focus and draft back where they were.
+    """
+
+    def __init__(self, parent: wx.Window, rows: Sequence[ExpressRow], frame) -> None:
+        super().__init__(parent, title="Express", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self._frame = frame
+        self.action = "restore"
+        self.chosen: Optional[ExpressRow] = None
+        pad = self.FromDIP(PAD_DIALOG)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        self.summary = wx.StaticText(self, label=express_summary(rows))
+        self.summary.SetName("Express summary")
+        sizer.Add(self.summary, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        sizer.Add(
+            wx.StaticText(self, label="&Tabs:"),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            pad,
+        )
+        self.list = wx.ListBox(self)
+        self.list.SetName("Express")
+        self.list.SetHelpText(
+            "Enter switches to the tab. Shift+Enter reads its latest reply. R replies to it."
+        )
+        self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
+        sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        switch = wx.Button(self, label="&Switch to tab")
+        switch.Bind(wx.EVT_BUTTON, lambda _e: self._switch())
+        read = wx.Button(self, label="&Read latest reply")
+        read.Bind(wx.EVT_BUTTON, lambda _e: self._read_latest())
+        reply = wx.Button(self, label="&Reply…")
+        reply.Bind(wx.EVT_BUTTON, lambda _e: self._reply())
+        refresh = wx.Button(self, label="&Refresh")
+        refresh.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
+        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        for button in (switch, read, reply, refresh, close):
+            buttons.Add(button, 0, wx.RIGHT, pad)
+        sizer.Add(buttons, 0, wx.ALL, pad)
+        self.SetSizerAndFit(sizer)
+        self.SetEscapeId(wx.ID_CANCEL)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._switch())
+        self._fill(list(rows))
+        self.list.SetFocus()
+        self.CentreOnParent()
+
+    def _fill(self, rows: List[ExpressRow], keep_panel=None, keep_index: int = 0) -> None:
+        self._rows = rows
+        self.summary.SetLabel(express_summary(rows))
+        self.list.Clear()
+        for row in rows:
+            self.list.Append(row.label)
+        if not rows:
+            return
+        chosen = next((at for at, row in enumerate(rows) if row.panel is keep_panel), keep_index)
+        self.list.SetSelection(min(max(chosen, 0), len(rows) - 1))
+
+    def _selected_row(self) -> Optional[ExpressRow]:
+        index = self.list.GetSelection()
+        if 0 <= index < len(getattr(self, "_rows", [])):
+            return self._rows[index]
+        return None
+
+    def _switch(self) -> None:
+        row = self._selected_row()
+        if row is None:
+            return
+        self.chosen = row
+        self.action = "switch"
+        self.EndModal(wx.ID_OK)
+
+    def _read_latest(self) -> None:
+        row = self._selected_row()
+        if row is None:
+            return
+        said = express_latest_reply(row.panel)
+        announce(said or "That tab has not replied yet.")
+
+    def _refresh(self) -> None:
+        row = self._selected_row()
+        index = self.list.GetSelection()
+        rows = self._frame._express_current_rows()
+        self._fill(rows, keep_panel=row.panel if row else None, keep_index=index)
+        self.list.SetFocus()
+        announce(express_summary(rows))
+
+    def _reply(self) -> None:
+        row = self._selected_row()
+        if row is None:
+            return
+        if self._reply_box(row):
+            rows = self._frame._express_current_rows()
+            self._fill(rows, keep_panel=row.panel, keep_index=self.list.GetSelection())
+            self.list.SetFocus()
+
+    def _reply_box(self, row: ExpressRow) -> bool:
+        """A multiline reply named for its tab. True when a reply went."""
+        pad = self.FromDIP(PAD_DIALOG)
+        dlg = wx.Dialog(
+            self,
+            title=f"Reply to {row.title}",
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(
+            wx.StaticText(dlg, label=f"Reply to {row.title} ({row.backend}):"),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            pad,
+        )
+        box = wx.TextCtrl(dlg, style=wx.TE_MULTILINE | wx.TE_RICH2, name=f"Reply to {row.title}")
+        box.SetHelpText(
+            "Ctrl+Enter sends. Enter starts a new line. Slash commands work "
+            "as in that tab's Prompt."
+        )
+        box.SetMinSize(self.FromDIP(wx.Size(560, 160)))
+        sizer.Add(box, 1, wx.EXPAND | wx.ALL, pad)
+        sizer.Add(
+            wx.StaticText(
+                dlg,
+                label="Ctrl+Enter sends. Enter starts a new line. Slash commands "
+                "work as in that tab's Prompt.",
+            ),
+            0,
+            wx.LEFT | wx.RIGHT,
+            pad,
+        )
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        send = wx.Button(dlg, label="&Send reply")
+        cancel = wx.Button(dlg, wx.ID_CANCEL, "&Cancel")
+
+        def do_send() -> bool:
+            text = box.GetValue().strip()
+            if not text:
+                announce("Type a reply first.")
+                box.SetFocus()
+                return False
+            panel = row.panel
+            deliver = getattr(panel, "deliver", None)
+            sent = bool(deliver(text)) if callable(deliver) else False
+            # A slash command is handled by the tab's own send path (a picker
+            # opens, a conversation restarts) without starting a turn, so
+            # deliver's turn check must not call it a failure.
+            if sent or text.startswith("/"):
+                announce(f"Reply sent to {row.title}.")
+                return True
+            announce(f"{row.title} is working and cannot take a reply right now.")
+            return False
+
+        def on_send(_event) -> None:
+            if do_send():
+                dlg.EndModal(wx.ID_OK)
+
+        def on_key(event: wx.KeyEvent) -> None:
+            if event.GetKeyCode() == wx.WXK_ESCAPE:
+                dlg.EndModal(wx.ID_CANCEL)
+                return
+            if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+                if (event.CmdDown() or event.ControlDown()) and not event.AltDown():
+                    on_send(event)
+                    return
+                if (
+                    event.ShiftDown()
+                    and not event.CmdDown()
+                    and not event.ControlDown()
+                    and not event.AltDown()
+                ):
+                    box.WriteText("\n")
+                    return
+            event.Skip()
+
+        send.Bind(wx.EVT_BUTTON, on_send)
+        cancel.Bind(wx.EVT_BUTTON, lambda _e: dlg.EndModal(wx.ID_CANCEL))
+        dlg.Bind(wx.EVT_CHAR_HOOK, on_key)
+        for button in (send, cancel):
+            buttons.Add(button, 0, wx.RIGHT, pad)
+        sizer.Add(buttons, 0, wx.ALL, pad)
+        dlg.SetSizerAndFit(sizer)
+        dlg.SetEscapeId(wx.ID_CANCEL)
+        box.SetFocus()
+        dlg.CentreOnParent()
+        try:
+            return dlg.ShowModal() == wx.ID_OK
+        finally:
+            dlg.Destroy()
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        key = event.GetKeyCode()
+        if key == wx.WXK_ESCAPE:
+            self.EndModal(wx.ID_CANCEL)
+            return
+        if key == ord("0") and (event.CmdDown() or event.ControlDown()) and not event.AltDown():
+            self.EndModal(wx.ID_CANCEL)
+            return
+        if self.FindFocus() is self.list and key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            if event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
+                self._read_latest()
+            else:
+                self._switch()
+            return
+        if (
+            self.FindFocus() is self.list
+            and key in (ord("R"), ord("r"))
+            and not event.CmdDown()
+            and not event.ControlDown()
+            and not event.AltDown()
+        ):
+            self._reply()
+            return
+        event.Skip()
+
+
 class SendToTabDialog(wx.Dialog):
     """Send a response to another tab, once or as an agent conversation.
 
@@ -5248,6 +5939,8 @@ class SendToTabDialog(wx.Dialog):
         rows.Add(self.target, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
         rows.Add(wx.StaticText(self, label="&Message:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.message = wx.TextCtrl(self, value=message, style=wx.TE_MULTILINE, name="Message")
+        self.message.SetHelpText("Enter starts a new line. Shift+Enter writes a plain new line.")
+        self.message.Bind(wx.EVT_KEY_DOWN, self._on_message_key)
         self.message.SetMinSize(self.FromDIP(wx.Size(520, 180)))
         rows.Add(self.message, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.relay = wx.CheckBox(self, label="&Keep passing replies between the two tabs")
@@ -5308,6 +6001,19 @@ class SendToTabDialog(wx.Dialog):
             self.relay.SetValue(True)
             self._on_relay_toggle()
 
+    def _on_message_key(self, event: wx.KeyEvent) -> None:
+        """Shift+Enter writes a plain new line, not the rich edit vertical tab."""
+        if (
+            event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
+            and event.ShiftDown()
+            and not event.CmdDown()
+            and not event.ControlDown()
+            and not event.AltDown()
+        ):
+            self.message.WriteText("\n")
+            return
+        event.Skip()
+
     def _on_key(self, event: wx.KeyEvent) -> None:
         if event.GetKeyCode() == wx.WXK_ESCAPE:
             self.EndModal(wx.ID_CANCEL)
@@ -5352,8 +6058,14 @@ class NewSessionDialog(wx.Dialog):
         parent: wx.Window,
         default_dir: Optional[str] = None,
         remote_label: str = "",
+        backend_id: str = "",
+        backend_name: str = "",
     ):
         super().__init__(parent, title="New Session")
+        self._backend_id = backend_id
+        self._backend_name = backend_name
+        # A model chosen in About models, applied to the new tab by the caller.
+        self.about_model = ""
         self._default_dir = default_dir or os.path.expanduser("~")
         # Empty means "the Hermes installed here", i.e. the local-folder shape.
         self._remote_label = remote_label.strip()
@@ -5464,6 +6176,19 @@ class NewSessionDialog(wx.Dialog):
             rows.Add(self.name_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
             rows.Add(name_help, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
+        about_row = wx.BoxSizer(wx.HORIZONTAL)
+        about_button = wx.Button(self, label="&About models…")
+        about_button.Bind(wx.EVT_BUTTON, lambda _e: self._about_models())
+        about_row.Add(about_button, 0, wx.RIGHT, pad)
+        about_hint = wx.StaticText(
+            self,
+            label=f"What each {backend_name or 'backend'} model is for, and what it takes."
+            if backend_name
+            else "What each model is for, and what it takes.",
+        )
+        about_row.Add(about_hint, 0, wx.ALIGN_CENTER_VERTICAL)
+        rows.Add(about_row, 0, wx.EXPAND | wx.ALL, pad)
+
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         if buttons is not None:
             rows.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
@@ -5488,6 +6213,66 @@ class NewSessionDialog(wx.Dialog):
         Linux and fail on macOS for a reason unrelated to this code.
         """
         return self.name_box if self._remote_label else self.folder_box
+
+    def _about_models(self) -> None:
+        """About the models the new session's backend offers, probed off-thread."""
+        backend = self._backend_id or BACKEND_CLAUDE
+        typed = self.folder_box.GetValue().strip().strip('"')
+        cwd = (
+            os.path.abspath(os.path.expanduser(typed))
+            if typed and os.path.isdir(os.path.expanduser(typed))
+            else self._default_dir
+        )
+        announce(f"Reading the model list from {self._backend_name or 'the backend'}…")
+
+        def work() -> None:
+            options = probe_model_options(cwd, backend=backend)
+            _call_after_alive(self._show_about_models, options)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_about_models(self, options: "ModelOptions") -> None:
+        if not self:
+            return
+        if options.error:
+            announce(f"Error: {options.error}")
+        dlg = AboutModelsDialog(
+            self,
+            self._backend_id or BACKEND_CLAUDE,
+            self._backend_name or "the backend",
+            options,
+            on_use=self._use_about_model,
+            on_refresh=self._refresh_about,
+        )
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+
+    def _refresh_about(self, dialog) -> None:
+        backend = self._backend_id or BACKEND_CLAUDE
+        invalidate_model_options(backend)
+        typed = self.folder_box.GetValue().strip().strip('"')
+        cwd = (
+            os.path.abspath(os.path.expanduser(typed))
+            if typed and os.path.isdir(os.path.expanduser(typed))
+            else self._default_dir
+        )
+
+        def work() -> None:
+            options = probe_model_options(cwd, backend=backend)
+            _call_after_alive(self._about_refreshed, dialog, options)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _about_refreshed(self, dialog, options: "ModelOptions") -> None:
+        if not self or not dialog:
+            return
+        dialog.set_options(options)
+
+    def _use_about_model(self, model: str) -> None:
+        self.about_model = model
+        announce(f"Model set to {model} for the new session.")
 
     def _browse(self) -> None:
         typed = self.folder_box.GetValue().strip().strip('"')
@@ -7933,6 +8718,10 @@ class SessionPanel(wx.Panel):
             backend_label(provider),
             allow_auto_model=provider == BACKEND_COMMANDCODE,
             selected_agent=self.claude_agent if provider == BACKEND_CLAUDE else None,
+            tab_name=self.tab_title or _tab_label("", self.cwd),
+            backend_id=provider,
+            api_credits_on=bool(getattr(self, "api_credits", False)),
+            on_refresh=self._refresh_models_into,
         )
         try:
             if dlg.ShowModal() != wx.ID_OK:
@@ -7950,6 +8739,24 @@ class SessionPanel(wx.Panel):
                 else "From the next message, Claude runs as its own agent."
             )
         self.set_model(model, effort)
+
+    def _refresh_models_into(self, dialog) -> None:
+        """Re-probe the catalog for an open About models dialog, off-thread."""
+        backend = self.selected_backend()
+        invalidate_model_options(backend)
+
+        def work() -> None:
+            options = probe_model_options(self.cwd, backend=backend)
+            wx.CallAfter(self._models_into_dialog, dialog, options, backend)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _models_into_dialog(self, dialog, options: "ModelOptions", backend: str) -> None:
+        if not self or normalize_backend(backend) != self.selected_backend():
+            return
+        setter = getattr(dialog, "set_options", None)
+        if setter is not None:
+            setter(options)
 
     def open_connect_dialog(self) -> None:
         """/connect — opencode's provider list, as its own command offers it."""
@@ -9574,7 +10381,13 @@ class SessionPanel(wx.Panel):
         self._question_dialog = dlg
         try:
             if dlg.ShowModal() != wx.ID_OK:
-                self._announce("Question left unanswered")
+                if ended_turn:
+                    self._announce(
+                        "Question left unanswered. Type your reply in the "
+                        "Prompt box in this tab, then send it."
+                    )
+                else:
+                    self._announce("Question left unanswered")
                 for question in questions:
                     self.decisions.append(
                         (f"{backend_label(backend)} asked: {question.question}", "Left unanswered")
@@ -12312,7 +13125,7 @@ class SessionPanel(wx.Panel):
         cancel = threading.Event()
 
         def work() -> None:
-            speech.speak(text.strip(), cancel)
+            speech.speak(spoken_text(text) or text.strip(), cancel)
 
         threading.Thread(target=work, daemon=True).start()
         self._speech_cancel = cancel
@@ -12322,7 +13135,7 @@ class SessionPanel(wx.Panel):
         if not SETTINGS.speak_live or self._assistant_narrated_this_turn or not text.strip():
             return
         speaker = backend_label(self._session_backend)
-        if self._say(f"{speaker}. {' '.join(text.split())}"):
+        if self._say(f"{speaker}. {spoken_text(text) or ' '.join(text.split())}"):
             self._assistant_narrated_this_turn = True
 
     def _on_response_complete(self, text: str) -> None:
@@ -16067,6 +16880,7 @@ class MainFrame(wx.Frame):
         id_prev_tab = wx.NewIdRef()
         id_cycle_mode = wx.NewIdRef()
         id_attach = wx.NewIdRef()
+        id_express = wx.NewIdRef()
         id_jump_response = wx.NewIdRef()
         id_stop = wx.NewIdRef()
         id_next_pane = wx.NewIdRef()
@@ -16085,6 +16899,12 @@ class MainFrame(wx.Frame):
             id_cycle_mode, "Ctrl+Shift+M, cycle mode", lambda: self._cycle_mode_active()
         )
         self._bind_shortcut(id_attach, "Ctrl+Shift+A, attach files", lambda: self._attach_active())
+        # Ctrl+1 to Ctrl+9 jump to tabs, so Express takes the free Ctrl+0.
+        # While Express is open the dialog's own key hook takes the second
+        # press and closes it; the frame's accelerator cannot fire then.
+        self._bind_shortcut(
+            id_express, "Ctrl+0, Express: every tab", lambda: self._toggle_express()
+        )
         # Ctrl+. is the menu's; a screen reader add-on can take that one.
         self._bind_shortcut(id_stop, "Shift+Escape, stop", lambda: self._stop_active())
         self._bind_shortcut(
@@ -16100,6 +16920,7 @@ class MainFrame(wx.Frame):
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("M"), id_cycle_mode),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("A"), id_attach),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
+            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("0"), id_express),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_ESCAPE, id_stop),
             wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_F6, id_next_pane),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_F6, id_prev_pane),
@@ -18871,6 +19692,55 @@ class MainFrame(wx.Frame):
     def _jump_to_tab(self, idx: int) -> None:
         self._select_session(idx)
 
+    def _express_current_rows(self) -> List[ExpressRow]:
+        return express_rows(self._session_panels())
+
+    def _toggle_express(self) -> None:
+        """Ctrl+0: every Agent tab in one list. Again (in the list) goes back."""
+        if self._app_mode == APP_MODE_CHAT:
+            announce("Express lists Agent mode tabs. Switch to Agent mode first: Mode, Agent mode.")
+            return
+        rows = self._express_current_rows()
+        if not rows:
+            announce("No tabs are open.")
+            return
+        # Where to come back to: the focused control, and the Prompt draft
+        # with its caret when the Prompt had focus.
+        return_focus = wx.Window.FindFocus()
+        current = self.notebook.GetCurrentPage()
+        draft = None
+        if isinstance(current, SessionPanel) and return_focus is current.prompt:
+            draft = (
+                current.prompt.GetValue(),
+                current.prompt.GetInsertionPoint(),
+            )
+        dlg = ExpressDialog(self, rows, self)
+        try:
+            dlg.ShowModal()
+            action = dlg.action
+            chosen = dlg.chosen
+        finally:
+            dlg.Destroy()
+        if action == "switch" and chosen is not None:
+            index = self.notebook.FindPage(cast(wx.Window, chosen.panel))
+            if 0 <= index < self.notebook.GetPageCount():
+                self._select_session(index)
+                panel = self.notebook.GetPage(index)
+                if isinstance(panel, SessionPanel):
+                    wx.CallAfter(panel.focus_prompt)
+            return
+        if return_focus is not None:
+            try:
+                shown = return_focus.IsShownOnScreen()
+            except Exception:
+                shown = False
+            if shown:
+                return_focus.SetFocus()
+                if draft is not None and isinstance(current, SessionPanel):
+                    if current.prompt.GetValue() != draft[0]:
+                        current.prompt.SetValue(draft[0])
+                    current.prompt.SetInsertionPoint(min(draft[1], len(draft[0])))
+
     def _new_session(self) -> None:
         """Open a session: a folder locally, a name when Hermes is elsewhere."""
         # Only the Hermes backend can run somewhere else, so only it changes the
@@ -18883,13 +19753,20 @@ class MainFrame(wx.Frame):
             # deeper down, so splitting on "?" keeps a token out of a label a
             # screen reader will read aloud.
             remote_label = REMOTE_HERMES.url().split("?", 1)[0]
-        dlg = NewSessionDialog(self, default_dir=self._projects_folder, remote_label=remote_label)
+        dlg = NewSessionDialog(
+            self,
+            default_dir=self._projects_folder,
+            remote_label=remote_label,
+            backend_id=self._backend,
+            backend_name=backend_label(self._backend),
+        )
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             cwd = dlg.path
             title = dlg.title_text
             worktree = dlg.worktree
+            about_model = dlg.about_model
         finally:
             dlg.Destroy()
         if not cwd and not remote_label:
@@ -18901,7 +19778,9 @@ class MainFrame(wx.Frame):
             return
         if not remote_label:
             _remember_folder(cwd)
-        self._add_session(cwd, session_title=title)
+        panel = self._add_session(cwd, session_title=title)
+        if about_model:
+            panel.set_model(about_model, "")
         if title:
             spoken = f"New session: {title}"
         elif cwd:
@@ -19466,7 +20345,11 @@ class MainFrame(wx.Frame):
         """Send on a reply an agent conversation is holding for approval."""
         relay = getattr(self, "_relay", None)
         if not relay or not relay.get("waiting"):
-            announce("No reply is waiting to be passed on.")
+            announce(
+                "No reply is waiting to be passed on. To answer a tab, type "
+                "in its Prompt box, or press Ctrl+0 for Express and R on its "
+                "row to reply from there."
+            )
             return
         panel, other, answer = relay["waiting"]
         dlg = SendToTabDialog(
@@ -20087,6 +20970,7 @@ F6, Shift+F6: move between the tab strip, the responses and the prompt, and read
 Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
+Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, R replies. Ctrl+0 again goes back.
 Ctrl+Shift+H: Recent Conversations. In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
@@ -20122,6 +21006,7 @@ Ctrl+R: latest response, then back through the earlier ones.
 Tab: back to the prompt.
 
 Question and permission dialogs
+In your own answer and in a deny reason or plan note: Enter starts a new line, Ctrl+Enter sends. A secret answer still sends on Enter.
 Escape answers later or denies. Nothing is allowed by closing a dialog.
 """
 

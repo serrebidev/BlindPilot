@@ -131,13 +131,42 @@ def _press_enter(entry) -> None:
     entry.GetEventHandler().ProcessEvent(event)
 
 
-def test_enter_in_the_typed_answer_box_sends_the_answer(frame):
-    """The box asks for Enter and then does nothing with it.
+class _Key:
+    """A key event stand-in for the answer box's Ctrl+Enter handling."""
 
-    `wx.TE_PROCESS_ENTER` takes Enter away from the dialog's default button and
-    hands it to the control, so without a handler the key is simply eaten. This
-    is the one dialog that opens unannounced in the middle of a run and holds
-    the turn until it is answered, and the obvious way out of it did nothing.
+    def __init__(self, code, *, control=False):
+        self._code = code
+        self._control = control
+
+    def GetKeyCode(self):
+        return self._code
+
+    def ShiftDown(self):
+        return False
+
+    def CmdDown(self):
+        return self._control
+
+    def ControlDown(self):
+        return self._control
+
+    def AltDown(self):
+        return False
+
+    def Skip(self):
+        pass
+
+
+def _press_ctrl_enter(dlg, entry) -> None:
+    dlg._on_answer_key(_Key(wx.WXK_RETURN, control=True), entry)
+
+
+def test_ctrl_enter_in_the_typed_answer_box_sends_the_answer(frame):
+    """Ctrl+Enter sends a typed answer; plain Enter starts a new line.
+
+    The box is multiline now, so an answer can run to several lines without
+    going before it is finished. Ctrl+Enter is the send key, and it refuses
+    exactly what the Send answer button refuses.
     """
     dlg = _dialog(frame)
     try:
@@ -149,16 +178,16 @@ def test_enter_in_the_typed_answer_box_sends_the_answer(frame):
         ended: list[int] = []
         dlg.EndModal = ended.append
 
-        _press_enter(dlg._texts[0])
+        _press_ctrl_enter(dlg, dlg._texts[0])
 
-        assert ended == [wx.ID_OK], "Enter did nothing at all"
+        assert ended == [wx.ID_OK], "Ctrl+Enter did nothing at all"
         assert dlg.answers() == [["two spaces, always"], ["Tests"]]
     finally:
         dlg.Destroy()
 
 
-def test_enter_does_not_send_a_question_that_has_no_answer_yet(frame):
-    """Enter has to refuse exactly what the Send answer button refuses."""
+def test_ctrl_enter_does_not_send_a_question_that_has_no_answer_yet(frame):
+    """Ctrl+Enter has to refuse exactly what the Send answer button refuses."""
     dlg = _dialog(frame)
     try:
         single, _several = dlg._pickers
@@ -169,7 +198,7 @@ def test_enter_does_not_send_a_question_that_has_no_answer_yet(frame):
         ended: list[int] = []
         dlg.EndModal = ended.append
 
-        _press_enter(dlg._texts[0])
+        _press_ctrl_enter(dlg, dlg._texts[0])
 
         assert ended == [], "a half-filled answer was sent to the backend"
     finally:
@@ -200,15 +229,16 @@ def test_a_question_with_no_choices_offers_only_the_text_box(frame):
         dlg.Destroy()
 
 
-def test_a_free_text_answer_is_sent_with_enter(frame):
+def test_a_free_text_answer_is_sent_with_ctrl_enter(frame):
     dlg = _dialog(frame, (Question(question="Which branch?"),))
     try:
         assert not dlg._texts[0].GetWindowStyleFlag() & wx.TE_PASSWORD
+        assert dlg._texts[0].GetWindowStyleFlag() & wx.TE_MULTILINE
         dlg._texts[0].SetValue("main")
         ended: list[int] = []
         dlg.EndModal = ended.append
 
-        _press_enter(dlg._texts[0])
+        _press_ctrl_enter(dlg, dlg._texts[0])
 
         assert ended == [wx.ID_OK]
         assert dlg.answers() == [["main"]]
