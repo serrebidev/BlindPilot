@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.69.0 - 2026-12-08
+
+Express (Ctrl+0) lists every Agent tab with its backend, state and newest line; Enter switches, Shift+Enter reads the latest reply, R replies without opening the tab, and Ctrl+0 again returns to the exact focus and draft. About models, in Model and Effort and in New Session, lists every model with its purpose, version, effort levels and API price, with Use selected model, a send-nothing Refresh, per-model Codex efforts and older selectable Claude versions. Your own answers, deny reasons and plan notes take Enter as a new line and Ctrl+Enter to send. Completed replies are announced without markdown marks, with code blocks and lists read as sentences. Connected Tools says where tools come from when none are set up and Refreshes in place. A turn Windows ended by restarting or signing out says so in words. Parity with The Chat Place 0.6.5/0.6.6; see docs/aichat-parity-0.6.6.md.
+
 ## v0.68.3 - 2026-12-04
 
 In Agent mode, Tab moves from Prompt to Send, then Attach and Slash. Ctrl+Enter still sends from the prompt (Forgejo #25, GitHub #157).

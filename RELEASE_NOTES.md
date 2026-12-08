@@ -1,3 +1,17 @@
+# BlindPilot 0.69.0
+
+**Express: every tab in one list (Ctrl+0).** Press Ctrl+0 to hear all your Agent tabs at once: each tab's name, its backend, whether it needs you, is working or is idle, and its newest line. A summary line at the top says how many need you and how many are working. Enter switches to a tab. Shift+Enter reads its whole latest reply. R replies to it from a box named for that tab, without opening it: Ctrl+Enter sends, Enter starts a new line, and slash commands work there as they do in the tab's own Prompt. Press Ctrl+0 again to go back to exactly where you were, with your draft and caret as you left them.
+
+**About models.** In the Model and Effort dialog (Ctrl+Shift+E) and in New Session, About models lists every model your backend offers: what each is for, which version it is (for example "Opus (currently Opus 5.5)"), the effort levels it takes and, on API credits, its price. Use selected model chooses one. Refresh model list asks the backend again and sends nothing. Claude's older versions are listed too and can be chosen. Effort now offers only the levels the chosen model takes where the backend reports them per model, and the dialog says changing model keeps your effort level, or the backend default applies where the new model does not take it. The dialogs are labelled "Model for <tab>:" and mark the current choice "(now)".
+
+**Answers take more than one line.** In your own answer to a question, in a reason for Deny, and in a plan's note, Enter starts a new line and Ctrl+Enter sends, as in the Prompt. A secret answer still sends on Enter. When nothing is waiting, BlindPilot now says where to type your reply instead of a bare "nothing pending".
+
+**Replies read clean.** A completed reply is announced without markdown marks: a code block is spoken as "Code block, Python, 3 lines", list items read as sentences, and a leading heading ends with a full stop so it does not run into the text.
+
+**Connected Tools, when there are none.** The connected-tools dialog now says there are no tools set up, where Claude Code, Codex and Copilot tools come from, and how to add one. Refresh reads the config files again without reopening, and keeps you on the same tool when its place in the list changes.
+
+**A turn Windows ended says so.** When Windows restarts or signs out, a turn it closes is reported in words instead of a bare exit code.
+
 # BlindPilot 0.68.3
 
 **Send is the first Tab stop after the Agent prompt.** From Prompt, press Tab to reach Send. Attach and Slash come next, followed by Steer and Stop when available, then Permission mode. Ctrl+Enter still sends directly from the prompt. Thanks to István Tábor for the suggestion.
