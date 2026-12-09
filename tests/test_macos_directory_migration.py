@@ -111,8 +111,16 @@ def test_a_partial_failure_leaves_everything_else_in_place(darwin_home, monkeypa
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Path.home() follows HOME only on POSIX")
+def _ignores_case(folder) -> bool:
+    """macOS and Windows file systems: BlindPilot and blindpilot are one folder."""
+    (folder / "CaseProbe").mkdir()
+    return (folder / "caseprobe").exists()
+
+
 def test_linux_chat_data_moves_beside_the_settings(monkeypatch, darwin_home):
     """Chats lived in ~/.config/BlindPilot, settings in ~/.config/blindpilot."""
+    if _ignores_case(darwin_home):
+        pytest.skip("the two folders are one on a case-insensitive file system")
     monkeypatch.setattr(agent_backends.platform, "system", lambda: "Linux")
     monkeypatch.delenv("BLINDPILOT_HOME", raising=False)
     legacy = darwin_home / ".config" / "BlindPilot"
@@ -133,6 +141,8 @@ def test_linux_chat_data_moves_beside_the_settings(monkeypatch, darwin_home):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Path.home() follows HOME only on POSIX")
 def test_linux_chat_move_never_overwrites(monkeypatch, darwin_home):
+    if _ignores_case(darwin_home):
+        pytest.skip("the two folders are one on a case-insensitive file system")
     monkeypatch.setattr(agent_backends.platform, "system", lambda: "Linux")
     legacy = darwin_home / ".config" / "BlindPilot"
     legacy.mkdir(parents=True)

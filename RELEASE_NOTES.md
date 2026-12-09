@@ -1,3 +1,7 @@
+# BlindPilot 0.69.2
+
+This release carries the 0.69.1 changes below. 0.69.1 was never published because two tests failed on the macOS build machine; only those tests changed.
+
 # BlindPilot 0.69.1
 
 **System Speech opens again.** Options, System Speech did nothing on any platform: its rate and volume sliders were built with the wrong arguments. It opens now, with both sliders named.

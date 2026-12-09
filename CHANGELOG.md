@@ -2,7 +2,11 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.69.1 - 2026-12-08
+## v0.69.2 - 2026-12-08
+
+v0.69.1 was tagged but never published: two new tests of the Linux chat-folder move failed on the macOS runner, whose file system treats BlindPilot and blindpilot as one folder. They now skip there. This release carries everything in 0.69.1.
+
+## v0.69.1 - 2026-12-08 (not published)
 
 Fixes from a full screen-reader pass on Linux with Linda. Options, System Speech opened nothing on any platform (its sliders were built with the wrong arguments), and Open Sessions crashed before showing. Recent conversations in Chat mode gains Clear All. Linux keeps chats beside config.json in ~/.config/blindpilot, moving them once from ~/.config/BlindPilot. On Linux, lists, read-only texts and sliders are named, choice-dialog lists read their question, and the Mode and Effort pickers, the tab strip page and the Chat Model box no longer give extra or unnamed Tab stops. Menus and dialogs no longer repeat an Alt letter. Express replies with Alt+R. Usage Report focuses its result and says plainly when a key is missing or rejected. Sound Pack starts on Built-in. A ChatGPT plan token that never arrives is explained in words.
 
