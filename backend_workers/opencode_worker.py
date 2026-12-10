@@ -6,10 +6,16 @@ from typing import Optional
 
 import agent_backends as ab
 from agent_backends import OpencodeServer, _TurnWorker
+from backend_workers.opencode2_turn import Opencode2Turn
 
 
-class OpencodeWorker(_TurnWorker):
-    """Run one opencode turn against the shared headless server."""
+class OpencodeWorker(_TurnWorker, Opencode2Turn):
+    """Run one opencode turn against the shared headless server.
+
+    opencode 1 and opencode 2 speak different APIs; which one a turn uses is
+    decided by the server it is given, and the opencode 2 half lives in
+    ``Opencode2Turn``.
+    """
 
     _backend = ab.BACKEND_OPENCODE
 
@@ -41,6 +47,12 @@ class OpencodeWorker(_TurnWorker):
         # One repair per turn: if the retry is refused too, report it rather
         # than looping.
         self._history_repaired = False
+        # opencode 2 only: tool names by call id, and whether the run began.
+        self._v2_tools = {}
+        self._v2_running = False
+
+    def _v2(self) -> bool:
+        return int(getattr(self._server, "api", 1) or 1) >= 2
 
     # ----- what the window drives -----
 
@@ -59,6 +71,9 @@ class OpencodeWorker(_TurnWorker):
         """
         if not self.accepting_input() or not self._session_id or self._server is None:
             return False
+        if self._v2():
+            self._v2_steer(text)
+            return True
         server, session = self._server, self._session_id
         # A steering message is its own message, not the prompt again: the
         # turn's attachments went out with the prompt and stay there.
@@ -87,6 +102,9 @@ class OpencodeWorker(_TurnWorker):
         self._cancelled = True
         self._accepting_input.clear()
         server, session = self._server, self._session_id
+        if server is not None and self._v2():
+            self._v2_interrupt()
+            server = None
         if server is not None:
             # Aborting the conversation does not abort the sessions its task
             # tool opened; each running agent is aborted by its own id.
@@ -323,6 +341,13 @@ class OpencodeWorker(_TurnWorker):
             return
         if self._compact and not self._session_id:
             self._fail("There is no opencode conversation to compact yet")
+            return
+        if self._v2():
+            if self._effort:
+                model = self._model or ab.opencode_default_model(self._cwd)
+                if self._effort in ab.opencode_model_efforts(model, self._cwd):
+                    self._variant = self._effort
+            self._v2_run()
             return
         # Effort levels are per model in opencode, and it rejects one the model
         # does not define, so the pooled choice from the picker is checked

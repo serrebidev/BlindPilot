@@ -51,6 +51,7 @@ from accessible_ai import plan_token
 from accessible_ai.providers import plan_relay
 from accessible_ai.storage import preferences
 from owned_process import _WindowsJob, owned_popen
+import opencode2
 import questions
 import process_utils
 
@@ -6369,17 +6370,91 @@ def opencode_error_text(error: object, fallback: str) -> str:
     return text or fallback
 
 
-class OpencodeServer:
-    """The one ``opencode serve`` process BlindPilot talks to."""
+# Major version per executable, keyed by path, size and modification time so
+# an upgrade in place is noticed without asking the same binary every turn.
+_OPENCODE_VERSIONS: dict[tuple[str, int, int], int] = {}
 
-    def __init__(self, binary: str) -> None:
+
+def opencode_major_version(binary: str) -> int:
+    """1 or 2 for the opencode at this path; 1 when it cannot be told.
+
+    Runs ``opencode --version``, so it starts a process: call it from a worker
+    thread only, never from a window callback. An answer that cannot be read
+    counts as opencode 1, which is the path BlindPilot has always taken.
+    """
+    try:
+        stat = os.stat(binary)
+        key = (binary, stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        key = (binary, 0, 0)
+    cached = _OPENCODE_VERSIONS.get(key)
+    if cached is not None:
+        return cached
+    try:
+        result = subprocess.run(
+            [binary, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=subprocess_env(binary),
+            **process_utils.no_window_kwargs(),
+        )
+        major = opencode2.major_version(f"{result.stdout}\n{result.stderr}")
+    except (OSError, subprocess.TimeoutExpired):
+        major = 0
+    major = 2 if major >= 2 else 1
+    _OPENCODE_VERSIONS[key] = major
+    return major
+
+
+def _opencode_database_tables() -> set[str]:
+    """The table names in opencode's database, read without changing it.
+
+    Only ``sqlite_master`` is read, through a read-only connection, so a
+    database a running opencode holds is never written to from here. A
+    missing or unreadable database answers with no tables.
+    """
+    import sqlite3
+
+    path = _opencode_data_dir() / "opencode.db"
+    if not path.is_file():
+        return set()
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+    except (sqlite3.Error, ValueError):
+        return set()
+    try:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {str(row[0]) for row in rows}
+    except sqlite3.Error:
+        return set()
+    finally:
+        connection.close()
+
+
+class OpencodeServer:
+    """The one ``opencode serve`` process BlindPilot talks to.
+
+    ``api`` is 1 for opencode 1 and 2 for opencode 2, whose routes, envelopes
+    and events differ; callers branch on it, and opencode 1 keeps the path it
+    has always had.
+    """
+
+    def __init__(self, binary: str, api: int = 1) -> None:
         import base64
         import secrets
         from collections import deque
 
+        self.api = api
         password = secrets.token_urlsafe(24)
         env = subprocess_env(binary)
         env["OPENCODE_SERVER_PASSWORD"] = password
+        if api >= 2:
+            # opencode 2's own name for it; the old one is still read too.
+            env["OPENCODE_PASSWORD"] = password
         self._log: "deque[str]" = deque(maxlen=50)
         self._url = ""
         self._auth = "Basic " + base64.b64encode(f"opencode:{password}".encode("utf-8")).decode(
@@ -6394,11 +6469,12 @@ class OpencodeServer:
         # wait above if start-up races stay common.
         for _attempt in range(3):
             self._listening = threading.Event()
+            port = _free_port()
             # Started from the home directory rather than any one project: one
             # server serves them all, and the ``directory`` query parameter on each
             # request is what says which project a call is about.
             self._proc = owned_popen(
-                [binary, "serve", "--port", str(_free_port()), "--hostname", "127.0.0.1"],
+                [binary, "serve", "--port", str(port), "--hostname", "127.0.0.1"],
                 cwd=str(Path.home()),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -6412,7 +6488,10 @@ class OpencodeServer:
                 **process_utils.no_window_kwargs(),
             )
             threading.Thread(target=self._pump, daemon=True).start()
-            self._listening.wait(60)
+            if api >= 2:
+                self._wait_for_api(f"http://127.0.0.1:{port}", 60)
+            else:
+                self._listening.wait(60)
             if self._url:
                 break
             self.stop()
@@ -6440,6 +6519,33 @@ class OpencodeServer:
                         self._listening.set()
         # The process ended. Release anyone still waiting to be told the URL.
         self._listening.set()
+
+    def _wait_for_api(self, url: str, limit: float) -> None:
+        """Wait for opencode 2 to answer ``GET /api/info`` on the port it was given.
+
+        opencode 2's start-up output is not a documented interface, so instead
+        of reading it, the server is asked: the port was chosen here, and its
+        info route is the documented way to tell it is ready.
+        """
+        import urllib.error
+        import urllib.request
+
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline and self._proc.poll() is None:
+            request = urllib.request.Request(url + "/api/info", method="GET")
+            request.add_header("Authorization", self._auth)
+            try:
+                with urllib.request.urlopen(request, timeout=2) as response:
+                    response.read()
+                self._url = url
+                return
+            except urllib.error.HTTPError:
+                # Answering at all, even with an error, means it is listening;
+                # the error itself is the next request's to report.
+                self._url = url
+                return
+            except (OSError, ValueError):
+                time.sleep(0.25)
 
     @property
     def base_url(self) -> str:
@@ -6517,8 +6623,22 @@ def opencode_server() -> OpencodeServer:
             _opencode_server_path = ""
             raise OSError("opencode is not installed. Run: npm install -g opencode-ai")
         _opencode_server_path = _opencode_server_binary(binary)
-        _opencode_server = OpencodeServer(_opencode_server_path)
+        _opencode_server = _start_opencode_server(binary, _opencode_server_path)
         return _opencode_server
+
+
+def _start_opencode_server(binary: str, launch: str) -> OpencodeServer:
+    """Start the server for whichever opencode ``binary`` is.
+
+    ``launch`` is what is actually run, which on Windows can be the native
+    executable behind an npm shim; the version is asked of ``binary``.
+    """
+    api = opencode_major_version(binary)
+    if api >= 2 and opencode2.database_needs_upgrade(_opencode_database_tables()):
+        # Never upgrade somebody's opencode 1 conversations as a side effect
+        # of opening a tab: opencode 1 cannot read them afterwards.
+        raise OSError(opencode2.UPGRADE_REFUSED)
+    return OpencodeServer(launch, api)
 
 
 def stop_opencode_server() -> None:
@@ -6548,6 +6668,17 @@ def _opencode_catalog(cwd: Optional[str] = None, refresh: bool = False) -> dict:
     if cached is not None and not refresh:
         return cached
     server = opencode_server()
+    if getattr(server, "api", 1) >= 2:
+        where = opencode2.location(cwd)
+        catalog = opencode2.catalog(
+            server.request("GET", "/api/provider", params=where, timeout=60),
+            server.request("GET", "/api/model", params=where, timeout=60),
+            server.request("GET", "/api/model/default", params=where, timeout=60),
+            server.request("GET", "/api/command", params=where, timeout=60),
+        )
+        with _OPENCODE_CATALOG_LOCK:
+            _opencode_catalog_cache[key] = catalog
+        return catalog
     params = {"directory": cwd} if cwd else None
     providers = server.request("GET", "/config/providers", params=params, timeout=60)
     config = server.request("GET", "/config", params=params, timeout=60)
@@ -6724,6 +6855,11 @@ def opencode_providers() -> tuple[list[tuple[str, str]], set[str], str]:
     """
     try:
         server = opencode_server()
+        if getattr(server, "api", 1) >= 2:
+            listed, linked = opencode2.providers(
+                server.request("GET", "/api/integration", timeout=60)
+            )
+            return listed, linked, "" if listed else "opencode listed no providers."
         payload = server.request("GET", "/provider", timeout=60)
     except (OSError, ValueError) as exc:
         error = opencode_error_text(exc, "Could not read opencode's provider list.")
@@ -6786,7 +6922,8 @@ def _opencode_providers_failure(error: str) -> str:
             "opencode 2 command line, has already upgraded the database opencode keeps "
             "for your account, and the opencode BlindPilot started is an older version "
             "that cannot read it. Do not delete that database: it is not damaged, and "
-            "it holds your opencode sessions."
+            "it holds your opencode sessions. BlindPilot can use opencode 2 instead: "
+            "uninstall opencode-ai, then install it with: npm install -g @opencode/cli"
         )
     return message + "\n\nThe full error is in BlindPilot's log."
 
@@ -6799,6 +6936,11 @@ def opencode_auth_methods(provider_id: str) -> list[dict]:
     """
     try:
         server = opencode_server()
+        if getattr(server, "api", 1) >= 2:
+            offered = opencode2.auth_methods(
+                server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
+            )
+            return offered or [{"type": "api", "label": "Manually enter API key"}]
         payload = server.request("GET", "/provider/auth", timeout=60)
     except (OSError, ValueError):
         payload = None
@@ -6826,8 +6968,35 @@ def _opencode_write(
     return ""
 
 
+def _path_part(value: str) -> str:
+    """One id as a URL path segment, so an odd id cannot reach another route."""
+    import urllib.parse
+
+    return urllib.parse.quote(str(value), safe="")
+
+
+def _opencode_api(server: object) -> int:
+    return int(getattr(server, "api", 1) or 1)
+
+
 def opencode_connect_api_key(provider_id: str, key: str, metadata: Optional[dict] = None) -> str:
     """Store an API key for a provider. Returns "" on success, else the error."""
+    try:
+        api = _opencode_api(opencode_server())
+    except OSError as exc:
+        return opencode_error_text(exc, f"Could not connect {provider_id}.")
+    if api >= 2:
+        answers = {str(k): str(v) for k, v in (metadata or {}).items() if v}
+        body2: dict = {"key": key}
+        if answers:
+            body2["answer"] = answers
+        return _opencode_write(
+            "POST",
+            f"/api/integration/{_path_part(provider_id)}/connect/key",
+            body2,
+            60,
+            f"Could not connect {provider_id}.",
+        )
     body: dict = {"type": "api", "key": key}
     if metadata:
         body["metadata"] = {str(k): str(v) for k, v in metadata.items() if v}
@@ -6838,6 +7007,32 @@ def opencode_connect_api_key(provider_id: str, key: str, metadata: Optional[dict
 
 def opencode_disconnect(provider_id: str) -> str:
     """Forget a provider's credentials. Returns "" on success, else the error."""
+    failure = f"Could not disconnect {provider_id}."
+    try:
+        server = opencode_server()
+        if _opencode_api(server) >= 2:
+            # Credentials are listed by integration; the list of stored
+            # secrets (GET /api/credential) carries the secrets themselves and
+            # is deliberately never read.
+            stored, environment = opencode2.credential_ids(
+                server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
+            )
+            if not stored:
+                if environment:
+                    return (
+                        f"{provider_id} is connected through {', '.join(environment)} in the "
+                        "environment, not a stored sign-in. Remove it there."
+                    )
+                return f"{provider_id} has no stored sign-in to remove."
+            for credential in stored:
+                error = _opencode_write(
+                    "DELETE", f"/api/credential/{_path_part(credential)}", None, 60, failure
+                )
+                if error:
+                    return error
+            return ""
+    except (OSError, ValueError) as exc:
+        return opencode_error_text(exc, failure)
     return _opencode_write(
         "DELETE", f"/auth/{provider_id}", None, 60, f"Could not disconnect {provider_id}."
     )
@@ -6852,6 +7047,12 @@ def opencode_oauth_start(
     and whether the provider finishes on its own ("auto") or hands back a code
     the user has to paste ("code").
     """
+    try:
+        server = opencode_server()
+        if _opencode_api(server) >= 2:
+            return _opencode2_oauth_start(server, provider_id, method, inputs)
+    except (OSError, ValueError) as exc:
+        return {}, opencode_error_text(exc, f"Could not start sign-in for {provider_id}.")
     body: dict = {"method": method}
     if inputs:
         body["inputs"] = {str(k): str(v) for k, v in inputs.items() if v}
@@ -6864,8 +7065,76 @@ def opencode_oauth_start(
     return (payload if isinstance(payload, dict) else {}), ""
 
 
+# The OAuth attempt opencode 2 started for each integration, kept between the
+# start of a browser sign-in and its finish: (attempt id, mode).
+_OPENCODE2_ATTEMPTS: dict[str, tuple[str, str]] = {}
+_OPENCODE2_ATTEMPTS_LOCK = threading.Lock()
+
+
+def _opencode2_oauth_start(
+    server: OpencodeServer, provider_id: str, method: int, inputs: Optional[dict]
+) -> tuple[dict, str]:
+    """Begin an opencode 2 browser sign-in by the method the dialog chose.
+
+    The dialog chose by position in the list ``opencode_auth_methods`` gave
+    it, so the same list is read again to find that method's own id.
+    """
+    path = f"/api/integration/{_path_part(provider_id)}"
+    methods = opencode2.auth_methods(server.request("GET", path, timeout=60))
+    chosen = methods[method] if 0 <= method < len(methods) else {}
+    method_id = str(chosen.get("methodID") or "")
+    if not method_id:
+        return {}, f"opencode offers no browser sign-in for {provider_id}."
+    body: dict = {"methodID": method_id}
+    answers = {str(k): str(v) for k, v in (inputs or {}).items() if v}
+    if answers:
+        body["answer"] = answers
+    authorization = opencode2.authorization(
+        server.request("POST", f"{path}/connect/oauth", body=body, timeout=120)
+    )
+    if not authorization.get("attemptID"):
+        return {}, f"opencode did not start a sign-in for {provider_id}."
+    with _OPENCODE2_ATTEMPTS_LOCK:
+        _OPENCODE2_ATTEMPTS[provider_id] = (authorization["attemptID"], authorization["method"])
+    return authorization, ""
+
+
+def _opencode2_oauth_finish(server: OpencodeServer, provider_id: str, code: str) -> str:
+    """Finish an opencode 2 browser sign-in, waiting for it if it finishes itself."""
+    with _OPENCODE2_ATTEMPTS_LOCK:
+        attempt_id, mode = _OPENCODE2_ATTEMPTS.pop(provider_id, ("", ""))
+    if not attempt_id:
+        return f"There is no sign-in for {provider_id} in progress. Start it again."
+    path = f"/api/integration/{_path_part(provider_id)}/connect/oauth/{_path_part(attempt_id)}"
+    failure = f"Could not finish signing in to {provider_id}."
+    try:
+        if code:
+            server.request("POST", f"{path}/complete", body={"code": code}, timeout=120)
+            if mode == "code":
+                invalidate_backend_cache(BACKEND_OPENCODE)
+                return ""
+        # Automatic sign-ins finish in the browser; the attempt says when.
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            finished, error = opencode2.attempt_outcome(server.request("GET", path, timeout=30))
+            if finished:
+                if not error:
+                    invalidate_backend_cache(BACKEND_OPENCODE)
+                return error
+            time.sleep(1)
+    except (OSError, ValueError) as exc:
+        return opencode_error_text(exc, failure)
+    return f"{failure} It was not confirmed within five minutes."
+
+
 def opencode_oauth_finish(provider_id: str, method: int, code: str = "") -> str:
     """Complete a browser sign-in. Returns "" on success, else the error."""
+    try:
+        server = opencode_server()
+        if _opencode_api(server) >= 2:
+            return _opencode2_oauth_finish(server, provider_id, code)
+    except OSError as exc:
+        return opencode_error_text(exc, f"Could not finish signing in to {provider_id}.")
     body: dict = {"method": method}
     if code:
         body["code"] = code
