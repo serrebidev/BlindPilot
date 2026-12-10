@@ -1,3 +1,13 @@
+# BlindPilot 0.70.0
+
+**opencode works again, and it is opencode 2.** opencode replaced version 1 with version 2 and stopped shipping version 1, and the two do not share a database or a server language, so an opencode that had been upgraded showed BlindPilot an empty provider list. BlindPilot now speaks opencode 2, tested against a real opencode 2.5.1 server: providers and models, sign-in, sessions, streaming replies, tools, permissions, questions, slash commands, Stop, steering, compaction, plan mode, subagents, and your session history. Version 1 support is removed, because upstream superseded it. (GitHub #158, Forgejo #26.)
+
+**What to do.** If BlindPilot installed opencode for you, use BlindPilot's Install or Update for opencode: it removes the old package and installs opencode 2 in its place. If you installed opencode yourself and it is still version 1, run `opencode upgrade --major`. BlindPilot says this in words when it finds version 1, instead of showing an empty list. Sign-in is now `opencode auth login`, which is the command version 2 has.
+
+**Your database is backed up first.** opencode 2 upgrades your existing opencode database in place, keeping your sessions. Before BlindPilot first starts opencode 2 against a version 1 database, it copies that database beside itself (opencode.db.pre-v2-backup) and never overwrites an earlier backup. If the database cannot be read, BlindPilot refuses to start opencode against it and changes nothing. History still reads older conversations.
+
+**Honest gaps.** The opencode 2 path was tested live with the free models that need no sign-in, and sign-in was tested with a fake key, so a real provider sign-in, a real version 1 database migration, and a Windows run still want a real user. The new messages have not yet been heard with NVDA, JAWS or VoiceOver. Please tell us what you hear.
+
 # BlindPilot 0.69.2
 
 This release carries the 0.69.1 changes below. 0.69.1 was never published because two tests failed on the macOS build machine; only those tests changed.
