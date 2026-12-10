@@ -1223,7 +1223,10 @@ def _managed_bin(tmp_path):
 def test_a_managed_opencode_wins_over_the_path(monkeypatch, tmp_path):
     data = _managed_bin(tmp_path)
     _patch_data_dir(monkeypatch, lambda: data)
-    bin_dir = data / "npm" / "bin"
+    # Windows npm puts launchers in the prefix itself; elsewhere in bin.
+    bin_dir = (
+        data / "npm" if agent_backends.platform.system() == "Windows" else data / "npm" / "bin"
+    )
     bin_dir.mkdir(parents=True)
     for name in ("opencode", "opencode.exe", "opencode.cmd"):
         (bin_dir / name).touch()
@@ -1250,7 +1253,10 @@ def test_the_opencode2_name_is_found_on_the_path(monkeypatch, tmp_path):
 def test_a_managed_opencode2_wins_over_the_path(monkeypatch, tmp_path):
     data = _managed_bin(tmp_path)
     _patch_data_dir(monkeypatch, lambda: data)
-    bin_dir = data / "npm" / "bin"
+    # Windows npm puts launchers in the prefix itself; elsewhere in bin.
+    bin_dir = (
+        data / "npm" if agent_backends.platform.system() == "Windows" else data / "npm" / "bin"
+    )
     bin_dir.mkdir(parents=True)
     for name in ("opencode2", "opencode2.exe", "opencode2.cmd"):
         (bin_dir / name).touch()
