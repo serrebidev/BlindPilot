@@ -6269,6 +6269,9 @@ atexit.register(discard_freebuff_prewarm)
 
 _OPENCODE_SERVER_LOCK = threading.Lock()
 _opencode_server: Optional["OpencodeServer"] = None
+# The executable the shared server was last started from, kept for the log:
+# when it fails to start, which opencode it was is the first thing to know.
+_opencode_server_path = ""
 _OPENCODE_CATALOG_LOCK = threading.Lock()
 # One catalog per working directory: a project can pin its own model list.
 _opencode_catalog_cache: dict[str, dict] = {}
@@ -6415,6 +6418,10 @@ class OpencodeServer:
             self.stop()
         if not self._url:
             detail = "\n".join(list(self._log)[-5:]).strip()
+            # This text is shown in a dialog and written to the log. opencode
+            # has no reason to print the password it was started with, but if
+            # some version ever does, it stops here.
+            detail = detail.replace(password, "[password]")
             raise OSError(detail or "opencode's server did not start.")
 
     # The reader doubles as the thing that keeps the pipe from filling up, so
@@ -6500,15 +6507,17 @@ class OpencodeServer:
 
 def opencode_server() -> OpencodeServer:
     """The shared server, started on first use and reused from then on."""
-    global _opencode_server
+    global _opencode_server, _opencode_server_path
     with _OPENCODE_SERVER_LOCK:
         running = _opencode_server
         if running is not None and running.alive():
             return running
         binary = find_backend_cli(BACKEND_OPENCODE)
         if not binary:
+            _opencode_server_path = ""
             raise OSError("opencode is not installed. Run: npm install -g opencode-ai")
-        _opencode_server = OpencodeServer(_opencode_server_binary(binary))
+        _opencode_server_path = _opencode_server_binary(binary)
+        _opencode_server = OpencodeServer(_opencode_server_path)
         return _opencode_server
 
 
@@ -6717,7 +6726,9 @@ def opencode_providers() -> tuple[list[tuple[str, str]], set[str], str]:
         server = opencode_server()
         payload = server.request("GET", "/provider", timeout=60)
     except (OSError, ValueError) as exc:
-        return [], set(), opencode_error_text(exc, "Could not read opencode's provider list.")
+        error = opencode_error_text(exc, "Could not read opencode's provider list.")
+        _log_opencode_failure("could not read opencode's provider list", error)
+        return [], set(), _opencode_providers_failure(error)
     if not isinstance(payload, dict):
         return [], set(), "opencode returned no provider list."
     connected = {str(name) for name in (payload.get("connected") or [])}
@@ -6730,6 +6741,54 @@ def opencode_providers() -> tuple[list[tuple[str, str]], set[str], str]:
             everything.append((provider_id, str(provider.get("name") or provider_id)))
     everything.sort(key=lambda item: (item[0] not in connected, item[1].casefold()))
     return everything, connected, ""
+
+
+# What opencode 1.x says when opencode 2 has already upgraded the database
+# both of them keep in the same place (opencode issues #53221, #63044).
+_OPENCODE_NEWER_DATABASE = "database is not empty and has no session table"
+
+
+def _log_opencode_failure(what: str, error: str) -> None:
+    """Write opencode's own words to the log, with which opencode said them.
+
+    The dialog that shows the error is closed long before anybody asks for a
+    bug report, so without this the exact text is gone. The resolved path is
+    logged as well as the launcher because it names the package behind a
+    shim: ``opencode-ai`` is opencode 1, and opencode 1 meeting a database
+    opencode 2 has upgraded is a known way for the server not to start.
+    """
+    path = _opencode_server_path
+    try:
+        resolved = os.path.realpath(path) if path else ""
+    except (OSError, ValueError):
+        resolved = ""
+    try:
+        logging.getLogger("blindpilot.opencode").warning(
+            "%s: binary=%r resolved=%r error=%r",
+            what,
+            path or "(not found)",
+            resolved if resolved != path else "",
+            error[:2000],
+        )
+    except Exception:
+        pass
+
+
+def _opencode_providers_failure(error: str) -> str:
+    """The dialog's explanation of an empty list, with opencode's words kept."""
+    message = (
+        "The provider list is empty because opencode did not start or did not answer. "
+        f"opencode said: {error}"
+    )
+    if _OPENCODE_NEWER_DATABASE in error.casefold():
+        message += (
+            "\n\nThis usually means a newer opencode, such as opencode Desktop 2 or the "
+            "opencode 2 command line, has already upgraded the database opencode keeps "
+            "for your account, and the opencode BlindPilot started is an older version "
+            "that cannot read it. Do not delete that database: it is not damaged, and "
+            "it holds your opencode sessions."
+        )
+    return message + "\n\nThe full error is in BlindPilot's log."
 
 
 def opencode_auth_methods(provider_id: str) -> list[dict]:

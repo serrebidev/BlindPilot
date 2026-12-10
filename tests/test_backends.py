@@ -2940,6 +2940,60 @@ def test_status_names_the_opencode_providers_that_are_connected(monkeypatch, tmp
     assert fields["Connected providers"] == "anthropic, opencode-go"
 
 
+def _failing_opencode_server(monkeypatch, error: str) -> None:
+    def fail():
+        raise OSError(error)
+
+    monkeypatch.setattr(agent_backends, "opencode_server", fail)
+    monkeypatch.setattr(agent_backends, "_opencode_server_path", "/opt/opencode/bin/opencode")
+
+
+def test_opencode_provider_list_failure_keeps_opencodes_words_and_logs_them(monkeypatch, caplog):
+    error = "Error: Database is not empty and has no session table"
+    _failing_opencode_server(monkeypatch, error)
+    with caplog.at_level("WARNING", logger="blindpilot.opencode"):
+        providers, connected, message = agent_backends.opencode_providers()
+    assert (providers, connected) == ([], set())
+    assert message.startswith("The provider list is empty because opencode did not start")
+    assert error in message
+    assert "older version" in message
+    assert "Do not delete that database" in message
+    records = [r.getMessage() for r in caplog.records if r.name == "blindpilot.opencode"]
+    assert len(records) == 1
+    assert error in records[0]
+    assert "/opt/opencode/bin/opencode" in records[0]
+
+
+def test_opencode_provider_list_failure_only_explains_the_database_when_it_is_that(
+    monkeypatch,
+):
+    _failing_opencode_server(monkeypatch, "EADDRINUSE: address already in use")
+    _providers, _connected, message = agent_backends.opencode_providers()
+    assert "EADDRINUSE: address already in use" in message
+    assert "database" not in message.casefold()
+    assert message.endswith("The full error is in BlindPilot's log.")
+
+
+def test_opencode_server_start_failure_never_repeats_its_password(monkeypatch):
+    seen: list[str] = []
+
+    def fake_popen(_args, **kwargs):
+        password = kwargs["env"]["OPENCODE_SERVER_PASSWORD"]
+        seen.append(password)
+        return SimpleNamespace(
+            stdout=io.StringIO(f"server failed, password was {password}\n"),
+            poll=lambda: 1,
+        )
+
+    monkeypatch.setattr(agent_backends, "subprocess_env", lambda _binary: {})
+    monkeypatch.setattr(agent_backends, "owned_popen", fake_popen)
+    with pytest.raises(OSError) as raised:
+        agent_backends.OpencodeServer("opencode")
+    assert seen and seen[0]
+    assert seen[0] not in str(raised.value)
+    assert "password was [password]" in str(raised.value)
+
+
 def test_status_reports_the_freebuff_account_from_its_stored_credentials(
     monkeypatch, tmp_path, fake_home
 ):
