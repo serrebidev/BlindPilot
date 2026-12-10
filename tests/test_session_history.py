@@ -49,6 +49,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # opencode honours these, and a developer machine may well set them.
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv("OPENCODE_DATA", raising=False)
+    monkeypatch.delenv("OPENCODE_DB", raising=False)
     # The Hermes reader honours HERMES_HOME too, and its official installer
     # sets it persistently -- so on a machine where Hermes has ever been
     # installed, the inherited value points every one of these tests at the
@@ -1201,3 +1202,180 @@ def test_a_store_mid_reset_is_read_again(home: Path, monkeypatch) -> None:
     monkeypatch.setattr(session_history, "_hermes_connect", lambda path: Flaky(real(path)))
     monkeypatch.setattr(session_history.time, "sleep", lambda _s: None)
     assert [entry.title for entry in list_history("hermes")] == ["Still here"]
+
+
+# ----- opencode 2 -----
+
+# The three tables opencode 2.5.1 keeps conversations in, as its own schema
+# declares them (read from a scratch database it created), trimmed to the
+# columns this reader touches plus the ones it may not assume away.
+_OPENCODE2_SCHEMA = (
+    "CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, "
+    "parent_id text, slug text NOT NULL, directory text NOT NULL, title text, "
+    "version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, "
+    "time_archived integer)",
+    "CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, "
+    "type text NOT NULL, seq integer NOT NULL, time_created integer NOT NULL, "
+    "time_updated integer NOT NULL, data text NOT NULL)",
+    "CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, "
+    "ordinal integer NOT NULL, type text NOT NULL, call_id text, time_created integer NOT NULL, "
+    "time_updated integer NOT NULL, data text NOT NULL, PRIMARY KEY(message_id, ordinal))",
+)
+
+
+def _write_opencode2(
+    home: Path,
+    session_id: str,
+    title: str | None,
+    rows: list[tuple[str, dict, list[dict]]],
+    *,
+    directory: str = "",
+    parent_id: str | None = None,
+    updated: int = 1_796_914_751_995,
+    db_name: str = "opencode.db",
+) -> Path:
+    """One opencode 2 conversation: (type, message data, parts) per message.
+
+    The rows are shaped like the ones opencode 2.5.1 wrote for a live turn:
+    a user message holds its whole ``text``; an assistant message holds no
+    words itself, its parts do (reasoning, text, tool), in ``ordinal`` order.
+    """
+    db = home / ".local" / "share" / "opencode" / db_name
+    db.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db)
+    with connection:
+        for statement in _OPENCODE2_SCHEMA:
+            table = statement.split()[2]
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = ?", (table,)
+            ).fetchone():
+                connection.execute(statement)
+        connection.execute(
+            "INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                session_id,
+                "proj",
+                parent_id,
+                "proud-canyon",
+                directory or OPENCODE_CWD,
+                title,
+                "2.5.1",
+                updated - 1000,
+                updated,
+                None,
+            ),
+        )
+        for seq, (kind, data, parts) in enumerate(rows):
+            message_id = f"msg_{session_id}_{seq}"
+            connection.execute(
+                "INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                (message_id, session_id, kind, seq, seq, seq, json.dumps(data)),
+            )
+            for ordinal, part in enumerate(parts):
+                connection.execute(
+                    "INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        message_id,
+                        session_id,
+                        ordinal,
+                        part["type"],
+                        None,
+                        seq,
+                        seq,
+                        json.dumps(part),
+                    ),
+                )
+    connection.close()
+    return db
+
+
+_LIVE_TURN = [
+    ("user", {"time": {"created": 1}, "text": "Reply with exactly: hello from scratch."}, []),
+    (
+        "assistant",
+        {"agent": "build", "content": [], "finish": "stop"},
+        [
+            {"type": "reasoning", "text": "**Following instructions**"},
+            {"type": "text", "text": "hello from scratch"},
+        ],
+    ),
+    ("idle", {"time": {"created": 3}, "outcome": "succeeded"}, []),
+    ("user", {"time": {"created": 4}, "text": "Read README.md."}, []),
+    (
+        "assistant",
+        {"agent": "build", "content": [], "finish": "tool-calls"},
+        [
+            {
+                "type": "tool",
+                "id": "t1",
+                "name": "read",
+                "state": {"status": "completed", "input": {"path": "README.md"}},
+            }
+        ],
+    ),
+    (
+        "assistant",
+        {"agent": "build", "content": [], "finish": "stop"},
+        [{"type": "text", "text": "It says hello."}],
+    ),
+    ("compaction", {"text": "## Objective"}, []),
+]
+
+
+def test_opencode_2_conversations_are_listed_and_replayed(home: Path) -> None:
+    _write_opencode2(home, "ses_v2", "Hello from scratch", _LIVE_TURN)
+
+    entries = list_history("opencode", OPENCODE_CWD)
+
+    assert [(entry.session_id, entry.title) for entry in entries] == [
+        ("ses_v2", "Hello from scratch")
+    ]
+    assert entries[0].modified == 1_796_914_751.995
+    turns = session_history.load_turns(entries[0])
+    assert [(turn.prompt, turn.response) for turn in turns] == [
+        ("Reply with exactly: hello from scratch.", "hello from scratch"),
+        ("Read README.md.", "It says hello."),
+    ]
+
+
+def test_an_untitled_opencode_2_conversation_is_named_by_its_first_message(home: Path) -> None:
+    # opencode 2 leaves the title empty until it has named the conversation.
+    _write_opencode2(home, "ses_v2", None, _LIVE_TURN)
+    _write_opencode2(home, "ses_sub", None, _LIVE_TURN, parent_id="ses_v2")
+
+    entries = list_history("opencode", OPENCODE_CWD)
+
+    assert [(entry.session_id, entry.title) for entry in entries] == [
+        ("ses_v2", "Reply with exactly: hello from scratch.")
+    ]
+
+
+def test_a_database_with_both_kinds_lists_each_conversation_once(home: Path) -> None:
+    _write_opencode(
+        home, "ses_old", OPENCODE_CWD, "From opencode 1", [("user", "hi"), ("assistant", "hello")]
+    )
+    _write_opencode2(home, "ses_new", "From opencode 2", _LIVE_TURN, updated=1_900_000_000_000)
+    # A conversation opencode 2 took over keeps its id.
+    _write_opencode2(home, "ses_old", "From opencode 1", [], updated=1_700_000_000_000)
+
+    entries = list_history("opencode", OPENCODE_CWD)
+
+    assert [entry.session_id for entry in entries] == ["ses_new", "ses_old"]
+    # Its words are still in opencode 1's tables, and are read from there.
+    old = [entry for entry in entries if entry.session_id == "ses_old"][0]
+    assert [(t.prompt, t.response) for t in session_history.load_turns(old)] == [("hi", "hello")]
+
+
+def test_opencode_db_names_the_database_opencode_2_uses(home: Path, monkeypatch) -> None:
+    _write_opencode2(home, "ses_v2", "Elsewhere", _LIVE_TURN, db_name="opencode-beta.db")
+    assert list_history("opencode", OPENCODE_CWD) == []
+    monkeypatch.setenv("OPENCODE_DB", "opencode-beta.db")
+    assert [entry.title for entry in list_history("opencode", OPENCODE_CWD)] == ["Elsewhere"]
+
+
+def test_opencode_2_history_is_read_without_writing(home: Path) -> None:
+    db = _write_opencode2(home, "ses_v2", "Hello", _LIVE_TURN)
+    before = db.read_bytes()
+    entries = list_history("opencode", OPENCODE_CWD)
+    session_history.load_turns(entries[0])
+    assert db.read_bytes() == before

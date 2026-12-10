@@ -1476,10 +1476,24 @@ def _opencode_db() -> Path:
     """
     override = os.environ.get("OPENCODE_DATA")
     if override:
-        return Path(override) / "opencode.db"
-    base = os.environ.get("XDG_DATA_HOME")
-    root = Path(base) if base else _home() / ".local" / "share"
-    return root / "opencode" / "opencode.db"
+        folder = Path(override)
+    else:
+        base = os.environ.get("XDG_DATA_HOME")
+        folder = (Path(base) if base else _home() / ".local" / "share") / "opencode"
+    # opencode 2 reads OPENCODE_DB as the database's own name, relative to
+    # that folder unless it is absolute.
+    named = os.environ.get("OPENCODE_DB", "").strip()
+    if named and named != ":memory:":
+        return folder / named
+    return folder / "opencode.db"
+
+
+def _opencode_tables(connection: "sqlite3.Connection") -> set[str]:
+    try:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {str(row[0]) for row in rows}
+    except sqlite3.Error:
+        return set()
 
 
 def _opencode_connect() -> Optional["sqlite3.Connection"]:
@@ -1558,66 +1572,200 @@ def _opencode_first_prompt_cached(connection: "sqlite3.Connection", session_id: 
     return text
 
 
+def _opencode2_first_prompt(connection: "sqlite3.Connection", session_id: str) -> str:
+    """The first thing typed into an opencode 2 conversation.
+
+    opencode 2 keeps a person's message whole, as the ``text`` of a ``user``
+    row in ``session_message``, rather than as parts.
+    """
+    try:
+        rows = connection.execute(
+            "SELECT data FROM session_message WHERE session_id = ? AND type = 'user' "
+            "ORDER BY seq LIMIT 20",
+            (session_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for (data,) in rows:
+        try:
+            record = json.loads(data)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            text = clean_user_text(str(record.get("text") or ""))
+            if text:
+                return text
+    return ""
+
+
 def _opencode_entries(cwd: Optional[str]) -> List[HistoryEntry]:
     connection = _opencode_connect()
     if connection is None:
         return []
     entries: List[HistoryEntry] = []
+    # opencode 2 upgrades the database in place: it renames opencode 1's
+    # ``session`` table to ``session_v2`` and keeps conversations there, so a
+    # database has one or the other. Both are read when both are present, a
+    # conversation found in both counted once.
+    tables = _opencode_tables(connection)
+    sources: list[tuple[str, bool]] = []
+    if "session_v2" in tables:
+        sources.append(("session_v2", True))
+    if "session" in tables:
+        sources.append(("session", False))
+    seen: set[str] = set()
     try:
-        # Subagents get sessions of their own, hung off the one that started
-        # them. Only the conversations a person actually had belong in the
-        # picker, which is what a null parent means here.
-        #
-        # Read one row at a time, newest first, and stop once there are enough
-        # to fill the picker. A limit in the query would be a limit on rows
-        # *scanned*, and the conversations for one directory can sit anywhere
-        # in a database shared by every directory — so asking for the newest
-        # few hundred rows would quietly hide older ones from this project.
-        rows = connection.execute(
-            "SELECT id, title, directory, time_updated FROM session "
-            "WHERE parent_id IS NULL AND time_archived IS NULL "
-            "ORDER BY time_updated DESC"
-        )
-        for session_id, title, directory, updated in rows:
-            if len(entries) >= _MAX_HISTORY_ENTRIES:
-                break
-            directory = str(directory or "")
-            if cwd and not _same_dir(directory, cwd):
-                continue
-            title = str(title or "").strip()
-            if not title or _OPENCODE_UNTITLED.match(title):
-                title = _opencode_first_prompt_cached(connection, str(session_id))
-            if not title:
-                continue
-            try:
-                modified = float(updated or 0) / 1000.0
-            except (TypeError, ValueError):
-                modified = 0.0
-            entries.append(
-                HistoryEntry(
-                    backend=BACKEND_OPENCODE,
-                    session_id=str(session_id),
-                    title=make_title(title),
-                    # opencode's transcript is a row set, not a file, so the
-                    # session id is what identifies it and the path is only
-                    # here so the picker has something to show.
-                    path=str(_opencode_db()),
-                    modified=modified,
-                    cwd=directory,
-                    folder=_folder_name(directory),
-                )
-            )
+        for table, v2 in sources:
+            _opencode_collect(connection, table, v2, cwd, entries, seen)
     except sqlite3.Error:
         return entries
     finally:
         connection.close()
+    if len(sources) > 1:
+        entries.sort(key=lambda entry: entry.modified, reverse=True)
+        del entries[_MAX_HISTORY_ENTRIES:]
     return entries
+
+
+def _opencode_collect(
+    connection: "sqlite3.Connection",
+    table: str,
+    v2: bool,
+    cwd: Optional[str],
+    entries: List[HistoryEntry],
+    seen: set[str],
+) -> None:
+    """Add the conversations in one of opencode's session tables."""
+    found = 0
+    # Subagents get sessions of their own, hung off the one that started
+    # them. Only the conversations a person actually had belong in the
+    # picker, which is what a null parent means here.
+    #
+    # Read one row at a time, newest first, and stop once there are enough
+    # to fill the picker. A limit in the query would be a limit on rows
+    # *scanned*, and the conversations for one directory can sit anywhere
+    # in a database shared by every directory — so asking for the newest
+    # few hundred rows would quietly hide older ones from this project.
+    # The table name is one of two constants, never anything read.
+    rows = connection.execute(
+        f"SELECT id, title, directory, time_updated FROM {table} "
+        "WHERE parent_id IS NULL AND time_archived IS NULL "
+        "ORDER BY time_updated DESC"
+    )
+    for session_id, title, directory, updated in rows:
+        if found >= _MAX_HISTORY_ENTRIES:
+            break
+        if str(session_id) in seen:
+            continue
+        directory = str(directory or "")
+        if cwd and not _same_dir(directory, cwd):
+            continue
+        title = str(title or "").strip()
+        if not title or _OPENCODE_UNTITLED.match(title):
+            title = (
+                _opencode2_first_prompt(connection, str(session_id))
+                if v2
+                else _opencode_first_prompt_cached(connection, str(session_id))
+            )
+        if not title:
+            continue
+        seen.add(str(session_id))
+        found += 1
+        try:
+            modified = float(updated or 0) / 1000.0
+        except (TypeError, ValueError):
+            modified = 0.0
+        entries.append(
+            HistoryEntry(
+                backend=BACKEND_OPENCODE,
+                session_id=str(session_id),
+                title=make_title(title),
+                # opencode's transcript is a row set, not a file, so the
+                # session id is what identifies it and the path is only
+                # here so the picker has something to show.
+                path=str(_opencode_db()),
+                modified=modified,
+                cwd=directory,
+                folder=_folder_name(directory),
+            )
+        )
+
+
+def _opencode2_turns(connection: "sqlite3.Connection", session_id: str) -> List[HistoryTurn]:
+    """An opencode 2 conversation's turns, from ``session_message`` and ``session_part``.
+
+    A person's message is a ``user`` row whose ``text`` is the whole message
+    (attached files listed by ``name``); an answer is an ``assistant`` row
+    whose words are its ``text`` parts. Everything else -- reasoning, tools,
+    compaction summaries, idle markers -- is working, not conversation.
+    """
+    turns: List[HistoryTurn] = []
+    answers: dict[str, list[str]] = {}
+    for message_id, data in connection.execute(
+        "SELECT message_id, data FROM session_part WHERE session_id = ? AND type = 'text' "
+        "ORDER BY message_id, ordinal LIMIT ?",
+        (session_id, _MAX_TRANSCRIPT_PARTS),
+    ):
+        try:
+            part = json.loads(data)
+        except ValueError:
+            continue
+        text = str(part.get("text") or "").strip() if isinstance(part, dict) else ""
+        if text:
+            answers.setdefault(str(message_id), []).append(text)
+    for message_id, kind, data in connection.execute(
+        "SELECT id, type, data FROM session_message WHERE session_id = ? "
+        "AND type IN ('user', 'assistant') ORDER BY seq",
+        (session_id,),
+    ):
+        if kind == "assistant":
+            for text in answers.get(str(message_id), []):
+                if not turns:
+                    turns.append(HistoryTurn())
+                turns[-1].response = _append(turns[-1].response, text)
+            continue
+        try:
+            record = json.loads(data)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        files = [
+            str(item.get("name") or "").strip()
+            for item in record.get("files") or []
+            if isinstance(item, dict) and str(item.get("name") or "").strip()
+        ]
+        prompt = _with_attached(clean_user_text(str(record.get("text") or "")), files)
+        if prompt:
+            turns.append(HistoryTurn(prompt=prompt))
+    return turns
 
 
 def _opencode_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     connection = _opencode_connect()
     if connection is None:
         return []
+    try:
+        if "session_v2" in _opencode_tables(connection):
+            try:
+                v2 = connection.execute(
+                    "SELECT 1 FROM session_v2 WHERE id = ?", (entry.session_id,)
+                ).fetchone()
+                if v2:
+                    turns = _opencode2_turns(connection, entry.session_id)
+                    # A conversation opencode 2 took over from opencode 1 may
+                    # still have its words only in opencode 1's tables.
+                    if turns or "message" not in _opencode_tables(connection):
+                        return turns
+            except sqlite3.Error:
+                return []
+        return _opencode1_turns(connection, entry)
+    finally:
+        connection.close()
+
+
+def _opencode1_turns(connection: "sqlite3.Connection", entry: HistoryEntry) -> List[HistoryTurn]:
+    """An opencode 1 conversation's turns, from its ``message`` and ``part`` rows."""
     turns: List[HistoryTurn] = []
     try:
         roles = {}
@@ -1679,8 +1827,6 @@ def _opencode_turns(entry: HistoryEntry) -> List[HistoryTurn]:
                 turns.append(HistoryTurn(prompt=_with_attached("", files)))
     except sqlite3.Error:
         return turns
-    finally:
-        connection.close()
     return turns
 
 

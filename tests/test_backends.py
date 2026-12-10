@@ -1259,219 +1259,16 @@ def test_opencode_is_one_of_the_backends():
     assert normalize_backend("opencode-ai") == BACKEND_OPENCODE
     assert backend_label(BACKEND_OPENCODE) == "opencode"
     assert BACKEND_OPENCODE in agent_backends.BACKEND_IDS
+    # opencode 2 only: BlindPilot installs @opencode/cli and signs in with
+    # the auth subcommand version 2 actually has.
+    info = agent_backends.BACKENDS[BACKEND_OPENCODE]
+    assert info.npm_package == "@opencode/cli"
+    assert info.install_command == "npm install -g @opencode/cli"
+    assert info.login_args == ("auth", "login")
 
 
 def test_opencode_worker_is_the_adapter_for_opencode():
     assert worker_type(BACKEND_OPENCODE) is OpencodeWorker
-
-
-def test_opencode_event_handler_does_not_collide_with_python_313_thread_handle(monkeypatch):
-    """Python 3.13 stores an internal object on every Thread as ``_handle``."""
-    server = _ScriptedOpencodeServer([_opencode_event("session.idle")])
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    callbacks = _callbacks()
-    completed: list[str] = []
-    callbacks["on_complete"] = completed.append
-    worker = OpencodeWorker("hello", None, "/work", "default", **callbacks)
-    # Reproduce the attribute Python 3.13 adds even when this test is running on
-    # an older interpreter. Event dispatch must not try to call it as a method.
-    worker._handle = object()
-
-    worker._do_run()
-
-    assert completed == [""]
-
-
-def test_opencode_permission_modes_translate_to_rule_sets_and_agents(monkeypatch):
-    """Plan mode has to reach opencode as something it enforces, not as prose."""
-    events = [_opencode_event("session.idle")]
-
-    _seen, server = _opencode_turn(events, monkeypatch, permission_mode="plan")
-    created = server.body("/session")
-    assert created["agent"] == "plan"
-    assert {"permission": "edit", "pattern": "*", "action": "deny"} in created["permission"]
-
-    _seen, server = _opencode_turn(events, monkeypatch, permission_mode="bypassPermissions")
-    assert server.body("/session")["permission"] == [
-        {"permission": "*", "pattern": "*", "action": "allow"}
-    ]
-
-    # "Default" means whatever opencode itself is configured to do, so it must
-    # not quietly install rules of BlindPilot's own.
-    _seen, server = _opencode_turn(events, monkeypatch, permission_mode="default")
-    assert "permission" not in server.body("/session")
-
-
-def test_opencode_stream_becomes_accessible_rows_and_one_answer(monkeypatch):
-    events = [
-        _opencode_event("message.updated", info={"id": "msg_1", "role": "assistant"}),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_1", "messageID": "msg_1", "type": "reasoning", "text": ""},
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={
-                "id": "prt_1",
-                "messageID": "msg_1",
-                "type": "reasoning",
-                "text": "Working it out.",
-            },
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={
-                "id": "prt_2",
-                "messageID": "msg_1",
-                "type": "tool",
-                "tool": "bash",
-                "state": {"status": "running", "input": {"command": "wc -l app.py"}},
-            },
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={
-                "id": "prt_2",
-                "messageID": "msg_1",
-                "type": "tool",
-                "tool": "bash",
-                "state": {"status": "completed", "output": "42"},
-            },
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_3", "messageID": "msg_1", "type": "text", "text": "First half."},
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_4", "messageID": "msg_1", "type": "text", "text": "Second half."},
-        ),
-        _opencode_event("session.idle"),
-    ]
-
-    seen, server = _opencode_turn(events, monkeypatch)
-
-    assert seen["session"] == ["ses_test"]
-    assert seen["activity"] == [
-        ("thinking", "Working it out."),
-        ("tool", "Running: wc -l app.py"),
-        ("result", "42"),
-        ("assistant", "First half."),
-        ("assistant", "Second half."),
-    ]
-    # A part is opened empty and streamed before it is repeated in full, so the
-    # empty opening must not be read out as an answer of its own.
-    # Two text parts are two paragraphs, not one run-together sentence.
-    assert seen["complete"] == ["First half.\n\nSecond half."]
-    assert not seen["failed"]
-    assert server.closed is False  # only Stop closes the stream early
-
-
-def test_opencode_only_reads_its_own_conversation(monkeypatch):
-    """One event stream carries every session, subagents and titles included."""
-    events = [
-        _opencode_event("message.updated", info={"id": "msg_1", "role": "assistant"}),
-        _opencode_event(
-            "message.part.updated",
-            session_id="ses_someone_else",
-            part={"id": "prt_9", "messageID": "msg_1", "type": "text", "text": "Not ours."},
-        ),
-        _opencode_event("session.idle", session_id="ses_someone_else"),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_1", "messageID": "msg_1", "type": "text", "text": "Ours."},
-        ),
-        _opencode_event("session.idle"),
-    ]
-
-    seen, _server = _opencode_turn(events, monkeypatch)
-
-    assert seen["complete"] == ["Ours."]
-
-
-def test_opencode_never_reads_the_users_own_message_back_as_an_answer(monkeypatch):
-    events = [
-        _opencode_event("message.updated", info={"id": "msg_user", "role": "user"}),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_0", "messageID": "msg_user", "type": "text", "text": "hello"},
-        ),
-        _opencode_event("message.updated", info={"id": "msg_1", "role": "assistant"}),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_1", "messageID": "msg_1", "type": "text", "text": "Hi."},
-        ),
-        _opencode_event("session.idle"),
-    ]
-
-    seen, _server = _opencode_turn(events, monkeypatch)
-
-    assert seen["activity"] == [("assistant", "Hi.")]
-    assert seen["complete"] == ["Hi."]
-
-
-def test_opencode_declines_a_mid_turn_question_instead_of_waiting_forever(monkeypatch):
-    """An unanswered question holds the turn open for good."""
-    events = [
-        _opencode_event(
-            "question.asked",
-            id="que_1",
-            questions=[{"question": "Tabs or spaces?", "header": "Indent", "options": []}],
-        ),
-        _opencode_event("session.idle"),
-    ]
-
-    seen, server = _opencode_turn(events, monkeypatch)
-
-    assert "/question/que_1/reject" in server.paths()
-    assert seen["activity"] and "Tabs or spaces?" in seen["activity"][0][1]
-
-
-def test_opencode_answers_a_permission_request_from_the_chosen_mode(monkeypatch):
-    events = [
-        _opencode_event("permission.asked", id="per_1", permission="bash"),
-        _opencode_event("session.idle"),
-    ]
-
-    _seen, server = _opencode_turn(events, monkeypatch, permission_mode="auto")
-    assert server.body("/permissions/per_1") == {"response": "once"}
-
-    seen, server = _opencode_turn(events, monkeypatch, permission_mode="acceptEdits")
-    # Accept edits accepts edits; a shell command keeps the normal safeguard.
-    assert server.body("/permissions/per_1") == {"response": "reject"}
-    assert any("Declined bash" in text for _kind, text in seen["activity"])
-
-
-def test_opencode_says_so_when_it_cannot_answer_a_permission_request(monkeypatch):
-    """Silence here reads as thinking, while the turn waits for good."""
-    events = [
-        _opencode_event("permission.asked", id="per_1", permission="bash"),
-        _opencode_event("session.idle"),
-    ]
-    server = _ScriptedOpencodeServer(events)
-    server.fail = {"/permissions/", "/permission/"}
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    activity: list[tuple[str, str]] = []
-    callbacks = _callbacks()
-    callbacks["on_activity"] = lambda kind, value: activity.append((kind, value))
-    OpencodeWorker("hi", None, "/work", "auto", **callbacks)._do_run()
-
-    assert any("Could not answer a permission request" in text for _kind, text in activity)
-
-
-def test_opencode_error_is_reported_rather_than_left_running(monkeypatch):
-    events = [
-        _opencode_event(
-            "session.error",
-            error={"name": "UnknownError", "data": {"message": "5-hour usage limit reached."}},
-        ),
-    ]
-
-    seen, _server = _opencode_turn(events, monkeypatch)
-
-    assert seen["failed"] == ["5-hour usage limit reached."]
-    assert not seen["complete"]
 
 
 _POISONED_HISTORY = [
@@ -1510,275 +1307,10 @@ _POISONED_HISTORY = [
 ]
 
 
-def test_opencode_refused_history_after_a_question_is_repaired_and_resent(monkeypatch):
-    """The 400 that follows an answered question kills every later turn.
-
-    The question's step is what the provider cannot replay, so it is deleted
-    and this turn's prompt sent again instead of reporting the failure.
-    """
-    poison = (
-        "RequestExecutor.execute: Provider request failed with HTTP 400: "
-        '{"error":{"message":"Error from provider (Console Go): Upstream request failed: '
-        '[invalid_request_error] Invalid assistant message: content or tool_calls must be set"}}'
-    )
-    events = [
-        _opencode_event("question.asked", id="que_1", questions=[{"question": "Which?"}]),
-        _opencode_event(
-            "session.error", error={"name": "UnknownError", "data": {"message": poison}}
-        ),
-        # The repaired turn runs to completion.
-        _opencode_event("session.idle"),
-    ]
-    server = _ScriptedOpencodeServer(events)
-    server.replies["/message"] = _POISONED_HISTORY
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    monkeypatch.setattr(agent_backends, "opencode_model_efforts", lambda *_a, **_k: [])
-    seen: dict = {"activity": [], "complete": [], "failed": [], "session": []}
-    callbacks = _callbacks()
-    callbacks["on_activity"] = lambda kind, value: seen["activity"].append((kind, value))
-    callbacks["on_complete"] = seen["complete"].append
-    callbacks["on_failed"] = seen["failed"].append
-    callbacks["on_session"] = seen["session"].append
-    OpencodeWorker(
-        "continue",
-        "ses_test",
-        "/work",
-        "default",
-        on_question=lambda _questions: [["Spaces"]],
-        **callbacks,
-    )._do_run()
-
-    # The poisoned question step and the empty step it died on are deleted;
-    # the earlier, perfectly replayable steps are not.
-    deleted = [path for method, path, _b in server.calls if method == "DELETE"]
-    assert deleted == ["/session/ses_test/message/msg_3", "/session/ses_test/message/msg_4"]
-    # The prompt is sent twice: the original turn and the retry.
-    sends = [path for path in server.paths() if "prompt_async" in path]
-    assert len(sends) == 2
-    assert seen["complete"] == [""]
-    assert not seen["failed"]
-
-
-def test_opencode_refused_history_without_a_question_is_only_reported(monkeypatch):
-    """The same refusal where no question was asked is a plain failure.
-
-    BlindPilot only ever breaks history itself through the question tool, so
-    a refusal with no question in the turn is left to the person to see.
-    """
-    poison = (
-        "Provider request failed with HTTP 400: Invalid assistant message: "
-        "content or tool_calls must be set"
-    )
-    events = [
-        _opencode_event(
-            "session.error", error={"name": "UnknownError", "data": {"message": poison}}
-        ),
-    ]
-    server = _ScriptedOpencodeServer(events)
-    server.replies["/message"] = _POISONED_HISTORY
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    monkeypatch.setattr(agent_backends, "opencode_model_efforts", lambda *_a, **_k: [])
-
-    seen, server2 = _opencode_turn(events, monkeypatch, session_id="ses_test")
-
-    assert seen["failed"] == [
-        "Provider request failed with HTTP 400: Invalid assistant message: "
-        "content or tool_calls must be set"
-    ]
-    assert not any(method == "DELETE" for method, _p, _b in server2.calls)
-
-
-def test_opencode_a_second_refusal_is_reported_not_looped(monkeypatch):
-    """One repair per turn: if the retry is refused too, the failure lands."""
-    poison = "Provider request failed with HTTP 400: Invalid assistant message: content or tool_calls must be set"
-    events = [
-        _opencode_event("question.asked", id="que_1", questions=[{"question": "Which?"}]),
-        _opencode_event(
-            "session.error", error={"name": "UnknownError", "data": {"message": poison}}
-        ),
-        _opencode_event(
-            "session.error", error={"name": "UnknownError", "data": {"message": poison}}
-        ),
-    ]
-    server = _ScriptedOpencodeServer(events)
-    server.replies["/message"] = _POISONED_HISTORY
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    monkeypatch.setattr(agent_backends, "opencode_model_efforts", lambda *_a, **_k: [])
-    seen: dict = {"activity": [], "complete": [], "failed": [], "session": []}
-    callbacks = _callbacks()
-    callbacks["on_activity"] = lambda kind, value: seen["activity"].append((kind, value))
-    callbacks["on_complete"] = seen["complete"].append
-    callbacks["on_failed"] = seen["failed"].append
-    callbacks["on_session"] = seen["session"].append
-    OpencodeWorker(
-        "continue",
-        "ses_test",
-        "/work",
-        "default",
-        on_question=lambda _questions: [["Spaces"]],
-        **callbacks,
-    )._do_run()
-
-    deleted = [path for method, path, _b in server.calls if method == "DELETE"]
-    assert len(deleted) == 2
-    assert len(seen["failed"]) == 1
-
-
-def test_opencode_a_question_left_unanswered_never_triggers_the_repair(monkeypatch):
-    """A rejected question round-trip does not poison anything, so the same
-    refusal with a rejected question is a plain failure too."""
-    poison = "Provider request failed with HTTP 400: Invalid assistant message: content or tool_calls must be set"
-    events = [
-        _opencode_event("question.asked", id="que_1", questions=[{"question": "Which?"}]),
-        _opencode_event(
-            "session.error", error={"name": "UnknownError", "data": {"message": poison}}
-        ),
-    ]
-    server = _ScriptedOpencodeServer(events)
-    server.replies["/message"] = _POISONED_HISTORY
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    monkeypatch.setattr(agent_backends, "opencode_model_efforts", lambda *_a, **_k: [])
-    seen: dict = {"activity": [], "complete": [], "failed": [], "session": []}
-    callbacks = _callbacks()
-    callbacks["on_activity"] = lambda kind, value: seen["activity"].append((kind, value))
-    callbacks["on_complete"] = seen["complete"].append
-    callbacks["on_failed"] = seen["failed"].append
-    callbacks["on_session"] = seen["session"].append
-    OpencodeWorker(
-        "continue",
-        "ses_test",
-        "/work",
-        "default",
-        on_question=lambda _questions: None,
-        **callbacks,
-    )._do_run()
-
-    assert seen["failed"]
-    assert not any(method == "DELETE" for method, _p, _b in server.calls)
-
-
-def test_opencode_compaction_is_a_request_of_its_own_not_a_message(monkeypatch):
-    events = [_opencode_event("session.compacted")]
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-
-    seen, server = _opencode_turn(
-        events,
-        monkeypatch,
-        prompt="/compact",
-        session_id="ses_test",
-        model="opencode/flash",
-        compact=True,
-    )
-
-    assert "/session/ses_test/summarize" in server.paths()
-    # The prompt text is never sent: a compaction is not a message.
-    assert not any("prompt_async" in path for path in server.paths())
-    assert seen["complete"] == ["Conversation compacted."]
-
-
 def test_opencode_will_not_compact_a_conversation_that_has_not_started(monkeypatch):
     seen, _server = _opencode_turn([], monkeypatch, prompt="/compact", compact=True)
 
     assert seen["failed"] == ["There is no opencode conversation to compact yet"]
-
-
-def test_opencode_sends_a_model_only_when_a_tab_chose_one(monkeypatch):
-    events = [_opencode_event("session.idle")]
-
-    _seen, server = _opencode_turn(events, monkeypatch, model="opencode-go/glm-5.3")
-    assert server.body("prompt_async")["model"] == {
-        "providerID": "opencode-go",
-        "modelID": "glm-5.3",
-    }
-
-    # No choice means opencode's own default, which is a flag left unsent.
-    _seen, server = _opencode_turn(events, monkeypatch)
-    assert "model" not in server.body("prompt_async")
-
-
-def test_opencode_steering_adds_to_the_turn_already_running(monkeypatch):
-    server = _ScriptedOpencodeServer([])
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    worker = OpencodeWorker("hello", "ses_test", "/work", "default", **_callbacks())
-    worker._server = server
-    worker._session_id = "ses_test"
-
-    assert worker.steer("actually, stop at three") is False  # not started yet
-    worker._accepting_input.set()
-    assert worker.steer("actually, stop at three") is True
-    # Delivered from a thread of its own: this is called from the window's
-    # thread, which must not wait on a request.
-    _wait_for(lambda: server.body("prompt_async") is not None)
-    assert server.body("prompt_async")["parts"] == [
-        {"type": "text", "text": "actually, stop at three"}
-    ]
-
-    # Once the turn is over there is nothing left to steer, and saying so is
-    # what lets the window offer to send the text as the next message instead.
-    worker._accepting_input.clear()
-    assert worker.steer("too late") is False
-
-
-def test_opencode_attachments_travel_as_file_parts(monkeypatch, tmp_path):
-    # Measured: the server has no upload endpoint, so bytes travel inline as
-    # data: URLs -- a 1x1 PNG round-tripped through prompt_async and came
-    # back stored with its filename. Anything no model would read is named
-    # by path in the text instead.
-    picture = tmp_path / "shot.png"
-    picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
-    note = tmp_path / "notes.txt"
-    note.write_text("read me", encoding="utf-8")
-    binary = tmp_path / "blob.bin"
-    binary.write_bytes(bytes(range(256)))
-    seen, server = _opencode_turn(
-        [_opencode_event("session.idle")],
-        monkeypatch,
-        attachments=(str(picture), str(note), str(binary)),
-    )
-
-    body = server.body("prompt_async")
-    assert body is not None
-    kinds = [(part["type"], part.get("mime")) for part in body["parts"]]
-    assert kinds[0] == ("text", None)
-    assert ("file", "image/png") in kinds
-    assert ("file", "text/plain") in kinds
-    assert any(part.get("filename") == "shot.png" for part in body["parts"])
-    assert str(binary) in body["parts"][0]["text"]
-    assert "shot.png" not in body["parts"][0]["text"]
-
-
-def test_opencode_a_turn_of_bare_files_carries_no_text_part(monkeypatch, tmp_path):
-    picture = tmp_path / "shot.png"
-    picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
-    seen, server = _opencode_turn(
-        [_opencode_event("session.idle")], monkeypatch, prompt="", attachments=(str(picture),)
-    )
-
-    body = server.body("prompt_async")
-    assert body is not None
-    assert [part["type"] for part in body["parts"]] == ["file"]
-
-
-def test_opencode_steering_leaves_the_turns_attachments_behind(monkeypatch, tmp_path):
-    picture = tmp_path / "shot.png"
-    picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
-    server = _ScriptedOpencodeServer([])
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    worker = OpencodeWorker(
-        "hello", "ses_test", "/work", "default", attachments=(str(picture),), **_callbacks()
-    )
-    worker._server = server
-    worker._session_id = "ses_test"
-    worker._accepting_input.set()
-
-    assert worker.steer("and one more thing") is True
-    _wait_for(lambda: server.body("prompt_async") is not None)
-
-    assert server.body("prompt_async")["parts"] == [{"type": "text", "text": "and one more thing"}]
 
 
 def test_opencode_file_parts_are_sniffed_capped_and_named(tmp_path):
@@ -1803,67 +1335,6 @@ def test_opencode_file_parts_are_sniffed_capped_and_named(tmp_path):
     assert _opencode_file_part(str(tmp_path / "missing.png")) is None
 
 
-def test_opencode_says_patches_subtasks_and_files_once_each(monkeypatch):
-    # Patch, subtask, and file parts used to fall through the event reader
-    # in silence; 372 patch parts sit in one ordinary database saying which
-    # files changed. Each is said once however often the stream repeats it,
-    # the user's own file parts are their message going out, and step
-    # lifecycle stays quiet.
-    assistant = {"info": {"id": "msg_a", "role": "assistant"}}
-    user = {"info": {"id": "msg_u", "role": "user"}}
-    patch = {
-        "id": "prt_patch",
-        "messageID": "msg_a",
-        "type": "patch",
-        "files": ["C:/work/demo/a.txt", "C:/work/demo/b.txt"],
-    }
-    subtask = {
-        "id": "prt_sub",
-        "messageID": "msg_a",
-        "type": "subtask",
-        "agent": "review",
-        "description": "review the diff",
-    }
-    events = [
-        _opencode_event("message.updated", **assistant),
-        _opencode_event("message.updated", **user),
-        _opencode_event("message.part.updated", part=patch),
-        _opencode_event("message.part.updated", part=patch),
-        _opencode_event("message.part.updated", part=subtask),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_file", "messageID": "msg_a", "type": "file", "filename": "out.png"},
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_mine", "messageID": "msg_u", "type": "file", "filename": "shot.png"},
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={"id": "prt_s", "messageID": "msg_a", "type": "step-finish"},
-        ),
-        _opencode_event(
-            "message.part.updated",
-            part={
-                "id": "prt_new",
-                "messageID": "msg_a",
-                "type": "frobnicate",
-                "text": "a newer opencode",
-            },
-        ),
-        _opencode_event("session.idle"),
-    ]
-    seen, _server = _opencode_turn(events, monkeypatch)
-
-    tools = [value for kind, value in seen["activity"] if kind == "tool"]
-    assert tools.count("Changed: a.txt, b.txt") == 1
-    assert "Subagent review: review the diff" in tools
-    assert "Attached: out.png" in tools
-    assert not any("shot.png" in line for line in tools)
-    assert not any("step-finish" in line for line in tools)
-    assert "frobnicate: a newer opencode" in tools
-
-
 def test_opencode_stop_interrupts_the_turn_and_releases_the_reader(monkeypatch):
     server = _ScriptedOpencodeServer([])
     monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
@@ -1873,7 +1344,7 @@ def test_opencode_stop_interrupts_the_turn_and_releases_the_reader(monkeypatch):
 
     worker.cancel()
 
-    assert "/session/ses_test/abort" in server.paths()
+    assert "/api/session/ses_test/interrupt" in server.paths()
     # Closing the stream is what unblocks the thread reading it.
     assert server.closed is True
 
@@ -1905,22 +1376,30 @@ def test_opencode_catalog_names_models_by_provider_and_pools_their_efforts(monke
     assert agent_backends.opencode_model_efforts("opencode-go/kimi-k3") == ["max"]
 
 
-def test_opencode_never_sends_an_effort_the_chosen_model_does_not_offer(monkeypatch):
-    monkeypatch.setattr(agent_backends, "opencode_model_efforts", lambda *_a, **_k: ["max"])
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    server = _ScriptedOpencodeServer([_opencode_event("session.idle")])
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
+class _FakeAnswer:
+    def __init__(self, body: bytes = b"{}") -> None:
+        self._body = body
 
-    OpencodeWorker(
-        "hi", None, "/work", "default", model="p/m", effort="low", **_callbacks()
-    )._do_run()
-    assert "variant" not in server.body("prompt_async")
+    def __enter__(self):
+        return self
 
-    server.calls.clear()
-    OpencodeWorker(
-        "hi", None, "/work", "default", model="p/m", effort="max", **_callbacks()
-    )._do_run()
-    assert server.body("prompt_async")["variant"] == "max"
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _fake_urlopen_ok(monkeypatch) -> None:
+    """A ready opencode 2: /api/info answers, and its model list is in."""
+    import urllib.request
+
+    def fake(request, timeout=None):
+        if "/api/model" in request.full_url:
+            return _FakeAnswer(b'{"data": [{"id": "m"}]}')
+        return _FakeAnswer()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
 
 
 def test_opencode_server_is_reached_over_loopback_behind_a_password(monkeypatch):
@@ -1941,12 +1420,14 @@ def test_opencode_server_is_reached_over_loopback_behind_a_password(monkeypatch)
     monkeypatch.setattr(agent_backends.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(agent_backends, "_free_port", lambda: 41234)
     monkeypatch.setattr(agent_backends, "subprocess_env", lambda _binary: {})
+    _fake_urlopen_ok(monkeypatch)
 
     server = agent_backends.OpencodeServer("opencode")
 
     assert server.base_url == "http://127.0.0.1:41234"
     assert started["argv"][1:] == ["serve", "--port", "41234", "--hostname", "127.0.0.1"]
     assert started["env"]["OPENCODE_SERVER_PASSWORD"]
+    assert started["env"]["OPENCODE_PASSWORD"] == started["env"]["OPENCODE_SERVER_PASSWORD"]
     assert server._auth.startswith("Basic ")
 
 
@@ -1975,6 +1456,7 @@ def test_a_port_taken_before_the_child_binds_is_retried_on_a_fresh_one(monkeypat
     monkeypatch.setattr(agent_backends.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(agent_backends, "_free_port", lambda: next(ports))
     monkeypatch.setattr(agent_backends, "subprocess_env", lambda _binary: {})
+    _fake_urlopen_ok(monkeypatch)
 
     server = agent_backends.OpencodeServer("opencode")
 
@@ -1986,7 +1468,7 @@ def test_a_port_taken_before_the_child_binds_is_retried_on_a_fresh_one(monkeypat
 
 def test_opencode_prefers_its_own_executable_over_the_npm_wrapper(monkeypatch, tmp_path):
     wrapper = tmp_path / "npm" / "opencode.cmd"
-    native = wrapper.parent / "node_modules" / "opencode-ai" / "bin" / "opencode.exe"
+    native = wrapper.parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
     native.parent.mkdir(parents=True)
     native.touch()
     monkeypatch.setattr(agent_backends.platform, "system", lambda: "Windows")
@@ -2000,63 +1482,6 @@ def test_opencode_compaction_is_offered_and_freebuffs_is_not():
 
     assert BACKENDS[BACKEND_OPENCODE].supports_compaction is True
     assert compaction_request(BACKEND_OPENCODE) == ("/compact", {"compact": True})
-
-
-def test_opencode_commands_are_run_as_commands_not_typed_at_the_model(monkeypatch):
-    """ "/init" sent as a message is five characters, not opencode's command."""
-    events = [_opencode_event("session.idle")]
-
-    _seen, server = _opencode_turn(
-        events,
-        monkeypatch,
-        prompt="/init focus on the tests",
-        commands=[("init", "guided setup")],
-    )
-
-    assert not any("prompt_async" in path for path in server.paths())
-    assert server.body("/command") == {
-        "command": "init",
-        "arguments": "focus on the tests",
-    }
-
-
-def test_opencode_leaves_a_slash_it_does_not_know_as_an_ordinary_message(monkeypatch):
-    """A sentence that happens to start with a slash is still a sentence."""
-    events = [_opencode_event("session.idle")]
-
-    _seen, server = _opencode_turn(
-        events,
-        monkeypatch,
-        prompt="/usr/bin/env is on the path?",
-        commands=[("init", "guided setup")],
-    )
-
-    assert server.body("prompt_async")["parts"] == [
-        {"type": "text", "text": "/usr/bin/env is on the path?"}
-    ]
-    assert not any(path.endswith("/command") for path in server.paths())
-
-
-def test_opencode_reports_a_command_that_will_not_run_exactly_once(monkeypatch):
-    """Its command request answers only when the turn ends, so a failure can be
-    noticed from either thread — and the user should hear about it once."""
-    monkeypatch.setattr(
-        agent_backends, "opencode_commands", lambda *_a, **_k: [("init", "guided setup")]
-    )
-    monkeypatch.setattr(agent_backends, "opencode_default_model", lambda *_a, **_k: "")
-    server = _ScriptedOpencodeServer([])
-    server.fail = {"/command"}
-    monkeypatch.setattr(agent_backends, "opencode_server", lambda: server)
-    failures: list[str] = []
-    callbacks = _callbacks()
-    callbacks["on_failed"] = failures.append
-    worker = OpencodeWorker("/init", None, "/work", "default", **callbacks)
-
-    worker._do_run()
-    _wait_for(lambda: bool(failures))
-
-    assert len(failures) == 1
-    assert "/init" in failures[0]
 
 
 # ----- Mid-run questions -----
@@ -2121,85 +1546,6 @@ def test_codex_question_nobody_answered_still_ends_the_turn():
     # An empty answer list is Codex's "the person had nothing to say"; leaving
     # the request unanswered would hold the turn open for good.
     assert sent == [{"id": 3, "result": {"answers": {"pick": {"answers": []}}}}]
-
-
-def test_opencode_question_is_replied_to_in_the_order_it_was_asked():
-    posted = []
-    worker = OpencodeWorker(
-        "test",
-        None,
-        ".",
-        "default",
-        on_question=lambda _questions: [["Rust"], ["Tests", "Docs"]],
-        **_callbacks(),
-    )
-    worker._server = object()
-    worker._session_id = "ses_1"
-    worker._post = lambda routes, what: posted.append((routes, what)) or True
-
-    worker._answer_question(
-        {
-            "id": "que_9",
-            "sessionID": "ses_1",
-            "questions": [
-                {
-                    "question": "Which language?",
-                    "header": "Language",
-                    "options": [{"label": "Rust", "description": "Fast."}],
-                },
-                {
-                    "question": "What else?",
-                    "header": "Extras",
-                    "multiple": True,
-                    "options": [
-                        {"label": "Tests", "description": "Add tests."},
-                        {"label": "Docs", "description": "Add docs."},
-                    ],
-                },
-            ],
-        }
-    )
-
-    ((routes, what),) = posted
-    assert what == "a question"
-    assert [path for path, _body in routes] == [
-        "/question/que_9/reply",
-        "/api/session/ses_1/question/que_9/reply",
-    ]
-    assert all(body == {"answers": [["Rust"], ["Tests", "Docs"]]} for _path, body in routes)
-
-
-def test_opencode_question_nobody_answered_is_rejected_not_left_open():
-    posted = []
-    worker = OpencodeWorker(
-        "test", None, ".", "default", on_question=lambda _questions: None, **_callbacks()
-    )
-    worker._server = object()
-    worker._session_id = "ses_1"
-    worker._post = lambda routes, what: posted.append(routes) or True
-
-    worker._answer_question(
-        {"id": "que_9", "questions": [{"question": "Which?", "options": [{"label": "A"}]}]}
-    )
-
-    (routes,) = posted
-    assert [path for path, _body in routes] == [
-        "/question/que_9/reject",
-        "/api/session/ses_1/question/que_9/reject",
-    ]
-
-
-def test_opencode_multiple_flag_is_what_makes_a_question_multi_select():
-    (single, several) = agent_backends._opencode_questions(
-        [
-            {"question": "One?", "options": [{"label": "A"}]},
-            {"question": "Many?", "multiple": True, "options": [{"label": "B"}]},
-        ]
-    )
-    assert single.multi_select is False
-    assert several.multi_select is True
-    # Every provider adds an "Other" of its own, so typing is always offered.
-    assert single.allow_custom is True
 
 
 FREEBUFF_QUESTION_SCREEN = "\n".join(
@@ -2956,8 +2302,6 @@ def test_opencode_provider_list_failure_keeps_opencodes_words_and_logs_them(monk
     assert (providers, connected) == ([], set())
     assert message.startswith("The provider list is empty because opencode did not start")
     assert error in message
-    assert "older version" in message
-    assert "Do not delete that database" in message
     records = [r.getMessage() for r in caplog.records if r.name == "blindpilot.opencode"]
     assert len(records) == 1
     assert error in records[0]
@@ -2986,7 +2330,24 @@ def test_opencode_server_start_failure_never_repeats_its_password(monkeypatch):
         )
 
     monkeypatch.setattr(agent_backends, "subprocess_env", lambda _binary: {})
+    # owned_popen is held by value in several modules; patch every copy so
+    # no caller can reach the real one (the stale-patch guard requires it).
+    import claude_session
+    import commandcode_worker
+    import copilot_backend
+    import google_worker
+    import hermes_backend
+    import museai_worker
+    import owned_process
+
     monkeypatch.setattr(agent_backends, "owned_popen", fake_popen)
+    monkeypatch.setattr(claude_session, "owned_popen", fake_popen)
+    monkeypatch.setattr(commandcode_worker, "owned_popen", fake_popen)
+    monkeypatch.setattr(copilot_backend, "owned_popen", fake_popen)
+    monkeypatch.setattr(google_worker, "owned_popen", fake_popen)
+    monkeypatch.setattr(hermes_backend, "owned_popen", fake_popen)
+    monkeypatch.setattr(museai_worker, "owned_popen", fake_popen)
+    monkeypatch.setattr(owned_process, "owned_popen", fake_popen)
     with pytest.raises(OSError) as raised:
         agent_backends.OpencodeServer("opencode")
     assert seen and seen[0]

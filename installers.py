@@ -606,6 +606,14 @@ def _install_npm_backend(backend: str, log: Callable[[str], None]) -> Optional[s
     if backend == BACKEND_OPENCODE:
         # Same reason as an update: npm cannot replace a running executable.
         stop_opencode_server()
+        # A managed opencode-ai from before opencode 2 must not keep owning
+        # the opencode launcher beside the new @opencode/cli package.
+        if not portable_node._remove_managed_opencode_v1(log):
+            log(
+                "The old managed opencode-ai package could not be removed, so "
+                "opencode 2 was not installed over it. Remove it and try again."
+            )
+            return None
     log(f"Installing {label} with npm. This can take a minute.")
     rc = portable_node._run_logged_process(argv, log, env=portable_node._npm_environment(npm))
     if rc is None:
@@ -771,6 +779,15 @@ def _update_npm_backend(backend: str, binary: str, log: Callable[[str], None]) -
         # It is started again by the next thing that needs it.
         log("Stopping opencode's server so its executable can be replaced...")
         stop_opencode_server()
+        # Updating a managed version 1 copy means replacing it with opencode
+        # 2: the old opencode-ai package leaves the managed prefix first, so
+        # the two packages never own the opencode launcher together.
+        if not portable_node._remove_managed_opencode_v1(log):
+            log(
+                "The old managed opencode-ai package could not be removed, so "
+                "opencode was not updated over it. Remove it and try again."
+            )
+            return False
     log(f"Checking for {label} updates...")
     npm = portable_node._find_npm()
     rc = portable_node._run_logged_process(

@@ -165,7 +165,10 @@ from agent_backends import (
     opencode_model_options,
     opencode_oauth_finish,
     opencode_oauth_start,
+    opencode_major_version,
     opencode_providers,
+    _guard_opencode_database,
+    _opencode_v1_message,
     settings_files,
     prewarm_freebuff,
     spawn_hidden_terminal,
@@ -14172,6 +14175,19 @@ class BackendLogin:
         on_code_prompt: Callable[[str, str], None],
     ) -> int:
         """Sign in. Returns the CLI's exit code, -1 on timeout, -2 if it never ran."""
+        if self.backend == BACKEND_OPENCODE:
+            # A version 1 binary is never run into the version 2 sign-in, and
+            # a version 2 sign-in gets the same database backup before it
+            # first opens the database that starting the server gets. Asking
+            # the version is the only question put to a version 1 binary.
+            if opencode_major_version(self.binary) < 2:
+                self.failure = _opencode_v1_message(self.binary)
+                return -2
+            try:
+                _guard_opencode_database()
+            except OSError as exc:
+                self.failure = str(exc)
+                return -2
         args = [self.binary, *self._info.login_args]
         try:
             proc = self._popen(

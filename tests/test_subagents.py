@@ -11,7 +11,6 @@ them itself.
 from types import SimpleNamespace
 
 from backend_workers.codex_worker import CodexWorker
-from backend_workers.opencode_worker import OpencodeWorker
 import agent_backends
 from agent_backends import (
     SUBAGENT_COMPLETED,
@@ -422,51 +421,6 @@ def test_codex_stop_interrupts_each_running_agent():
     assert sent == [
         {"method": "turn/interrupt", "id": 42, "params": {"threadId": "a", "turnId": "turn_a"}}
     ]
-
-
-# ----- opencode -----
-
-
-def test_opencode_task_children_are_followed_and_kept_out_of_the_answer():
-    reports = []
-    worker = OpencodeWorker("hi", "ses_parent", ".", "default", **_callbacks(reports))
-    worker._part(
-        {
-            "id": "p1",
-            "sessionID": "ses_parent",
-            "type": "tool",
-            "tool": "task",
-            "state": {
-                "status": "running",
-                "input": {"description": "Explore", "prompt": "Map the repo"},
-                "metadata": {"sessionId": "ses_child"},
-            },
-        }
-    )
-    worker._roles["m_child"] = "assistant"
-    worker._part(
-        {
-            "id": "p2",
-            "sessionID": "ses_child",
-            "messageID": "m_child",
-            "type": "text",
-            "text": "Found three packages",
-        }
-    )
-    worker._part(
-        {
-            "id": "p1",
-            "sessionID": "ses_parent",
-            "type": "tool",
-            "tool": "task",
-            "state": {"status": "completed", "metadata": {"sessionId": "ses_child"}},
-        }
-    )
-    assert reports[0] == ("ses_child", "Explore", SUBAGENT_RUNNING, "Task: Map the repo")
-    assert ("ses_child", "", "", "Found three packages") in reports
-    assert reports[-1][2] == SUBAGENT_COMPLETED
-    # The child's words are the child's, not this turn's answer.
-    assert worker._answer == []
 
 
 # ----- Command Code -----

@@ -92,9 +92,9 @@ codex login
 npm install -g freebuff
 freebuff login
 
-# opencode
-npm install -g opencode-ai
-opencode providers login
+# opencode 2
+npm install -g @opencode/cli
+opencode auth login
 
 # Command Code
 npm install -g command-code
@@ -270,7 +270,7 @@ On a Mac, Ctrl is Cmd. Two keys are different so macOS doesn't eat them: Recent 
 - **Claude Code:** warns you before a plan limit runs out, as well as when the conversation gets full. When a usage limit stops a turn, the turn is held and sent again when the limit resets (unless you turn Auto-continue off in Preferences; Stop cancels the hold). There is no manual reset for Claude: only waiting, usage credits on API rates, or switching account.
 - **Codex:** one copy runs for all your tabs. It shuts down after fifteen minutes doing nothing, and starts again with your next message. BlindPilot tells you when. Session Status also names the banked usage resets your account holds, and `/usage reset` says what they are and asks before spending one; reset history is kept on the web at chatgpt.com/settings/usage. A turn a usage limit stops is held the same way as Claude Code's.
 - **FreeBuff:** has no proper way for other apps to talk to it, so BlindPilot reads its screen behind the scenes and filters out the ads. If you send before it's ready, BlindPilot holds your message and sends it when it can. Messages sent while it works are queued; Steer stops the turn and resumes with your new instruction. Stop pauses the queue; `/queue list`, `/queue clear`, and `/queue resume` manage it. `/history` opens Recent Conversations and `/usage` shows credit usage. Continue a CLI conversation from its original folder. FreeBuff Desktop conversations remain read only; you can review and import their visible text as context for a new conversation. A transcript over the reader's 20,000-message limit stops there, and import identifies the partial text and asks for separate approval.
-- **opencode:** one copy runs for all your tabs. Needs a provider connected first.
+- **opencode:** opencode 2 only, and one copy runs for all your tabs. Needs a provider connected first. If BlindPilot finds opencode 1, it says so and will not start it: upgrade with `opencode upgrade --major`, or with BlindPilot's own Install or Update, which replaces a managed opencode 1 copy with opencode 2. Before opencode 2 first upgrades a version 1 database, BlindPilot backs that database up beside itself as `opencode.db.pre-v2-backup` and then lets opencode 2 migrate it in place, keeping your sessions.
 - **Hermes:** keeps one connection open for the whole conversation. Its questions, approvals, and password requests come to you as dialogs.
 - **Muse Code:** Meta's coding agent. On Windows it runs natively; a Muse installed only inside WSL still works.
 - **muse.ai:** Meta's personal agent. It runs on Meta's computers, not yours, so it can't see your files; paste in what it needs. Picking it opens your main chat. New Conversation starts a side chat. Replies can take minutes, so BlindPilot waits up to an hour. Stop ends the wait, not the work; the answer still lands in your muse.ai chat. Model, muse.ai has Approvals, Schedules, Feed, Ideas, and Goals.

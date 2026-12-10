@@ -293,8 +293,8 @@ BACKENDS = {
         BACKEND_OPENCODE,
         "opencode",
         "opencode",
-        "npm install -g opencode-ai",
-        ("providers", "login"),
+        "npm install -g @opencode/cli",
+        ("auth", "login"),
         True,
         True,
         True,
@@ -302,7 +302,7 @@ BACKENDS = {
         # Pictures and text files travel as file parts the model reads, so
         # the worker takes the files themselves rather than their paths.
         uploads_attachments=True,
-        npm_package="opencode-ai",
+        npm_package="@opencode/cli",
     ),
     BACKEND_HERMES: BackendInfo(
         BACKEND_HERMES,
@@ -593,32 +593,39 @@ def find_backend_cli(backend: str) -> Optional[str]:
     managed = blindpilot_data_dir() / "npm"
     managed_bin = managed if platform.system() == "Windows" else managed / "bin"
     suffixes = (".exe", ".cmd") if platform.system() == "Windows" else ("",)
+    # opencode also answers to opencode2 where an installer used that name;
+    # the plain name keeps priority wherever both are present.
+    names = (info.executable, "opencode2") if info.id == BACKEND_OPENCODE else (info.executable,)
     # os.path.isfile never raises; Path.is_file on Python 3.12 does (WinError 448).
-    for suffix in suffixes:
-        candidate = managed_bin / f"{info.executable}{suffix}"
-        if os.path.isfile(candidate):
-            return str(candidate)
-    found = process_utils.which_without_cwd(info.executable)
-    if found:
-        return found
-    for candidate in _fallback_cli_paths(info.executable):
-        if os.path.isfile(candidate):
-            return str(candidate)
+    for name in names:
+        for suffix in suffixes:
+            candidate = managed_bin / f"{name}{suffix}"
+            if os.path.isfile(candidate):
+                return str(candidate)
+    for name in names:
+        found = process_utils.which_without_cwd(name)
+        if found:
+            return found
+    for name in names:
+        for candidate in _fallback_cli_paths(name):
+            if os.path.isfile(candidate):
+                return str(candidate)
     if platform.system() != "Windows":
         shell = os.environ.get("SHELL")
         if shell and os.path.isfile(shell):
-            try:
-                proc = subprocess.run(
-                    [shell, "-l", "-c", f"command -v {info.executable}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=8,
-                )
-                result = proc.stdout.strip().splitlines()
-                if proc.returncode == 0 and result and os.path.isfile(result[0]):
-                    return result[0]
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+            for name in names:
+                try:
+                    proc = subprocess.run(
+                        [shell, "-l", "-c", f"command -v {name}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=8,
+                    )
+                    result = proc.stdout.strip().splitlines()
+                    if proc.returncode == 0 and result and os.path.isfile(result[0]):
+                        return result[0]
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
     return None
 
 
@@ -733,9 +740,41 @@ def _opencode_providers() -> list[str]:
             providers = sorted(str(name) for name in payload)
     except (OSError, ValueError):
         providers = []
+    # opencode 2 keeps sign-ins in its database instead, and copies the ones
+    # in auth.json there when it first upgrades it. The credential table is
+    # the answer after that; auth.json above stays only as the hint that
+    # covers a database opencode 2 has not upgraded yet.
+    providers = sorted(set(providers) | _opencode2_credentials())
     if os.environ.get("OPENCODE_API_KEY", "").strip():
         providers.append("OPENCODE_API_KEY in the environment")
     return providers
+
+
+def _opencode2_credentials() -> set[str]:
+    """The providers opencode 2 holds a stored sign-in for.
+
+    Only the ``integration_id`` column is read, through a read-only
+    connection; the ``value`` column next to it is the secret itself and is
+    never selected. A database without that table (opencode 1's) has none.
+    """
+    import sqlite3
+
+    path = _opencode_database_path()
+    if not path.is_file():
+        return set()
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+    except (sqlite3.Error, ValueError):
+        return set()
+    try:
+        rows = connection.execute(
+            "SELECT DISTINCT integration_id FROM credential WHERE integration_id IS NOT NULL"
+        )
+        return {str(row[0]) for row in rows if str(row[0] or "").strip()}
+    except sqlite3.Error:
+        return set()
+    finally:
+        connection.close()
 
 
 def _probe_backend(
@@ -6282,33 +6321,6 @@ _opencode_catalog_cache: dict[str, dict] = {}
 # order a person would expect rather than the order they were discovered in.
 _OPENCODE_EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "max", "thinking")
 
-# What BlindPilot's provider-neutral permission modes mean to opencode. A rule
-# set is applied in order, so the wildcard comes first and the exceptions
-# follow, which is the shape opencode's own agents use. "default" is absent on
-# purpose: it means "whatever opencode itself is configured to do", so no rule
-# set is sent at all.
-_OPENCODE_PERMISSIONS: dict[str, list[dict[str, str]]] = {
-    "acceptEdits": [
-        {"permission": "*", "pattern": "*", "action": "allow"},
-        {"permission": "bash", "pattern": "*", "action": "ask"},
-        {"permission": "external_directory", "pattern": "*", "action": "ask"},
-        {"permission": "doom_loop", "pattern": "*", "action": "ask"},
-    ],
-    "plan": [
-        {"permission": "*", "pattern": "*", "action": "allow"},
-        {"permission": "edit", "pattern": "*", "action": "deny"},
-        {"permission": "bash", "pattern": "*", "action": "ask"},
-        {"permission": "external_directory", "pattern": "*", "action": "deny"},
-    ],
-    "auto": [
-        {"permission": "*", "pattern": "*", "action": "allow"},
-        {"permission": "external_directory", "pattern": "*", "action": "ask"},
-    ],
-    "bypassPermissions": [
-        {"permission": "*", "pattern": "*", "action": "allow"},
-    ],
-}
-
 
 def _opencode_data_dir() -> Path:
     """Where opencode keeps its database and credentials, on every platform."""
@@ -6318,6 +6330,14 @@ def _opencode_data_dir() -> Path:
     base = os.environ.get("XDG_DATA_HOME")
     root = Path(base) if base else Path.home() / ".local" / "share"
     return root / "opencode"
+
+
+def _opencode_database_path() -> Path:
+    """opencode's database: ``opencode.db``, or what OPENCODE_DB names instead."""
+    named = os.environ.get("OPENCODE_DB", "").strip()
+    if named and named != ":memory:":
+        return _opencode_data_dir() / named
+    return _opencode_data_dir() / "opencode.db"
 
 
 def _free_port() -> int:
@@ -6338,8 +6358,13 @@ def _opencode_server_binary(binary: str) -> str:
     """
     if platform.system() != "Windows" or Path(binary).suffix.casefold() == ".exe":
         return binary
-    candidate = Path(binary).parent / "node_modules" / "opencode-ai" / "bin" / "opencode.exe"
-    return str(candidate) if candidate.is_file() else binary
+    # @opencode/cli's bin is bin/opencode.exe, hard-linked by its postinstall
+    # from the platform package. Running that exe directly is what lets the
+    # tree kill own the server; the .cmd shim is only the fallback.
+    native = Path(binary).parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    if os.path.isfile(native):
+        return str(native)
+    return binary
 
 
 def opencode_error_text(error: object, fallback: str) -> str:
@@ -6376,11 +6401,12 @@ _OPENCODE_VERSIONS: dict[tuple[str, int, int], int] = {}
 
 
 def opencode_major_version(binary: str) -> int:
-    """1 or 2 for the opencode at this path; 1 when it cannot be told.
+    """The major version for the opencode at this path; 1 when it cannot be told.
 
     Runs ``opencode --version``, so it starts a process: call it from a worker
     thread only, never from a window callback. An answer that cannot be read
-    counts as opencode 1, which is the path BlindPilot has always taken.
+    counts as 1, so a binary that cannot even name its version is refused
+    with the version 1 upgrade message rather than started blind.
     """
     try:
         stat = os.stat(binary)
@@ -6410,51 +6436,167 @@ def opencode_major_version(binary: str) -> int:
     return major
 
 
-def _opencode_database_tables() -> set[str]:
-    """The table names in opencode's database, read without changing it.
+def _opencode_database_state() -> tuple[set[str], Optional[str]]:
+    """The table names in opencode's database, and an unreadable error if any.
 
     Only ``sqlite_master`` is read, through a read-only connection, so a
-    database a running opencode holds is never written to from here. A
-    missing or unreadable database answers with no tables.
+    database a running opencode holds is never written to from here. A missing
+    database answers with no tables and no error, which is a fresh start. A
+    file that exists but cannot be read as a database answers with the error,
+    so the caller can refuse rather than launch opencode 2 into it blind.
     """
     import sqlite3
 
-    path = _opencode_data_dir() / "opencode.db"
+    path = _opencode_database_path()
     if not path.is_file():
-        return set()
+        return set(), None
     try:
         connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
-    except (sqlite3.Error, ValueError):
-        return set()
+    except (sqlite3.Error, ValueError) as exc:
+        return set(), str(exc)
     try:
         rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-        return {str(row[0]) for row in rows}
-    except sqlite3.Error:
-        return set()
+        return {str(row[0]) for row in rows}, None
+    except sqlite3.Error as exc:
+        return set(), str(exc)
     finally:
         connection.close()
 
 
-class OpencodeServer:
-    """The one ``opencode serve`` process BlindPilot talks to.
+def _backup_opencode_database() -> Path:
+    """Copy opencode's database beside itself, never overwriting a backup.
 
-    ``api`` is 1 for opencode 1 and 2 for opencode 2, whose routes, envelopes
-    and events differ; callers branch on it, and opencode 1 keeps the path it
-    has always had.
+    The copy goes through SQLite's backup API from a read-only connection, so
+    it is one consistent snapshot: the ``-wal`` and ``-shm`` side files are
+    neither copied nor needed, because their committed content is part of the
+    backup. The first backup is ``opencode.db.pre-v2-backup``; later ones add
+    a timestamp, and then a counter, rather than replacing an earlier backup.
+    """
+    import sqlite3
+    from datetime import datetime
+
+    source = _opencode_database_path()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    candidates = [source.with_name(f"{source.name}.pre-v2-backup")]
+    candidates.append(source.with_name(f"{source.name}.pre-v2-backup-{stamp}"))
+    counter = 2
+    while True:
+        destination = next((c for c in candidates if not c.exists()), None)
+        if destination is None:
+            extra = source.with_name(f"{source.name}.pre-v2-backup-{stamp}-{counter}")
+            candidates.append(extra)
+            counter += 1
+            continue
+        break
+    try:
+        source_connection = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, timeout=5)
+    except (sqlite3.Error, ValueError) as exc:
+        raise OSError(f"could not open the database to back it up: {exc}") from exc
+    destination_connection = None
+    try:
+        destination_connection = sqlite3.connect(str(destination))
+        source_connection.backup(destination_connection)
+    except sqlite3.Error as exc:
+        if destination_connection is not None:
+            destination_connection.close()
+            destination_connection = None
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise OSError(f"could not back up the database: {exc}") from exc
+    finally:
+        source_connection.close()
+        if destination_connection is not None:
+            destination_connection.close()
+    return destination
+
+
+def _guard_opencode_database() -> Optional[Path]:
+    """Back up a version 1 database before opencode 2 upgrades it in place.
+
+    Returns the backup path made, or None when no backup was needed: no
+    database yet, an empty one, or one opencode 2 has already upgraded. A
+    database that exists but cannot be read is refused outright, with nothing
+    deleted, because launching into it blind could upgrade a file whose shape
+    nobody has seen.
+    """
+    path = _opencode_database_path()
+    tables, error = _opencode_database_state()
+    if error is not None:
+        raise OSError(
+            "BlindPilot could not read your opencode database at "
+            f"{path}, so it will not start opencode 2 against it. "
+            f"opencode said the file could not be read as a database: {error}. "
+            "Nothing has been changed or deleted. Close opencode everywhere, "
+            "then check that file, or move it aside yourself and start again "
+            "so opencode 2 creates a fresh database."
+        )
+    if not opencode2.database_needs_upgrade(tables):
+        return None
+    try:
+        return _backup_opencode_database()
+    except OSError as exc:
+        raise OSError(
+            "BlindPilot found an opencode database that opencode 2 is about "
+            "to upgrade, but it could not back it up first, so it will not "
+            f"start opencode 2. {exc} Free space beside the database, or back "
+            f"it up yourself, then try again. The database is at {path}."
+        ) from exc
+
+
+def _is_managed_opencode(binary: str) -> bool:
+    """Whether this binary is the copy BlindPilot installed into its own prefix."""
+    try:
+        managed = blindpilot_data_dir() / "npm"
+        managed_bin = managed if platform.system() == "Windows" else managed / "bin"
+        return Path(binary).absolute().is_relative_to(managed_bin.absolute())
+    except (OSError, ValueError):
+        return False
+
+
+def _opencode_v1_message(binary: str) -> str:
+    """What to say when the opencode found is version 1 and v2 is the only path."""
+    if _is_managed_opencode(binary):
+        return (
+            "BlindPilot found opencode version 1, and it is BlindPilot's own "
+            "managed copy. BlindPilot now uses opencode 2 only, so it will not "
+            "start version 1. Use BlindPilot's Install or Update for opencode, "
+            "and it will replace the managed copy with opencode 2 from the "
+            "@opencode/cli package, removing the old opencode-ai package. Or "
+            "upgrade it yourself in a terminal with: opencode upgrade --major"
+        )
+    return (
+        f"BlindPilot found opencode version 1 at {binary}. BlindPilot now "
+        "uses opencode 2 only, so it will not start version 1. Upgrade it in "
+        "a terminal with: opencode upgrade --major. Or use BlindPilot's "
+        "Install or Update for opencode, which installs opencode 2 from the "
+        "@opencode/cli package."
+    )
+
+
+# How long a starting opencode 2 is given to load its provider catalog.
+_OPENCODE2_CATALOG_WAIT = 10.0
+
+
+class OpencodeServer:
+    """The one ``opencode serve`` process BlindPilot talks to, opencode 2 only.
+
+    ``api`` is kept as 2 so older test stand-ins and callers that read it keep
+    working; there is no version 1 server left to branch on.
     """
 
-    def __init__(self, binary: str, api: int = 1) -> None:
+    def __init__(self, binary: str, api: int = 2) -> None:
         import base64
         import secrets
         from collections import deque
 
-        self.api = api
+        self.api = 2
         password = secrets.token_urlsafe(24)
         env = subprocess_env(binary)
         env["OPENCODE_SERVER_PASSWORD"] = password
-        if api >= 2:
-            # opencode 2's own name for it; the old one is still read too.
-            env["OPENCODE_PASSWORD"] = password
+        # opencode 2's own name for it; the old one is still read too.
+        env["OPENCODE_PASSWORD"] = password
         self._log: "deque[str]" = deque(maxlen=50)
         self._url = ""
         self._auth = "Basic " + base64.b64encode(f"opencode:{password}".encode("utf-8")).decode(
@@ -6488,15 +6630,15 @@ class OpencodeServer:
                 **process_utils.no_window_kwargs(),
             )
             threading.Thread(target=self._pump, daemon=True).start()
-            if api >= 2:
-                self._wait_for_api(f"http://127.0.0.1:{port}", 60)
-            else:
-                self._listening.wait(60)
+            self._wait_for_api(f"http://127.0.0.1:{port}", 60)
             if self._url:
                 break
             self.stop()
         if not self._url:
-            detail = "\n".join(list(self._log)[-5:]).strip()
+            # opencode 2 dies with a stack trace whose last lines are frames;
+            # the line that says what went wrong comes before them.
+            said = [line for line in self._log if not line.strip().startswith("at ")]
+            detail = "\n".join(said[-5:]).strip()
             # This text is shown in a dialog and written to the log. opencode
             # has no reason to print the password it was started with, but if
             # some version ever does, it stops here.
@@ -6531,14 +6673,14 @@ class OpencodeServer:
         import urllib.request
 
         deadline = time.monotonic() + limit
-        while time.monotonic() < deadline and self._proc.poll() is None:
+        while time.monotonic() < deadline and self._proc.poll() is None and not self._url:
             request = urllib.request.Request(url + "/api/info", method="GET")
             request.add_header("Authorization", self._auth)
             try:
                 with urllib.request.urlopen(request, timeout=2) as response:
                     response.read()
                 self._url = url
-                return
+                break
             except urllib.error.HTTPError:
                 # Answering at all, even with an error, means it is listening;
                 # the error itself is the next request's to report.
@@ -6546,6 +6688,33 @@ class OpencodeServer:
                 return
             except (OSError, ValueError):
                 time.sleep(0.25)
+        if self._url:
+            self._wait_for_catalog(_OPENCODE2_CATALOG_WAIT)
+
+    def _wait_for_catalog(self, limit: float) -> None:
+        """Wait, briefly, for opencode 2 to load its list of providers.
+
+        opencode 2 answers ``/api/info`` before it has read its provider
+        catalog, and until then lists no providers and no models at all; read
+        in that moment, the model picker says nothing is connected. The
+        catalog is in within about a second. Offline it may never come, so
+        the wait is bounded and the server is used as it is.
+
+        Providers are listed a moment before their models, and with nothing
+        connected and opencode's free models turned off there may be no
+        models at all; so once the providers are in, the models are given a
+        short grace rather than the whole wait.
+        """
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline and self._proc.poll() is None:
+            try:
+                if opencode2.data(self.request("GET", "/api/model", timeout=5)):
+                    return
+                if opencode2.data(self.request("GET", "/api/integration", timeout=5)):
+                    deadline = min(deadline, time.monotonic() + 2)
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.25)
 
     @property
     def base_url(self) -> str:
@@ -6621,24 +6790,49 @@ def opencode_server() -> OpencodeServer:
         binary = find_backend_cli(BACKEND_OPENCODE)
         if not binary:
             _opencode_server_path = ""
-            raise OSError("opencode is not installed. Run: npm install -g opencode-ai")
+            raise OSError("opencode is not installed. Run: npm install -g @opencode/cli")
         _opencode_server_path = _opencode_server_binary(binary)
         _opencode_server = _start_opencode_server(binary, _opencode_server_path)
         return _opencode_server
 
 
+def opencode2_load_location(server: OpencodeServer, cwd: Optional[str]) -> None:
+    """Have opencode 2 load a folder before anything is read about it.
+
+    opencode 2 loads each folder's agents, providers and models the first
+    time it is asked about that folder, and answers that first question
+    before loading has finished: with an empty list. ``GET /api/location``
+    answers only once the folder is loaded, so asking it first is what makes
+    the questions after it get real answers.
+    """
+    server.request("GET", "/api/location", params=opencode2.location(cwd), timeout=60)
+
+
 def _start_opencode_server(binary: str, launch: str) -> OpencodeServer:
-    """Start the server for whichever opencode ``binary`` is.
+    """Start the opencode 2 server, refusing version 1 and guarding the database.
 
     ``launch`` is what is actually run, which on Windows can be the native
-    executable behind an npm shim; the version is asked of ``binary``.
+    executable behind an npm shim. The version is asked of that same
+    executable: it is the one whose API is about to be spoken to, and a
+    ``.cmd`` wrapper is not something to start without a shell. A version 1
+    binary is never started, because BlindPilot speaks only opencode 2's API.
+    Before the first launch against a version 1 database, that database is
+    backed up beside itself, because opencode 2 then upgrades it in place.
+    If the server then fails to start, the error names the backup.
     """
-    api = opencode_major_version(binary)
-    if api >= 2 and opencode2.database_needs_upgrade(_opencode_database_tables()):
-        # Never upgrade somebody's opencode 1 conversations as a side effect
-        # of opening a tab: opencode 1 cannot read them afterwards.
-        raise OSError(opencode2.UPGRADE_REFUSED)
-    return OpencodeServer(launch, api)
+    if opencode_major_version(launch) < 2:
+        raise OSError(_opencode_v1_message(binary))
+    backup = _guard_opencode_database()
+    try:
+        return OpencodeServer(launch, 2)
+    except OSError as exc:
+        if backup is not None:
+            raise OSError(
+                f"{exc} BlindPilot backed up your opencode database before "
+                f"starting opencode 2. The backup is at {backup}. Your "
+                "database has not been deleted."
+            ) from exc
+        raise
 
 
 def stop_opencode_server() -> None:
@@ -6668,50 +6862,21 @@ def _opencode_catalog(cwd: Optional[str] = None, refresh: bool = False) -> dict:
     if cached is not None and not refresh:
         return cached
     server = opencode_server()
-    if getattr(server, "api", 1) >= 2:
-        where = opencode2.location(cwd)
-        catalog = opencode2.catalog(
-            server.request("GET", "/api/provider", params=where, timeout=60),
-            server.request("GET", "/api/model", params=where, timeout=60),
-            server.request("GET", "/api/model/default", params=where, timeout=60),
-            server.request("GET", "/api/command", params=where, timeout=60),
-        )
+    where = opencode2.location(cwd)
+    opencode2_load_location(server, cwd)
+    catalog = opencode2.catalog(
+        server.request("GET", "/api/provider", params=where, timeout=60),
+        server.request("GET", "/api/model", params=where, timeout=60),
+        server.request("GET", "/api/model/default", params=where, timeout=60),
+        server.request("GET", "/api/command", params=where, timeout=60),
+    )
+    if catalog["providers"]:
+        # An empty list is kept only for this answer: opencode 2 lists
+        # nothing until its catalog has loaded, and remembering that
+        # would say "nothing connected" until BlindPilot restarts.
         with _OPENCODE_CATALOG_LOCK:
             _opencode_catalog_cache[key] = catalog
-        return catalog
-    params = {"directory": cwd} if cwd else None
-    providers = server.request("GET", "/config/providers", params=params, timeout=60)
-    config = server.request("GET", "/config", params=params, timeout=60)
-    commands = server.request("GET", "/command", params=params, timeout=60)
-    providers = providers if isinstance(providers, dict) else {}
-    config = config if isinstance(config, dict) else {}
-    catalog = {
-        "providers": providers.get("providers") or [],
-        "default": providers.get("default") or {},
-        "model": config.get("model") or "",
-        "commands": _opencode_command_list(commands),
-    }
-    with _OPENCODE_CATALOG_LOCK:
-        _opencode_catalog_cache[key] = catalog
     return catalog
-
-
-def _opencode_command_list(payload: object) -> list[tuple[str, str]]:
-    """opencode's slash commands, as (name, description).
-
-    Only the commands proper: opencode lists installed skills here as well, and
-    a picker a person arrows through is worth keeping to the length of what
-    they typed a slash to find.
-    """
-    commands: list[tuple[str, str]] = []
-    for entry in payload if isinstance(payload, list) else []:
-        if not isinstance(entry, dict) or entry.get("source") != "command":
-            continue
-        name = str(entry.get("name") or "")
-        if name:
-            commands.append((name, str(entry.get("description") or "")))
-    commands.sort()
-    return commands
 
 
 def opencode_commands(cwd: Optional[str] = None) -> list[tuple[str, str]]:
@@ -6730,7 +6895,15 @@ def opencode_commands(cwd: Optional[str] = None) -> list[tuple[str, str]]:
 def _opencode_models_from_cli() -> list[str]:
     """The catalog as the CLI prints it, for when the server will not start."""
     binary = find_backend_cli(BACKEND_OPENCODE)
-    if not binary:
+    if not binary or opencode_major_version(binary) < 2:
+        # A version 1 binary is never run into a version 2 flow; asking its
+        # version is the only question BlindPilot puts to it.
+        return []
+    try:
+        # Listing models opens the same database, so it gets the same backup
+        # before opencode 2 upgrades it that starting the server gets.
+        _guard_opencode_database()
+    except OSError:
         return []
     try:
         result = subprocess.run(
@@ -6855,33 +7028,12 @@ def opencode_providers() -> tuple[list[tuple[str, str]], set[str], str]:
     """
     try:
         server = opencode_server()
-        if getattr(server, "api", 1) >= 2:
-            listed, linked = opencode2.providers(
-                server.request("GET", "/api/integration", timeout=60)
-            )
-            return listed, linked, "" if listed else "opencode listed no providers."
-        payload = server.request("GET", "/provider", timeout=60)
+        listed, linked = opencode2.providers(server.request("GET", "/api/integration", timeout=60))
+        return listed, linked, "" if listed else "opencode listed no providers."
     except (OSError, ValueError) as exc:
         error = opencode_error_text(exc, "Could not read opencode's provider list.")
         _log_opencode_failure("could not read opencode's provider list", error)
         return [], set(), _opencode_providers_failure(error)
-    if not isinstance(payload, dict):
-        return [], set(), "opencode returned no provider list."
-    connected = {str(name) for name in (payload.get("connected") or [])}
-    everything: list[tuple[str, str]] = []
-    for provider in payload.get("all") or []:
-        if not isinstance(provider, dict):
-            continue
-        provider_id = str(provider.get("id") or "")
-        if provider_id:
-            everything.append((provider_id, str(provider.get("name") or provider_id)))
-    everything.sort(key=lambda item: (item[0] not in connected, item[1].casefold()))
-    return everything, connected, ""
-
-
-# What opencode 1.x says when opencode 2 has already upgraded the database
-# both of them keep in the same place (opencode issues #53221, #63044).
-_OPENCODE_NEWER_DATABASE = "database is not empty and has no session table"
 
 
 def _log_opencode_failure(what: str, error: str) -> None:
@@ -6889,9 +7041,7 @@ def _log_opencode_failure(what: str, error: str) -> None:
 
     The dialog that shows the error is closed long before anybody asks for a
     bug report, so without this the exact text is gone. The resolved path is
-    logged as well as the launcher because it names the package behind a
-    shim: ``opencode-ai`` is opencode 1, and opencode 1 meeting a database
-    opencode 2 has upgraded is a known way for the server not to start.
+    logged as well as the launcher because it names the package behind a shim.
     """
     path = _opencode_server_path
     try:
@@ -6912,20 +7062,10 @@ def _log_opencode_failure(what: str, error: str) -> None:
 
 def _opencode_providers_failure(error: str) -> str:
     """The dialog's explanation of an empty list, with opencode's words kept."""
-    message = (
+    return (
         "The provider list is empty because opencode did not start or did not answer. "
-        f"opencode said: {error}"
+        f"opencode said: {error}\n\nThe full error is in BlindPilot's log."
     )
-    if _OPENCODE_NEWER_DATABASE in error.casefold():
-        message += (
-            "\n\nThis usually means a newer opencode, such as opencode Desktop 2 or the "
-            "opencode 2 command line, has already upgraded the database opencode keeps "
-            "for your account, and the opencode BlindPilot started is an older version "
-            "that cannot read it. Do not delete that database: it is not damaged, and "
-            "it holds your opencode sessions. BlindPilot can use opencode 2 instead: "
-            "uninstall opencode-ai, then install it with: npm install -g @opencode/cli"
-        )
-    return message + "\n\nThe full error is in BlindPilot's log."
 
 
 def opencode_auth_methods(provider_id: str) -> list[dict]:
@@ -6936,18 +7076,12 @@ def opencode_auth_methods(provider_id: str) -> list[dict]:
     """
     try:
         server = opencode_server()
-        if getattr(server, "api", 1) >= 2:
-            offered = opencode2.auth_methods(
-                server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
-            )
-            return offered or [{"type": "api", "label": "Manually enter API key"}]
-        payload = server.request("GET", "/provider/auth", timeout=60)
+        offered = opencode2.auth_methods(
+            server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
+        )
+        return offered or [{"type": "api", "label": "Manually enter API key"}]
     except (OSError, ValueError):
-        payload = None
-    methods = payload.get(provider_id) if isinstance(payload, dict) else None
-    if isinstance(methods, list) and methods:
-        return [method for method in methods if isinstance(method, dict)]
-    return [{"type": "api", "label": "Manually enter API key"}]
+        return [{"type": "api", "label": "Manually enter API key"}]
 
 
 def _opencode_write(
@@ -6975,33 +7109,22 @@ def _path_part(value: str) -> str:
     return urllib.parse.quote(str(value), safe="")
 
 
-def _opencode_api(server: object) -> int:
-    return int(getattr(server, "api", 1) or 1)
-
-
 def opencode_connect_api_key(provider_id: str, key: str, metadata: Optional[dict] = None) -> str:
     """Store an API key for a provider. Returns "" on success, else the error."""
     try:
-        api = _opencode_api(opencode_server())
+        opencode_server()
     except OSError as exc:
         return opencode_error_text(exc, f"Could not connect {provider_id}.")
-    if api >= 2:
-        answers = {str(k): str(v) for k, v in (metadata or {}).items() if v}
-        body2: dict = {"key": key}
-        if answers:
-            body2["answer"] = answers
-        return _opencode_write(
-            "POST",
-            f"/api/integration/{_path_part(provider_id)}/connect/key",
-            body2,
-            60,
-            f"Could not connect {provider_id}.",
-        )
-    body: dict = {"type": "api", "key": key}
-    if metadata:
-        body["metadata"] = {str(k): str(v) for k, v in metadata.items() if v}
+    answers = {str(k): str(v) for k, v in (metadata or {}).items() if v}
+    body: dict = {"key": key}
+    if answers:
+        body["answer"] = answers
     return _opencode_write(
-        "PUT", f"/auth/{provider_id}", body, 60, f"Could not connect {provider_id}."
+        "POST",
+        f"/api/integration/{_path_part(provider_id)}/connect/key",
+        body,
+        60,
+        f"Could not connect {provider_id}.",
     )
 
 
@@ -7010,32 +7133,28 @@ def opencode_disconnect(provider_id: str) -> str:
     failure = f"Could not disconnect {provider_id}."
     try:
         server = opencode_server()
-        if _opencode_api(server) >= 2:
-            # Credentials are listed by integration; the list of stored
-            # secrets (GET /api/credential) carries the secrets themselves and
-            # is deliberately never read.
-            stored, environment = opencode2.credential_ids(
-                server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
-            )
-            if not stored:
-                if environment:
-                    return (
-                        f"{provider_id} is connected through {', '.join(environment)} in the "
-                        "environment, not a stored sign-in. Remove it there."
-                    )
-                return f"{provider_id} has no stored sign-in to remove."
-            for credential in stored:
-                error = _opencode_write(
-                    "DELETE", f"/api/credential/{_path_part(credential)}", None, 60, failure
+        # Credentials are listed by integration; the list of stored
+        # secrets (GET /api/credential) carries the secrets themselves and
+        # is deliberately never read.
+        stored, environment = opencode2.credential_ids(
+            server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
+        )
+        if not stored:
+            if environment:
+                return (
+                    f"{provider_id} is connected through {', '.join(environment)} in the "
+                    "environment, not a stored sign-in. Remove it there."
                 )
-                if error:
-                    return error
-            return ""
+            return f"{provider_id} has no stored sign-in to remove."
+        for credential in stored:
+            error = _opencode_write(
+                "DELETE", f"/api/credential/{_path_part(credential)}", None, 60, failure
+            )
+            if error:
+                return error
+        return ""
     except (OSError, ValueError) as exc:
         return opencode_error_text(exc, failure)
-    return _opencode_write(
-        "DELETE", f"/auth/{provider_id}", None, 60, f"Could not disconnect {provider_id}."
-    )
 
 
 def opencode_oauth_start(
@@ -7049,20 +7168,9 @@ def opencode_oauth_start(
     """
     try:
         server = opencode_server()
-        if _opencode_api(server) >= 2:
-            return _opencode2_oauth_start(server, provider_id, method, inputs)
+        return _opencode2_oauth_start(server, provider_id, method, inputs)
     except (OSError, ValueError) as exc:
         return {}, opencode_error_text(exc, f"Could not start sign-in for {provider_id}.")
-    body: dict = {"method": method}
-    if inputs:
-        body["inputs"] = {str(k): str(v) for k, v in inputs.items() if v}
-    try:
-        payload = opencode_server().request(
-            "POST", f"/provider/{provider_id}/oauth/authorize", body=body, timeout=120
-        )
-    except (OSError, ValueError) as exc:
-        return {}, opencode_error_text(exc, f"Could not start sign-in for {provider_id}.")
-    return (payload if isinstance(payload, dict) else {}), ""
 
 
 # The OAuth attempt opencode 2 started for each integration, kept between the
@@ -7131,20 +7239,9 @@ def opencode_oauth_finish(provider_id: str, method: int, code: str = "") -> str:
     """Complete a browser sign-in. Returns "" on success, else the error."""
     try:
         server = opencode_server()
-        if _opencode_api(server) >= 2:
-            return _opencode2_oauth_finish(server, provider_id, code)
+        return _opencode2_oauth_finish(server, provider_id, code)
     except OSError as exc:
         return opencode_error_text(exc, f"Could not finish signing in to {provider_id}.")
-    body: dict = {"method": method}
-    if code:
-        body["code"] = code
-    return _opencode_write(
-        "POST",
-        f"/provider/{provider_id}/oauth/callback",
-        body,
-        300,
-        f"Could not finish signing in to {provider_id}.",
-    )
 
 
 def _opencode_tool_label(name: str, arguments: object) -> str:
@@ -7167,50 +7264,13 @@ def _opencode_tool_label(name: str, arguments: object) -> str:
         "webfetch": "Fetching",
         "websearch": "Searching the web",
         "task": "Delegating",
+        # opencode 2's names for three of those.
+        "shell": "Running",
+        "subagent": "Delegating",
+        "patch": "Editing",
     }
     verb = verbs.get(name, f"Using {name}")
     return f"{verb}: {detail}" if detail else verb
-
-
-# An assistant message the provider refuses on replay poisons the whole
-# conversation: opencode rebuilds the request from its stored history every
-# step, so once one malformed message is in, every later turn fails with the
-# same 400 until the message is gone. DeepSeek-class providers report it as
-# "content or tool_calls must be set"; the paired complaint about tool results
-# left dangling is the same break in a different coat.
-_POISON_HISTORY_RE = re.compile(
-    r"Invalid assistant message|tool_calls['?]? must be followed by tool messages"
-    r"|missing in assistant tool call message|reasoning_content.*must be passed back",
-    re.IGNORECASE,
-)
-
-
-def _opencode_entry_info(entry: dict) -> dict:
-    """The `info` block of a history entry, or the entry itself.
-
-    opencode nests message metadata under `info` in some shapes and inlines it
-    in others. Written inline as a conditional this called `.get` twice, so the
-    guard tested one value and the code then used another - harmless in
-    practice, and exactly the shape that stops being harmless after an edit.
-    """
-    found = entry.get("info")
-    return found if isinstance(found, dict) else entry
-
-
-def _poison_history_error(text: str) -> bool:
-    """Whether a backend error says the stored history itself was refused."""
-    return bool(_POISON_HISTORY_RE.search(text or ""))
-
-
-def _opencode_questions(raw: object) -> tuple[questions.Question, ...]:
-    """Read a question.asked event into BlindPilot's own question shape.
-
-    opencode's own flags are `multiple` for more than one answer and `custom`
-    for a typed one. Only `multiple` is trusted as written: its tool tells the
-    model not to offer an "Other" of its own because the client adds one, so a
-    typed answer is offered whether or not `custom` was set.
-    """
-    return questions._questions(raw, multi_key="multiple")
 
 
 # Magic bytes to media types for attached pictures. The server has no upload
@@ -7231,7 +7291,7 @@ def _opencode_file_part(path: str) -> Optional[dict]:
     """One attached file as a prompt file part, or None to name it in text.
 
     Pictures travel as data: URLs with their media type (measured: a 1x1 PNG
-    round-tripped through prompt_async and was stored back with its filename),
+    round-tripped through a prompt and was stored back with its filename),
     and so does anything that reads as text; anything else -- an unreadable
     file, a picture past the cap, bytes no model would read -- is named by its
     path in the prompt text instead.

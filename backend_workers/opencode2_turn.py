@@ -9,8 +9,7 @@ arrive as forms. The shapes are the ones opencode 2.5.1's published OpenAPI
 document gives; ``opencode2`` holds the translation.
 
 This is a mixin so the worker class, its callbacks and its lifecycle stay the
-one ``OpencodeWorker``; which path a turn takes is decided by the version of
-the server it was given.
+one ``OpencodeWorker``.
 """
 
 from __future__ import annotations
@@ -19,6 +18,19 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import agent_backends as ab
 import opencode2
+
+
+# The events that end a run, one way or another.
+_ENDINGS = frozenset(
+    (
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+        "session.idle",
+        "session.compaction.ended",
+        "session.compaction.failed",
+    )
+)
 
 
 class Opencode2Turn:
@@ -52,6 +64,8 @@ class Opencode2Turn:
 
     _v2_tools: dict[str, str]
     _v2_running: bool
+    _v2_inbox: set[str]
+    _v2_declined: bool
 
     if TYPE_CHECKING:
         # Provided by _TurnWorker and OpencodeWorker. Declared only for the
@@ -121,6 +135,7 @@ class Opencode2Turn:
         thing. Each request is answered by mode as it arrives instead.
         """
         server = self._server
+        ab.opencode2_load_location(server, self._cwd)
         plan = self._permission_mode == "plan"
         if plan and "plan" not in self._v2_agents():
             raise OSError(
@@ -255,8 +270,8 @@ class Opencode2Turn:
                 if self._v2_event(kind, body):
                     return
         except Exception as exc:
-            # Deliberately broad, as in the opencode 1 reader: Stop closes the
-            # connection from another thread mid-read.
+            # Deliberately broad: Stop closes the connection from another
+            # thread mid-read.
             if not self._cancelled:
                 self._fail(ab.opencode_error_text(exc, "opencode's event stream ended"))
             return
@@ -277,8 +292,21 @@ class Opencode2Turn:
             return False
         if not session or session != self._session_id:
             return False
-        if kind == "session.execution.started":
+        if kind in _ENDINGS and not self._v2_running:
+            # The stream is subscribed to before anything is sent, so the end
+            # of the run before this one can still be on it: a Stop that has
+            # only just been acted on ends the last run after the next one
+            # was asked for. Only a run seen starting here is this turn's.
+            return False
+        if kind in ("session.execution.started", "session.compaction.started"):
             self._v2_running = True
+        elif kind == "session.inbox.enqueued":
+            self._v2_inbox.add(str(body.get("inboxID") or ""))
+        elif kind == "session.inbox.delivered":
+            # Sent into a run already going, the message starts no run of its
+            # own; its delivery is what says this turn is under way.
+            if str(body.get("inboxID") or "") in self._v2_inbox:
+                self._v2_running = True
         elif kind == "session.text.ended":
             text = str(body.get("text") or "").strip()
             key = f"text:{body.get('assistantMessageID')}:{body.get('ordinal')}"
@@ -316,19 +344,35 @@ class Opencode2Turn:
         elif kind == "session.compaction.ended" and self._compact:
             self._finish()
             return True
-        elif kind == "session.execution.succeeded" or (kind == "session.idle" and self._v2_running):
+        elif kind in ("session.execution.succeeded", "session.idle"):
+            if any(status == ab.SUBAGENT_RUNNING for status in self._children.values()):
+                # opencode 2's subagents work in the background: the run that
+                # started one can end first, and the subagent's result then
+                # starts another run of this conversation to report it. The
+                # turn is that whole exchange, so it waits for that run.
+                self._v2_running = False
+                return False
             self._finish()
             return True
         elif kind == "session.execution.failed":
-            self._fail(opencode2.error_text(body.get("error"), "opencode reported an error"))
+            self._fail(opencode2.execution_error(body.get("error")))
             return True
         elif kind == "session.execution.interrupted":
             reason = str(body.get("reason") or "")
             if reason == "superseded":
                 # A steering message restarted the run; the turn goes on.
                 return False
-            if not self._cancelled:
-                self._fail(f"opencode stopped the turn ({reason or 'interrupted'})")
+            if self._cancelled:
+                return True
+            if reason == "user" and self._v2_declined:
+                # Declining a permission or a question is, to opencode 2, the
+                # person stopping the run: it ends the turn there rather than
+                # carrying on without. That is the answer it was given, not a
+                # failure, and the decline itself was already spoken.
+                self._on_activity("notice", "opencode ended the turn there.")
+                self._finish()
+                return True
+            self._fail(f"opencode stopped the turn ({reason or 'interrupted'})")
             return True
         return False
 
@@ -402,6 +446,7 @@ class Opencode2Turn:
             "a permission request",
         )
         if answered and reply == "reject":
+            self._v2_declined = True
             self._on_activity(
                 "tool",
                 f"Declined {action or 'a request'} — the permission mode does not allow it",
@@ -418,7 +463,8 @@ class Opencode2Turn:
         if asked:
             self._on_activity("tool", ab.questions.question_summary(asked, answers))
         if answers is None:
-            self._v2_send("DELETE", path, None, "a question")
+            if self._v2_send("DELETE", path, None, "a question"):
+                self._v2_declined = True
             return
         self._v2_send(
             "POST", f"{path}/reply", {"answer": opencode2.form_answer(form, answers)}, "a question"

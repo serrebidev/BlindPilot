@@ -10,8 +10,8 @@ wrapped as ``{"location": ..., "data": ...}``, the working directory is the
 Everything here is a pure function over the JSON the server's published
 OpenAPI document (version 2.5.1) describes, so it can be tested without an
 opencode installed. Nothing here starts a process or opens a connection; that
-stays in ``agent_backends`` and the worker, next to the opencode 1 code it
-sits beside. opencode 1 keeps its own path untouched.
+stays in ``agent_backends`` and the worker. BlindPilot speaks only this API:
+a version 1 binary is refused before it is ever started.
 """
 
 from __future__ import annotations
@@ -47,17 +47,6 @@ def database_needs_upgrade(tables: set[str]) -> bool:
     change the file in a way opencode 1 cannot undo.
     """
     return V1_SESSION_TABLE in tables and V2_SESSION_TABLE not in tables
-
-
-UPGRADE_REFUSED = (
-    "BlindPilot found opencode 2, but your opencode database has not been upgraded "
-    "for it yet. Starting opencode 2 upgrades that database in place, and after that "
-    "opencode 1 can no longer open it, so BlindPilot will not do it for you. "
-    "To use opencode 2, open it once yourself in a terminal (run opencode) so it "
-    "upgrades the database, then try again. Back up the opencode folder first if you "
-    "may want opencode 1 again. To stay on opencode 1, reinstall it with: "
-    "npm install -g opencode-ai"
-)
 
 
 def location(cwd: Optional[str]) -> Optional[dict]:
@@ -331,6 +320,22 @@ def error_text(error: object, fallback: str) -> str:
         if kind:
             return kind
     return fallback
+
+
+def execution_error(error: object) -> str:
+    """Why a run failed, with what to do about it where that is known.
+
+    ``provider.no-route`` is what opencode 2 answers when the model's
+    provider is not signed in (or the model does not exist): its message
+    names the model but not the way out.
+    """
+    message = error_text(error, "opencode reported an error")
+    if isinstance(error, dict) and error.get("type") == "provider.no-route":
+        message = (
+            f"{message.rstrip('.')}. Type /connect to sign in to its provider, "
+            "or choose another model."
+        )
+    return message
 
 
 def tool_output(content: object) -> str:

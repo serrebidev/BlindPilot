@@ -313,6 +313,53 @@ def _npm_update_argv(backend: str) -> Optional[List[str]]:
     return _npm_install_argv(backend, latest=True)
 
 
+def _npm_uninstall_argv(package: str) -> Optional[List[str]]:
+    """The npm command that removes one package from the managed prefix."""
+    npm = _find_npm()
+    if not npm:
+        return None
+    return [
+        npm,
+        "uninstall",
+        "--global",
+        "--prefix",
+        str(_managed_npm_prefix()),
+        package,
+    ]
+
+
+def _managed_opencode_v1_present() -> bool:
+    """Whether the managed prefix still holds the old opencode-ai package."""
+    prefix = _managed_npm_prefix()
+    return (prefix / "lib" / "node_modules" / "opencode-ai").is_dir() or (
+        prefix / "node_modules" / "opencode-ai"
+    ).is_dir()
+
+
+def _remove_managed_opencode_v1(log: Callable[[str], None]) -> bool:
+    """Remove managed opencode-ai so @opencode/cli can own the bin directory.
+
+    Both packages install a command called ``opencode``, so leaving the old
+    package in the managed prefix would keep two packages owning one launcher.
+    Only the managed prefix is touched. Returns True when no managed
+    opencode-ai package remains afterwards.
+    """
+    if not _managed_opencode_v1_present():
+        return True
+    argv = _npm_uninstall_argv("opencode-ai")
+    if argv is None:
+        log("npm could not be found, so the old managed opencode-ai package cannot be removed.")
+        return False
+    log("Removing the old managed opencode-ai package so opencode 2 can take its place...")
+    rc = _run_logged_process(argv, log, env=_npm_environment(argv[0]))
+    if rc is None:
+        return False
+    if _managed_opencode_v1_present():
+        log("The old managed opencode-ai package is still there after the removal attempt.")
+        return False
+    return True
+
+
 def _managed_backend_binary(backend: str) -> Optional[str]:
     executable = BACKENDS[normalize_backend(backend)].executable
     suffixes = (".exe", ".cmd", ".ps1", "") if platform.system() == "Windows" else ("",)
