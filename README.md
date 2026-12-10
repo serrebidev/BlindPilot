@@ -194,7 +194,7 @@ These work in Codex sessions. Type them in the prompt, or pick them from Slash C
 - **`/mcp`**, **`/plugins`**, **`/apps`**, **`/hooks`**, and **`/import`** open the corresponding Codex lists. These are also under Conversation, Find and Browse, Codex Tools. From Apps, choose an app to insert its mention in the draft.
 - **`/plan [task]`** uses Codex Plan mode. When Codex proposes a plan, BlindPilot asks whether to implement it or keep planning. **`/permissions profile [name]`** lists or selects named permission profiles. **`/approve`** lets you approve one retry of a step Codex's automatic review denied.
 - **`/undo`** takes back a selected message and all later messages. It leaves file changes in place. **`/archive`**, **`/unarchive`**, **`/delete`**, and **`/rename [name]`** manage Codex conversations. **`/app`** opens the conversation in the Codex app.
-- **`/cd <folder>`** changes the working folder. **`/pwd`** and **`/cwd`** say which folder is in use. Start your message with **`!`** to run a shell command directly outside Codex's sandbox.
+- **`/cd <folder>`** changes the working folder. **`/pwd`** and **`/cwd`** say which folder is in use. **`/add-dir <folder>`** lets Codex also write in another folder from the next message, whenever its sandbox lets it write; bare **`/add-dir`** lists them. Start your message with **`!`** to run a shell command directly outside Codex's sandbox.
 - **`/warnings`** reads recent Codex notices for this tab. **`/debug-config`** shows which keys come from each config layer. **`/experimental`**, **`/memories`**, **`/skills`**, and **`/search`** manage Codex features, memories, skills, and web search. **`/usage daily`**, **`/usage weekly`**, and **`/usage cumulative`** report token use.
 - **`/feedback`** opens a form for sending feedback to OpenAI. **`/logout`** signs out. On Windows, **`/setup-default-sandbox`** checks the sandbox and offers to set it up.
 
@@ -301,7 +301,7 @@ Chat requests retry transient connection or service failures at most twice, with
 
 Chat talks to an AI service directly. No agent, and it can't touch your files.
 
-Set the Mode box to Chat, add an account and key under Chat, Accounts, then Chat, Refresh models, and pick one. Supported providers are OpenRouter, OpenAI, ChatGPT plan (sign in with your ChatGPT account instead of an API key), Claude, Gemini, Z.AI, Moonshot AI, Kimi, DeepSeek, Demon Route, Command Code, OpenCode Go, Ollama (local), and any OpenAI-compatible endpoint. Keys are kept in your system's password store, not a text file.
+Set the Mode box to Chat, add an account and key under Chat, Accounts, then Chat, Refresh models, and pick one. Supported providers are OpenRouter, OpenAI, ChatGPT plan (sign in with your ChatGPT account instead of an API key), Claude, Gemini, Z.AI, Moonshot AI, Kimi, DeepSeek, Demon Route, Venice AI, Command Code, OpenCode Go, Ollama (local), and any OpenAI-compatible endpoint. Keys are kept in your system's password store, not a text file.
 
 Profiles hold a system prompt, a default account and model, temperature, token limit, and whether to stream. You can attach pictures, PDFs, and text files. OpenRouter accounts also get web search, image generation and its other server tools, plus thinking controls. Those tools run on OpenRouter's servers, not your computer.
 

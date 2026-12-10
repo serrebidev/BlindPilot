@@ -1,3 +1,13 @@
+# BlindPilot 0.71.0
+
+**Codex can write in more than one folder.** Type `/add-dir` and a folder in a Codex tab, and Codex may also write there from your next message, beside the tab's own folder. Typing `/add-dir` alone lists the folders you added. It works whenever Codex's sandbox lets it write, so not in Plan mode or under a named permission profile. Command Code's `/add-dir` works as before.
+
+**Venice AI in Chat.** Venice AI is a built-in Chat provider. Choose it under Chat, Accounts and enter your Venice API key; there is no address to type.
+
+**VoiceOver can read the status bar.** On the Mac, wx draws the status bar itself, so VoiceOver could not find it. It now holds a text VoiceOver reads at the bottom of the window (VO+End). F6 still speaks it on every platform.
+
+**Honest gaps.** The status bar change has not yet been heard with VoiceOver, and `/add-dir` for Codex and Venice AI were tested with stand-ins, not a live Codex turn or a Venice key. Please tell us what you hear.
+
 # BlindPilot 0.70.0
 
 **opencode works again, and it is opencode 2.** opencode replaced version 1 with version 2 and stopped shipping version 1, and the two do not share a database or a server language, so an opencode that had been upgraded showed BlindPilot an empty provider list. BlindPilot now speaks opencode 2, tested against a real opencode 2.5.1 server: providers and models, sign-in, sessions, streaming replies, tools, permissions, questions, slash commands, Stop, steering, compaction, plan mode, subagents, and your session history. Version 1 support is removed, because upstream superseded it. (GitHub #158, Forgejo #26.)

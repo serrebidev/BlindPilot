@@ -441,7 +441,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.70.0"
+APP_VERSION = "0.71.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1243,6 +1243,10 @@ _CODEX_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/undo", "Take back a message and everything after it in this conversation [BlindPilot]"),
     ("/approve", "Allow one retry of a step Codex's automatic review denied [BlindPilot]"),
     ("/cd [folder]", "Work in another folder from the next message [BlindPilot]"),
+    (
+        "/add-dir [folder]",
+        "Let Codex also write in another folder; bare command lists them [BlindPilot]",
+    ),
     ("![command]", "Run a command yourself and show its output to Codex [BlindPilot]"),
     ("/permissions", "Show the permission mode [BlindPilot]"),
     ("/permissions profile [name]", "Use a named Codex permission profile; off stops [BlindPilot]"),
@@ -8108,7 +8112,7 @@ class SessionPanel(wx.Panel):
         self._pending_messages: list[tuple[str, list[str], str]] = []
         self._queue_paused = False
         self._steering_context = ""
-        self._commandcode_dirs: tuple[str, ...] = ()
+        self._additional_dirs: tuple[str, ...] = ()
         # One Hermes connection per tab, reused by each turn of this
         # conversation. Created on first use rather than here, so a machine
         # without Hermes never imports its adapter -- the same reason
@@ -10868,6 +10872,8 @@ class SessionPanel(wx.Panel):
             if argument:
                 self.prompt.SetValue(argument)
                 return False
+        elif name == "/add-dir":
+            SessionPanel._add_directory(self, argument)
         elif name == "/rename":
             if not argument:
                 title = getattr(self, "tab_title", "") or "not named yet"
@@ -10935,6 +10941,29 @@ class SessionPanel(wx.Panel):
             return False
         self.prompt.SetValue("")
         return True
+
+    def _add_directory(self, argument: str) -> None:
+        """/add-dir: list the extra folders, or add one for the next messages.
+
+        Command Code reads them as context; Codex may also write in them, beside
+        the conversation's own folder, whenever its sandbox lets it write.
+        """
+        if not argument:
+            self._announce(
+                "Additional directories: "
+                + (", ".join(getattr(self, "_additional_dirs", ())) or "none")
+            )
+            return
+        directory = Path(argument.strip('"')).expanduser()
+        if not directory.is_absolute():
+            directory = Path(self.cwd) / directory
+        if not directory.is_dir():
+            self._announce(f"Error: Directory does not exist: {directory}")
+            return
+        self._additional_dirs = tuple(
+            dict.fromkeys((*getattr(self, "_additional_dirs", ()), str(directory.resolve())))
+        )
+        self._announce(f"Added directory for subsequent messages: {directory}")
 
     def _commandcode_command(self, raw: str) -> bool:
         """Dispatch Command Code equivalents without sending terminal commands as prompts."""
@@ -11030,24 +11059,7 @@ class SessionPanel(wx.Panel):
                 self._announce(f"Error: Choose a mode: {', '.join(modes)}")
                 return True
         elif name == "/add-dir":
-            if not argument:
-                self._announce(
-                    "Additional directories: "
-                    + (", ".join(getattr(self, "_commandcode_dirs", ())) or "none")
-                )
-            else:
-                directory = Path(argument.strip('"')).expanduser()
-                if not directory.is_absolute():
-                    directory = Path(self.cwd) / directory
-                if not directory.is_dir():
-                    self._announce(f"Error: Directory does not exist: {directory}")
-                    return True
-                self._commandcode_dirs = tuple(
-                    dict.fromkeys(
-                        (*getattr(self, "_commandcode_dirs", ()), str(directory.resolve()))
-                    )
-                )
-                self._announce(f"Added directory for subsequent messages: {directory}")
+            SessionPanel._add_directory(self, argument)
         elif name in ("/login", "/connect", "/update", "/config") and not argument:
             method = "_settings_files_active" if name == "/config" else "_manage_backends"
             callback = getattr(wx.GetTopLevelParent(self), method, None)
@@ -12058,7 +12070,7 @@ class SessionPanel(wx.Panel):
             if allow_fable_overage:
                 extra["allow_fable_overage"] = True
         elif selected_backend == BACKEND_COMMANDCODE:
-            extra["additional_dirs"] = getattr(self, "_commandcode_dirs", ())
+            extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
             extra["auto_free_fallback"] = self.model == AUTO_MODEL
             extra["auto_route"] = self.model == AUTO_MODEL
             extra["auto_context_tokens"] = SessionPanel._known_context(self)[0] or None
@@ -12191,6 +12203,7 @@ class SessionPanel(wx.Panel):
             extra["service_tier"] = getattr(self, "_codex_tier", "")
             extra["skills"] = codex_mentioned_skills(send_text or "", self.cwd)
             extra["profile"] = getattr(self, "_codex_profile", "")
+            extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
             if getattr(self, "api_credits", False):
                 import api_credits
 
@@ -16417,6 +16430,33 @@ def _activation_target_usable(target: wx.Window) -> bool:
         return False
 
 
+def _readable_status_bar(bar: wx.StatusBar) -> wx.StaticText:
+    """Lay a text VoiceOver reads over the status bar; wx draws the Mac one itself.
+
+    VoiceOver finds the text at the bottom of the window (VO+End). The bar then
+    paints only its background, so the words are not drawn twice.
+    """
+    label = wx.StaticText(bar, label="", style=wx.ST_NO_AUTORESIZE)
+
+    def fit(event: Optional[wx.SizeEvent] = None) -> None:
+        rect = bar.GetFieldRect(0)
+        height = label.GetBestSize().height
+        top = rect.y + max(0, (rect.height - height) // 2)
+        label.SetSize(rect.x + 2, top, max(0, rect.width - 4), height)
+        if event is not None:
+            event.Skip()
+
+    def paint(_event: wx.PaintEvent) -> None:
+        dc = wx.PaintDC(bar)
+        dc.SetBackground(wx.Brush(bar.GetBackgroundColour()))
+        dc.Clear()
+
+    bar.Bind(wx.EVT_PAINT, paint)
+    bar.Bind(wx.EVT_SIZE, fit)
+    fit()
+    return label
+
+
 class MainFrame(wx.Frame):
     def __init__(self, initial_cwd: str):
         super().__init__(None, title=APP_NAME)
@@ -16922,6 +16962,9 @@ class MainFrame(wx.Frame):
         root.SetSizer(root_sizer)
 
         self.statusbar = self.CreateStatusBar()
+        self._status_label: Optional[wx.StaticText] = (
+            _readable_status_bar(self.statusbar) if sys.platform == "darwin" else None
+        )
         self._set_status_text("Ready")
 
         # Shortcuts. Cmd+L focuses the active tab's prompt, Cmd+Shift+M cycles
@@ -20586,6 +20629,9 @@ class MainFrame(wx.Frame):
     # ----- Status routing -----
     def _set_status_text(self, text: str) -> None:
         self.statusbar.SetStatusText(text)
+        label = getattr(self, "_status_label", None)
+        if label is not None and label.GetLabelText() != text:
+            label.SetLabelText(text)
 
     def _panel_status_changed(self, panel: SessionPanel, text: str) -> None:
         # Only show the status bar message for the currently visible tab.

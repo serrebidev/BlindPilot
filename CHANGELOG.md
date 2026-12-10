@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.71.0 - 2026-12-10
+
+From an audit of FastChat through b352f82. Codex takes `/add-dir <folder>`: each folder named is sent as a writable root of Codex's workspace-write sandbox from the next message (not in Plan mode or under a permission profile); bare `/add-dir` lists them. Venice AI is a built-in Chat provider at api.venice.ai with Chat Completions. On macOS the status bar carries a text VoiceOver can read (VO+End), since wx draws the Mac bar itself. Already present and so skipped: Codex session picker across folders with preview, forking, Plan mode, additional-access approvals, the Windows sandbox check and usage windows. Skipped: listing Codex's own known workspaces in New Session (Recent folders covers it).
+
 ## v0.70.0 - 2026-12-10
 
 opencode is now version 2 only. BlindPilot installs and updates it from the `@opencode/cli` package, sends sign-in through `opencode auth login`, and no longer starts opencode 1: when it finds version 1 it says to run `opencode upgrade --major`, or to use BlindPilot's own Install or Update, which replaces a managed version 1 copy and removes the old `opencode-ai` package from BlindPilot's managed folder. Before opencode 2 first upgrades a version 1 database, BlindPilot backs that database up beside itself and then lets opencode 2 migrate it in place, so existing sessions are kept. History still reads version 1 conversations that opencode 2 has not taken over. Tested live against opencode 2.5.1 (Forgejo #26, GitHub #158).

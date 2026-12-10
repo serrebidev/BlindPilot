@@ -63,6 +63,11 @@ class CodexWorker(_TurnWorker):
 
     _backend = ab.BACKEND_CODEX
 
+    def __init__(self, *args, additional_dirs: tuple[str, ...] = (), **kwargs) -> None:
+        # Extra writable folders (/add-dir), added to a workspace-write sandbox.
+        self._additional_dirs = tuple(additional_dirs or ())
+        super().__init__(*args, **kwargs)
+
     def _setup(self) -> None:
         # Long messages saved for Codex to read; deleted when the turn ends.
         self._message_files: list[str] = []
@@ -531,6 +536,9 @@ class CodexWorker(_TurnWorker):
     def _policy_params(self, sandbox_key: str = "sandboxPolicy") -> dict:
         """The approval and sandbox settings this tab shows."""
         approval, sandbox = self._policy(self._permission_mode)
+        if self._additional_dirs and sandbox.get("type") == "workspaceWrite":
+            # Codex keeps the working folder writable itself; these come beside it.
+            sandbox = {**sandbox, "writableRoots": list(self._additional_dirs)}
         if self._profile:
             # A named permission profile replaces the sandbox; Codex refuses both.
             return {

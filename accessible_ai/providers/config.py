@@ -11,6 +11,7 @@ from accessible_ai.models import (
     PROVIDER_COMMAND_CODE,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
+    PROVIDER_VENICE,
     PROVIDER_GEMINI,
     PROVIDER_KIMI,
     PROVIDER_MOONSHOT,
@@ -59,6 +60,8 @@ _BUILTIN_PROVIDERS: dict[str, tuple[str, str]] = {
     # Demon Route: one prepaid key routing to open-weight models over an
     # OpenAI-compatible surface. Text only; it has no server-side tools.
     PROVIDER_DEMON_ROUTE: ("https://api.demonroute.com/v1", API_MODE_CHAT),
+    # Venice AI: its own and open-weight models over an OpenAI-compatible surface.
+    PROVIDER_VENICE: ("https://api.venice.ai/api/v1", API_MODE_CHAT),
     # Local server, no key. Chat uses Ollama's OpenAI-compatible surface;
     # the catalog comes from /api/tags in the provider itself.
     PROVIDER_OLLAMA: ("http://localhost:11434", API_MODE_CHAT),

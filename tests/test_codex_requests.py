@@ -280,6 +280,34 @@ def test_a_permission_profile_replaces_the_sandbox(monkeypatch):
     assert "sandbox" not in sent and "sandboxPolicy" not in sent
 
 
+def test_added_folders_stay_out_of_a_read_only_plan(monkeypatch):
+    proc, _said, _complete, failed = _run(
+        monkeypatch,
+        lambda p: _turn(p, _event("item/agentMessage/delta", turnId="u", itemId="a", delta="ok")),
+        additional_dirs=("C:\\other",),
+    )
+    assert not failed
+    assert "writableRoots" not in proc.sent("turn/start")[0]["params"]["sandboxPolicy"]
+
+
+def test_added_folders_become_writable_roots_of_a_writable_sandbox(monkeypatch):
+    monkeypatch.setattr(
+        CodexWorker,
+        "_permission_mode",
+        property(lambda _s: "default", lambda _s, _v: None),
+        raising=False,
+    )
+    proc, _said, _complete, failed = _run(
+        monkeypatch,
+        lambda p: _turn(p, _event("item/agentMessage/delta", turnId="u", itemId="a", delta="ok")),
+        additional_dirs=("C:\\other",),
+    )
+    assert not failed
+    sandbox = proc.sent("turn/start")[0]["params"]["sandboxPolicy"]
+    assert sandbox["type"] == "workspaceWrite"
+    assert sandbox["writableRoots"] == ["C:\\other"]
+
+
 def test_a_shell_command_answers_with_what_it_printed(monkeypatch):
     def play(proc):
         yield from _open(proc)

@@ -86,6 +86,8 @@ class CodexOptions:
     request: tuple[str, dict] | None = None
     # A named Codex permission profile in place of the mode's own sandbox.
     profile: str = ""
+    # Folders Codex may write in beside the conversation's own (/add-dir).
+    additional_dirs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

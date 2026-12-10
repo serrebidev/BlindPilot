@@ -21,6 +21,7 @@ from accessible_ai.models import (
     PROVIDER_COMMAND_CODE,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
+    PROVIDER_VENICE,
     PROVIDER_GEMINI,
     PROVIDER_KIMI,
     PROVIDER_LABELS,
@@ -86,6 +87,7 @@ PROVIDER_ORDER = [
     PROVIDER_KIMI,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
+    PROVIDER_VENICE,
     PROVIDER_COMMAND_CODE,
     PROVIDER_OPENCODE_GO,
     PROVIDER_OPENAI_COMPATIBLE,
@@ -139,6 +141,10 @@ BUILTIN_PROVIDER_NOTES = {
     ),
     PROVIDER_DEMON_ROUTE: (
         "Demon Route connection addresses are built in. Enter an account name and your Demon Route API key. "
+        "You do not need to enter or verify any URL."
+    ),
+    PROVIDER_VENICE: (
+        "Venice AI connection addresses are built in. Enter an account name and your Venice API key. "
         "You do not need to enter or verify any URL."
     ),
     PROVIDER_COMMAND_CODE: (
