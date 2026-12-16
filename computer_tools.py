@@ -3,14 +3,20 @@
 The model chooses actions from the target window's numbered accessibility
 tree. Each action validates the window first (inside `ComputerUseSession`),
 and the executor enforces the per-turn bound and optional per-action approval.
+
+`click` is the route for controls the tree cannot press. It needs a spoken
+name for what it clicks, because a blind user cannot approve or follow
+"click at 540, 400". A point comes from the last `see_window` picture and is
+kept relative to the window, so a window that moved is still clicked right.
 """
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from computer_use import ComputerUseError, ControlRef
+from computer_use import BUTTONS, ComputerUseError, ControlRef, png_size
 
 MAX_ACTIONS_PER_TURN = 25
 
@@ -50,7 +56,50 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "click",
+            "description": (
+                "Click a control the tree cannot press. Give a numbered control from "
+                "the last list, or x and y from the last see_window picture, never "
+                "both. Always name what you click in control, such as 'the Save "
+                "button, bottom right': the user cannot see the screen, and a click "
+                "with no name is refused."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "control": {
+                        "type": "string",
+                        "description": "What is clicked, in words the user understands.",
+                    },
+                    "number": {"type": "integer"},
+                    "x": {"type": "integer", "description": "Picture x, 0 at the left."},
+                    "y": {"type": "integer", "description": "Picture y, 0 at the top."},
+                    "button": {"type": "string", "enum": list(BUTTONS)},
+                    "count": {"type": "integer", "enum": [1, 2]},
+                },
+                "required": ["control"],
+            },
+        },
+    },
 ]
+
+# Pictures reach the model only through Claude Code, whose tool results can
+# carry images. Chat's tool results are text, so Chat is not offered this.
+SEE_WINDOW: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "see_window",
+        "description": (
+            "Take a picture of the target window. Use it when list_controls does "
+            "not show what you need. Coordinates in the picture start at its top left."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+_TOOLS = ("list_controls", "press_control", "set_control_text", "click", "see_window")
 
 
 @dataclass
@@ -65,6 +114,10 @@ class ComputerUseExecutor:
     speak: Callable[[str], None] | None = None
     rehearse: bool = False
     controls: dict[int, ControlRef] = field(default_factory=dict)
+    # Picture width and height, and the window size it was taken at.
+    picture: tuple[int, int, int, int] | None = None
+    # The last picture's PNG, collected once by the Claude reply.
+    image: bytes | None = None
 
     def bound_hit(self) -> bool:
         return self.actions_taken >= MAX_ACTIONS_PER_TURN
@@ -72,16 +125,65 @@ class ComputerUseExecutor:
     def _stopped(self) -> bool:
         return self.cancel() if callable(self.cancel) else self.cancel.is_set()
 
+    def _click_refusal(self, args: dict[str, Any]) -> str:
+        control = args.get("control")
+        if not isinstance(control, str) or not control.strip():
+            return (
+                "Refused: the click names no control. The user cannot see the screen. "
+                "Say what you are clicking, or look again until you can name it."
+            )
+        number, x, y = args.get("number"), args.get("x"), args.get("y")
+        point = type(x) is int and type(y) is int
+        if (number is None) == (not point) or (x is None) != (y is None):
+            return "Nothing was done. Give a number, or x and y, not both and not neither."
+        if (args.get("button") or "left") not in BUTTONS or (args.get("count") or 1) not in (1, 2):
+            return "Use the left, right or middle button, once or twice."
+        if number is not None and (type(number) is not int or number not in self.controls):
+            return "List controls first and choose a number from that list."
+        if isinstance(x, int) and isinstance(y, int):
+            if self.picture is None:
+                return "Take a picture with see_window first, then click a point in it."
+            if not (0 <= x < self.picture[0] and 0 <= y < self.picture[1]):
+                return "That point is outside the last picture."
+        return ""
+
+    def _click(self, args: dict[str, Any]) -> str:
+        """Find the screen point now, after approval: the window may have moved."""
+        number = args.get("number")
+        if number is not None:
+            current = {ref.number: ref for ref in self.session.list_controls()}
+            if current.get(number) != self.controls[number]:
+                self.controls.clear()
+                return "That control changed. List controls again."
+            x, y = self.session.control_point(number)
+        else:
+            assert self.picture is not None
+            picture_w, picture_h, width, height = self.picture
+            left, top, now_w, now_h = self.session.window_box()
+            if (now_w, now_h) != (width, height):
+                self.picture = None
+                return "The window changed size. Take a new picture first."
+            x = left + args["x"] * width // picture_w
+            y = top + args["y"] * height // picture_h
+        if self._stopped():
+            return "Stopped."
+        self.session.click(x, y, args.get("button") or "left", args.get("count") or 1)
+        return f"Clicked {args['control'].strip()}."
+
     def run(self, name: str, args: dict[str, Any]) -> str:
         """Run one tool call; the result becomes the tool's reply text."""
         if self.bound_hit():
             return f"This turn used its {MAX_ACTIONS_PER_TURN} actions. Continue next turn."
         if self._stopped():
             return "Stopped. No more actions will run."
-        if name not in ("list_controls", "press_control", "set_control_text"):
+        if name not in _TOOLS:
             return f"Unknown computer-use tool {name!r}."
         if name == "set_control_text" and not isinstance(args.get("text"), str):
             return "Provide the text to set."
+        if name == "click":
+            refused = self._click_refusal(args)
+            if refused:
+                return refused
         self.actions_taken += 1
         number = 0
         try:
@@ -90,6 +192,15 @@ class ComputerUseExecutor:
                 return "Stopped."
             if name == "list_controls":
                 label = "Read the accessible controls and send their names to the model"
+            elif name == "see_window":
+                label = "Take a picture of the window and send it to the model"
+            elif name == "click":
+                label = _click_label(args)
+                if self.rehearse:
+                    label = f"Rehearsal. Would {label}"
+                    if self.speak:
+                        self.speak(label)
+                    return label + ". No action taken."
             else:
                 number = args.get("number", 0)
                 if type(number) is not int or number not in self.controls:
@@ -116,6 +227,18 @@ class ComputerUseExecutor:
             if name == "list_controls":
                 self.controls = {ref.number: ref for ref in self.session.list_controls()}
                 return "\n".join(ref.describe() for ref in self.controls.values())
+            if name == "see_window":
+                data = self.session.capture()
+                _left, _top, width, height = self.session.window_box()
+                picture_w, picture_h = png_size(data)
+                self.picture = (picture_w, picture_h, width, height)
+                self.image = data
+                return (
+                    f"A picture of the window, {picture_w} by {picture_h}. "
+                    "Use its coordinates with click."
+                )
+            if name == "click":
+                return self._click(args)
             current = {ref.number: ref for ref in self.session.list_controls()}
             if current.get(number) != self.controls[number]:
                 self.controls.clear()
@@ -127,6 +250,13 @@ class ComputerUseExecutor:
             return self.session.set_value(number, args["text"])
         except (ComputerUseError, OSError) as exc:
             return f"Could not act: {exc}"
+
+
+def _click_label(args: dict[str, Any]) -> str:
+    kind = {"right": "Right click", "middle": "Middle click"}.get(args.get("button") or "")
+    if args.get("count") == 2:
+        kind = "Double click" if kind is None else f"{kind} twice"
+    return f"{kind or 'Click'} {args['control'].strip()}"
 
 
 def desktop_reply(event: dict, executor: ComputerUseExecutor | None = None) -> dict | None:
@@ -157,7 +287,7 @@ def desktop_reply(event: dict, executor: ComputerUseExecutor | None = None) -> d
                     "description": tool["description"],
                     "inputSchema": tool["parameters"],
                 }
-                for tool in (item["function"] for item in TOOL_DEFINITIONS)
+                for tool in (item["function"] for item in [*TOOL_DEFINITIONS, SEE_WINDOW])
             ]
         }
     elif method == "tools/call":
@@ -166,11 +296,17 @@ def desktop_reply(event: dict, executor: ComputerUseExecutor | None = None) -> d
         params = message.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("arguments", {}), dict):
             return None
+        executor.image = None
         try:
             text = executor.run(str(params.get("name")), params.get("arguments", {}))
         except Exception:
             text = "Computer Use could not reach the target window. Check the app and try again."
-        result = {"content": [{"type": "text", "text": text}]}
+        content: list[dict[str, str]] = [{"type": "text", "text": text}]
+        if executor.image:
+            data = base64.b64encode(executor.image).decode("ascii")
+            content.append({"type": "image", "data": data, "mimeType": "image/png"})
+            executor.image = None
+        result = {"content": content}
     elif method not in ("notifications/initialized", "ping", "notifications/cancelled"):
         return None
     body = {"jsonrpc": "2.0", "id": message.get("id"), "result": result}

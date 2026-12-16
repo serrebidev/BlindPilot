@@ -13,6 +13,15 @@ httpx>=0.28.1
 certifi>=2026.10.23
 markdown-it-py>=4.2.0
 pyobjc-framework-Cocoa>=13.0; sys_platform == "darwin"
+# Voice input on macOS: Apple's on-device speech recognition and the microphone.
+pyobjc-framework-Speech>=13.1; sys_platform == "darwin"
+pyobjc-framework-AVFoundation>=13.1; sys_platform == "darwin"
+# Voice input on Linux: offline streaming recognition (its model is downloaded
+# once, with consent), and D-Bus for the desktop portals that give Wayland
+# global shortcuts and screenshots.
+sherpa-onnx>=2.0.4; sys_platform == "linux"
+numpy>=2.3; sys_platform == "linux"
+jeepney>=0.9; sys_platform == "linux"
 accessible-output2>=0.17; sys_platform == "win32"
 # Computer use drives other apps through their accessibility trees (UIA on
 # Windows only). macOS/Linux builds skip it; computer use reports itself

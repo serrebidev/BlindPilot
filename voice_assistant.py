@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 
@@ -200,10 +199,9 @@ def _controller(frame):
 
 
 def startup(frame):
-    if sys.platform == "win32":
-        voice = _controller(frame)
-        if voice.key:
-            voice.configure()
+    voice = _controller(frame)
+    if voice.key:
+        voice.configure()
 
 
 def shutdown(frame):
@@ -246,17 +244,22 @@ def show_settings(frame):
             ["Off", "Listen once", "Listen continuously", "Listen for Hey BlindPilot"],
             0,
         )
+        import voice_input
+
+        offered = voice_input.shortcut_choices()
+        values = [value for value, _label in offered]
         key = choice(
             "&Global shortcut",
-            ["Off", "Double tap Control", "Double tap Shift", "Ctrl+Alt+V"],
-            _KEYS.index(voice.key),
+            [label for _value, label in offered],
+            values.index(voice.key) if voice.key in values else 0,
         )
-        add(
-            wx.StaticText(
-                dialog,
-                label="For continuous input, hold the other modifier during a double tap,\nor add Shift to Ctrl+Alt+V.",
+        chord = offered[-1][1]
+        hint = f"For continuous input, add Shift to {chord}."
+        if len(offered) > 2:
+            hint = "For continuous input, hold the other modifier during a double tap,\n" + (
+                f"or add Shift to {chord}."
             )
-        )
+        add(wx.StaticText(dialog, label=hint))
         add(
             wx.StaticText(
                 dialog, label="Assistant &idle minutes before a new conversation (0 disables)"
@@ -279,7 +282,8 @@ def show_settings(frame):
             wx.StaticText(
                 dialog,
                 label=(
-                    "Windows recognizes speech locally. Your agent receives sent text. "
+                    f"{voice_input.recognizer_name()} recognizes speech on this computer. "
+                    "Your agent receives sent text. "
                     "Use headphones so spoken replies cannot trigger new prompts. "
                     "Say stop listening or open Voice Input to stop."
                 ),
@@ -293,7 +297,7 @@ def show_settings(frame):
         if dialog.ShowModal() != wx.ID_OK:
             return
         saved = {
-            "key": _KEYS[key.GetSelection()],
+            "key": values[key.GetSelection()],
             "minutes": minutes.GetValue(),
             "speak": speak.IsChecked(),
         }
@@ -304,7 +308,32 @@ def show_settings(frame):
     voice.key, voice.minutes, voice.speak = saved["key"], saved["minutes"], saved["speak"]
     voice.hands_free = hands_free
     voice.configure()
-    if mode:
-        voice.toggle(mode, local=True)
-    else:
+    if not mode:
         voice.report("Voice settings saved. Microphone off.")
+        return
+    if not voice_input.needs_model():
+        voice.toggle(mode, local=True)
+        return
+    agreed = wx.MessageBox(
+        f"Voice input on Linux needs an English speech model ({voice_input.SPEECH_MODEL_SIZE}) "
+        "from the sherpa-onnx project on GitHub. It is downloaded once and runs on this "
+        "computer. Download it now?",
+        "Voice Input",
+        wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+        frame,
+    )
+    if agreed != wx.YES:
+        voice.report("Voice settings saved. Microphone off.")
+        return
+    voice.report("Downloading the speech model.")
+
+    def downloaded(error, failure):
+        if voice.frame is None:
+            return
+        if error or failure:
+            voice.report(error or f"The speech model could not be downloaded. {failure}")
+            return
+        voice.report("Speech model ready.")
+        voice.toggle(mode, local=True)
+
+    voice.folder.start(voice_input.download_model, downloaded)

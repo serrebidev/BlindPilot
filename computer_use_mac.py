@@ -1,24 +1,30 @@
 """Drive other apps through their accessibility trees (macOS).
 
-Actions address controls by their accessibility tree position, never by
-screen coordinates. Every action validates the target window first:
-the message must be the right one and BlindPilot itself is refused (by
-process id, never by title text). A disappeared target raises instead of
-falling back to coordinates.
+Actions address controls by their accessibility tree position. The one use
+of coordinates is an explicit, named click, which must land on the target
+app's own element. Every action validates the target window first: BlindPilot
+itself is refused (by process id, never by title text), and a disappeared
+target raises instead of guessing.
 
 Requires Accessibility permission for the running process. Without it,
-every entry point raises with the System Settings path to grant it.
+every entry point raises with the System Settings path to grant it. Pictures
+also need Screen Recording permission.
+
+Every ctypes function is given its argument and result types: an untyped
+call passes a 64-bit pointer as a 32-bit int and crashes on Apple silicon.
 """
 
 from __future__ import annotations
 
 import ctypes
+import functools
 import os
 import subprocess
+import tempfile
 import threading
 import time
 
-from computer_use import ComputerUseError, ControlRef
+from computer_use import ComputerUseError, ControlRef, png_size
 
 # AXError codes worth naming in words.
 _AX_ERRORS: dict[int, str] = {
@@ -36,17 +42,112 @@ _AX_ERRORS: dict[int, str] = {
     -25214: "That attribute value cannot be set.",
     -25215: "That attribute value cannot be read.",
 }
+# Controls listed per window; a huge document tree is cut off here.
+CONTROL_LIMIT = 400
+PICTURE_EDGE = 1280
+_P = ctypes.c_void_p
+_FRAMEWORKS = "/System/Library/Frameworks/"
+# kAXValueCGPointType and kAXValueCGSizeType.
+_AX_POINT, _AX_SIZE = 1, 2
+# CGEvent mouse event types (down, up) and button numbers.
+_MOUSE = {"left": (1, 2, 0), "right": (3, 4, 1), "middle": (25, 26, 2)}
+_CLICK_STATE = 1  # kCGMouseEventClickState
 
 
-def _services():
-    framework = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
-    return ctypes.CDLL(framework)
+class _CGPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+class _CGSize(ctypes.Structure):
+    _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+
+def _typed(library, signatures: dict) -> ctypes.CDLL:
+    for name, (args, result) in signatures.items():
+        function = getattr(library, name)
+        function.argtypes = args
+        function.restype = result
+    return library
+
+
+@functools.cache
+def _foundation() -> ctypes.CDLL:
+    return _typed(
+        ctypes.CDLL(_FRAMEWORKS + "CoreFoundation.framework/CoreFoundation"),
+        {
+            "CFStringCreateWithCString": ([_P, ctypes.c_char_p, ctypes.c_uint32], _P),
+            "CFRelease": ([_P], None),
+            "CFDictionaryCreate": ([_P, _P, _P, ctypes.c_long, _P, _P], _P),
+            "CFRetain": ([_P], _P),
+            "CFArrayGetCount": ([_P], ctypes.c_long),
+            "CFArrayGetValueAtIndex": ([_P, ctypes.c_long], _P),
+            "CFGetTypeID": ([_P], ctypes.c_ulong),
+            "CFStringGetTypeID": ([], ctypes.c_ulong),
+            "CFStringGetLength": ([_P], ctypes.c_long),
+            "CFStringGetCString": (
+                [_P, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32],
+                ctypes.c_bool,
+            ),
+        },
+    )
+
+
+@functools.cache
+def _services() -> ctypes.CDLL:
+    int_p = ctypes.POINTER(ctypes.c_int)
+    return _typed(
+        ctypes.CDLL(_FRAMEWORKS + "ApplicationServices.framework/ApplicationServices"),
+        {
+            "AXIsProcessTrusted": ([], ctypes.c_bool),
+            "AXIsProcessTrustedWithOptions": ([_P], ctypes.c_bool),
+            "AXUIElementCreateApplication": ([ctypes.c_int], _P),
+            "AXUIElementCreateSystemWide": ([], _P),
+            "AXUIElementCopyAttributeValue": ([_P, _P, ctypes.POINTER(_P)], ctypes.c_int32),
+            "AXUIElementSetAttributeValue": ([_P, _P, _P], ctypes.c_int32),
+            "AXUIElementPerformAction": ([_P, _P], ctypes.c_int32),
+            "AXUIElementGetPid": ([_P, int_p], ctypes.c_int32),
+            "AXUIElementCopyElementAtPosition": (
+                [_P, ctypes.c_float, ctypes.c_float, ctypes.POINTER(_P)],
+                ctypes.c_int32,
+            ),
+            "AXValueGetValue": ([_P, ctypes.c_int, _P], ctypes.c_bool),
+        },
+    )
+
+
+@functools.cache
+def _graphics() -> ctypes.CDLL:
+    return _typed(
+        ctypes.CDLL(_FRAMEWORKS + "CoreGraphics.framework/CoreGraphics"),
+        {
+            "CGEventCreateMouseEvent": ([_P, ctypes.c_uint32, _CGPoint, ctypes.c_uint32], _P),
+            "CGEventSetIntegerValueField": ([_P, ctypes.c_uint32, ctypes.c_int64], None),
+            "CGEventPost": ([ctypes.c_uint32, _P], None),
+        },
+    )
 
 
 def _trusted() -> bool:
-    services = _services()
-    services.AXIsProcessTrusted.restype = ctypes.c_bool
-    return bool(services.AXIsProcessTrusted())
+    return bool(_services().AXIsProcessTrusted())
+
+
+def request_trust() -> bool:
+    """Show the macOS Accessibility prompt when needed; return whether trusted now."""
+    services, foundation = _services(), _foundation()
+    keys = (_P * 1)(_P.in_dll(services, "kAXTrustedCheckOptionPrompt").value)
+    values = (_P * 1)(_P.in_dll(foundation, "kCFBooleanTrue").value)
+    options = foundation.CFDictionaryCreate(
+        None,
+        ctypes.addressof(keys),
+        ctypes.addressof(values),
+        1,
+        ctypes.addressof(ctypes.c_char.in_dll(foundation, "kCFTypeDictionaryKeyCallBacks")),
+        ctypes.addressof(ctypes.c_char.in_dll(foundation, "kCFTypeDictionaryValueCallBacks")),
+    )
+    try:
+        return bool(services.AXIsProcessTrustedWithOptions(options))
+    finally:
+        foundation.CFRelease(options)
 
 
 def _require_trusted() -> None:
@@ -57,87 +158,103 @@ def _require_trusted() -> None:
         )
 
 
-def _cf_string(text: str):
-    return ctypes.c_void_p(
-        ctypes.CDLL(
-            "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-        ).CFStringCreateWithCString(ctypes.c_void_p(-1), text.encode("utf-8"), 0)
-    )
+@functools.cache
+def _cf_string(text: str) -> int:
+    """A CFString kept for the process: the attribute names are a short fixed set."""
+    return _foundation().CFStringCreateWithCString(None, text.encode("utf-8"), 0x08000100)
 
 
-def _cf_release(value: int) -> None:
+def _cf_release(value: int | None) -> None:
     if value:
-        ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation").CFRelease(
-            ctypes.c_void_p(value)
-        )
+        _foundation().CFRelease(value)
+
+
+def _to_text(value: int) -> str:
+    foundation = _foundation()
+    if not value or foundation.CFGetTypeID(value) != foundation.CFStringGetTypeID():
+        return ""
+    size = foundation.CFStringGetLength(value) * 4 + 1
+    buffer = ctypes.create_string_buffer(size)
+    if not foundation.CFStringGetCString(value, buffer, size, 0x08000100):
+        return ""
+    return buffer.value.decode("utf-8", "replace")
 
 
 class _Element:
-    """One AXUIElement plus the accessors the session needs."""
+    """One retained AXUIElement plus the accessors the session needs."""
 
-    def __init__(self, handle: int, services):
-        self._handle = handle
-        self._services = services
+    def __init__(self, handle: int):
+        # shortcut: handles are never released; a session holds a few hundred.
+        self.handle = handle
 
-    @property
-    def handle(self):
-        return self._handle
+    def _copy(self, name: str) -> int | None:
+        value = _P(0)
+        error = _services().AXUIElementCopyAttributeValue(
+            self.handle, _cf_string(name), ctypes.byref(value)
+        )
+        return value.value if error == 0 and value.value else None
 
-    def attribute(self, name: str):
+    def attribute(self, name: str) -> str:
         """One attribute value as text, or "" when absent."""
-        needed = ctypes.c_void_p(0)
-        result = self._services.AXUIElementCopyAttributeValue(
-            self._handle, _cf_string(name), ctypes.byref(needed)
-        )
-        if result != 0 or not needed.value:
-            return ""
+        value = self._copy(name)
         try:
-            value = _to_text(needed.value)
-            return value if isinstance(value, str) else ""
+            return _to_text(value) if value else ""
         finally:
-            _cf_release(needed.value)
+            _cf_release(value)
 
-    def children(self) -> list["_Element"]:
-        needed = ctypes.c_void_p(0)
-        result = self._services.AXUIElementCopyAttributeValue(
-            self._handle, _cf_string("AXChildren"), ctypes.byref(needed)
-        )
-        if result != 0 or not needed.value:
+    def elements(self, name: str) -> list[_Element]:
+        """An attribute holding an array of elements, each retained."""
+        array = self._copy(name)
+        if not array:
             return []
+        foundation = _foundation()
         try:
-            count = ctypes.CDLL(
-                "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-            ).CFArrayGetCount(ctypes.c_void_p(needed.value))
-            get = ctypes.CDLL(
-                "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-            ).CFArrayGetValueAtIndex
-            get.restype = ctypes.c_void_p
-            return [_Element(get(needed.value, i), self._services) for i in range(count)]
+            count = foundation.CFArrayGetCount(array)
+            return [
+                _Element(foundation.CFRetain(foundation.CFArrayGetValueAtIndex(array, index)))
+                for index in range(count)
+            ]
         finally:
-            _cf_release(needed.value)
+            _cf_release(array)
+
+    def element(self, name: str) -> _Element | None:
+        value = self._copy(name)
+        return _Element(value) if value else None
+
+    def children(self) -> list[_Element]:
+        return self.elements("AXChildren")
+
+    def pid(self) -> int:
+        pid = ctypes.c_int(0)
+        _services().AXUIElementGetPid(self.handle, ctypes.byref(pid))
+        return int(pid.value)
+
+    def box(self) -> tuple[float, float, float, float]:
+        """Left, top, width and height in screen points."""
+        point, size = _CGPoint(), _CGSize()
+        for name, kind, target in (
+            ("AXPosition", _AX_POINT, point),
+            ("AXSize", _AX_SIZE, size),
+        ):
+            value = self._copy(name)
+            try:
+                if not value or not _services().AXValueGetValue(value, kind, ctypes.byref(target)):
+                    raise ComputerUseError("That element has no position on screen.")
+            finally:
+                _cf_release(value)
+        return point.x, point.y, size.width, size.height
 
     def perform(self, action: str) -> int:
-        return int(self._services.AXUIElementPerformAction(self._handle, _cf_string(action)))
+        return int(_services().AXUIElementPerformAction(self.handle, _cf_string(action)))
 
     def set_attribute(self, name: str, text: str) -> int:
-        return int(
-            self._services.AXUIElementSetAttributeValue(
-                self._handle, _cf_string(name), _cf_string(text)
+        value = _foundation().CFStringCreateWithCString(None, text.encode("utf-8"), 0x08000100)
+        try:
+            return int(
+                _services().AXUIElementSetAttributeValue(self.handle, _cf_string(name), value)
             )
-        )
-
-
-def _to_text(value) -> str:
-    foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    if not value:
-        return ""
-    kind = foundation.CFGetTypeID(ctypes.c_void_p(value))
-    if kind == foundation.CFStringGetTypeID():
-        length = foundation.CFStringGetLength(ctypes.c_void_p(value))
-        buffer = ctypes.create_unicode_buffer(length + 1)
-        foundation.CFStringGetCString(ctypes.c_void_p(value), buffer, ctypes.sizeof(buffer), 0)
-        return buffer.value
-    return ""
+        finally:
+            _cf_release(value)
 
 
 def _explain(error: int) -> str:
@@ -147,17 +264,40 @@ def _explain(error: int) -> str:
     return f"Accessibility error {error}."
 
 
+def _flat(window: _Element) -> list[tuple[_Element, str, str]]:
+    """(element, role, title) under the window, depth first.
+
+    ``list_controls`` and the actions share this one walk, so control number
+    N is the same control in both.
+    """
+    found: list[tuple[_Element, str, str]] = []
+
+    def walk(element: _Element) -> None:
+        role = element.attribute("AXRole")
+        title = element.attribute("AXTitle") or element.attribute("AXDescription")
+        if role or title:
+            found.append((element, role, title))
+        for child in element.children():
+            if len(found) >= CONTROL_LIMIT:
+                return
+            walk(child)
+
+    for child in window.children():
+        if len(found) >= CONTROL_LIMIT:
+            break
+        walk(child)
+    return found
+
+
 class MacAXSession:
     """One target application for one computer-use conversation."""
 
     def __init__(self, title_contains: str = ""):
         self._title = title_contains
         self._app: _Element | None = None
-        self._window: _Element | None = None
+        self._pid = 0
         self._process: subprocess.Popen | None = None
         self._lock = threading.Lock()
-        self._services = _services()
-        self._services.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
 
     def close(self) -> None:
         """End a process this session launched. Apps it only focused stay."""
@@ -168,10 +308,11 @@ class MacAXSession:
             except subprocess.TimeoutExpired:
                 self._process.kill()
         self._process = None
-        self._window = None
+        self._app = None
+        self._pid = 0
 
     def open(self, app_path: str = "", wait_seconds: float = 8.0) -> str:
-        """Launch an app or focus the matching window. Returns its title."""
+        """Launch an app or focus the matching one. Returns its name."""
         _require_trusted()
         if app_path:
             if not os.path.exists(app_path):
@@ -184,19 +325,21 @@ class MacAXSession:
         while time.monotonic() < deadline:
             apps = NSWorkspace.sharedWorkspace().runningApplications()
             for app in apps:
+                pid = int(app.processIdentifier())
                 name = str(app.localizedName() or "")
-                if "blindpilot" in name.lower():
+                if pid == os.getpid() or "blindpilot" in name.lower():
                     continue
                 last_name = name
                 if self._title and self._title.lower() not in name.lower():
                     continue
-                candidate = _Element(
-                    self._services.AXUIElementCreateApplication(int(app.processIdentifier())),
-                    self._services,
-                )
-                if not candidate.handle:
+                if not self._title and not app.isActive():
                     continue
-                self._app = candidate
+                handle = _services().AXUIElementCreateApplication(pid)
+                if not handle:
+                    continue
+                with self._lock:
+                    self._app = _Element(handle)
+                    self._pid = pid
                 return name
             time.sleep(0.25)
         if app_path:
@@ -206,105 +349,36 @@ class MacAXSession:
             + (f" Last one seen was {last_name!r}." if last_name else "")
         ) from None
 
-    def _live_window(self) -> _Element:
-        """The target window, re-validated before every action."""
+    def _window(self) -> _Element:
+        """The target app's front window, found again and raised for this action."""
+        _require_trusted()
         with self._lock:
-            window = self._window
-            if window is None:
-                raise ComputerUseError("No target window is open for this conversation.")
-            pid = ctypes.c_int(0)
-            self._services.AXUIElementGetPid(window.handle, ctypes.byref(pid))
-            if int(pid.value) == os.getpid():
-                raise ComputerUseError("BlindPilot itself cannot be operated.")
-            error = self._services.AXUIElementPerformAction(window.handle, _cf_string("AXRaise"))
-            if error not in (0, -25209, -25200):
-                raise ComputerUseError("The target window disappeared.") from None
-            return window
-
-    def _front_window(self) -> _Element:
-        """The frontmost window of the target app, re-read each time."""
-        app = self._app
+            app, pid = self._app, self._pid
         if app is None:
-            raise ComputerUseError("No target application is open.") from None
-        apps_value = ctypes.c_void_p(0)
-        frontmost = self._services.AXUIElementCopyAttributeValue(
-            app.handle, _cf_string("AXFocusedWindow"), ctypes.byref(apps_value)
-        )
-        if frontmost == 0 and apps_value.value:
-            try:
-                element = _Element(apps_value.value, self._services)
-                self._window = element
-                return element
-            except Exception:
-                pass
-        focused = self._ElementOfAttribute("AXWindows")
-        if focused:
-            self._window = focused[0]
-            return focused[0]
-        raise ComputerUseError("The target application has no window.") from None
-
-    def _ElementOfAttribute(self, name: str) -> list[_Element]:
-        app = self._app
-        if app is None:
-            return []
-        needed = ctypes.c_void_p(0)
-        result = self._services.AXUIElementCopyAttributeValue(
-            app.handle, _cf_string(name), ctypes.byref(needed)
-        )
-        if result != 0 or not needed.value:
-            return []
-        try:
-            foundation = ctypes.CDLL(
-                "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-            )
-            count = foundation.CFArrayGetCount(ctypes.c_void_p(needed.value))
-            get = foundation.CFArrayGetValueAtIndex
-            get.restype = ctypes.c_void_p
-            return [_Element(get(needed.value, i), self._services) for i in range(count)]
-        finally:
-            _cf_release(needed.value)
+            raise ComputerUseError("No target window is open for this conversation.")
+        if pid == os.getpid():
+            raise ComputerUseError("BlindPilot itself cannot be operated.")
+        window = app.element("AXFocusedWindow") or next(iter(app.elements("AXWindows")), None)
+        if window is None:
+            raise ComputerUseError("The target window disappeared.")
+        window.perform("AXRaise")
+        return window
 
     def list_controls(self) -> list[ControlRef]:
         """Numbered controls of the front window, depth-first."""
-        _require_trusted()
-        window = self._front_window()
-        refs: list[ControlRef] = []
-
-        def walk(element: _Element) -> None:
-            role = element.attribute("AXRole")
-            title = element.attribute("AXTitle") or element.attribute("AXDescription")
-            if role or title:
-                refs.append(ControlRef(len(refs) + 1, role, title))
-                if len(refs) > 400:
-                    return
-            for child in element.children():
-                if len(refs) > 400:
-                    return
-                walk(child)
-
-        for child in window.children():
-            if len(refs) > 400:
-                break
-            walk(child)
+        refs = [
+            ControlRef(number, role, title)
+            for number, (_element, role, title) in enumerate(_flat(self._window()), 1)
+        ]
         if not refs:
             raise ComputerUseError("The target window shows no accessible controls.")
         return refs
 
     def _control(self, number: int) -> _Element:
-        _require_trusted()
-        window = self._live_window()
-        flat: list[_Element] = []
-
-        def walk(element: _Element) -> None:
-            flat.append(element)
-            for child in element.children():
-                walk(child)
-
-        for child in window.children():
-            walk(child)
+        flat = _flat(self._window())
         if number < 1 or number > len(flat):
             raise ComputerUseError(f"There is no control number {number} in that window.")
-        return flat[number - 1]
+        return flat[number - 1][0]
 
     def press(self, number: int) -> str:
         """Press a control via its accessible actions, never coordinates."""
@@ -313,20 +387,89 @@ class MacAXSession:
             error = control.perform(action)
             if error == 0:
                 return f"Pressed control {number}."
-            if error == -25204:
-                raise ComputerUseError(
-                    "That control cannot be pressed from its accessibility tree."
-                ) from None
         raise ComputerUseError(
             f"Control {number} cannot be pressed from its accessibility tree."
         ) from None
 
     def set_value(self, number: int, text: str) -> str:
         """Set a control's value through AXValue (text fields, check boxes)."""
-        control = self._control(number)
-        error = control.set_attribute("AXValue", text)
+        error = self._control(number).set_attribute("AXValue", text)
         if error == 0:
             return f"Set control {number}."
         raise ComputerUseError(
             "That control takes no text from its accessibility tree: " + _explain(error)
         ) from None
+
+    def window_box(self) -> tuple[int, int, int, int]:
+        """Left, top, width and height of the target window, in screen points."""
+        left, top, width, height = self._window().box()
+        if width <= 0 or height <= 0:
+            raise ComputerUseError("The target window is minimized or has no size.")
+        return round(left), round(top), round(width), round(height)
+
+    def control_point(self, number: int) -> tuple[int, int]:
+        """The centre of a numbered control, in screen points."""
+        left, top, width, height = self._control(number).box()
+        if width <= 0 or height <= 0:
+            raise ComputerUseError(f"Control {number} is not on screen.")
+        return round(left + width / 2), round(top + height / 2)
+
+    def capture(self) -> bytes:
+        """A PNG of the target window, from screencapture, scaled down by sips."""
+        left, top, width, height = self.window_box()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "window.png")
+            done = subprocess.run(
+                ["screencapture", "-x", "-t", "png", f"-R{left},{top},{width},{height}", path],
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+            if done.returncode != 0 or not os.path.isfile(path):
+                raise ComputerUseError(
+                    "No picture could be taken. Open System Settings, Privacy and Security, "
+                    "Screen Recording, and enable BlindPilot."
+                )
+            with open(path, "rb") as handle:
+                data = handle.read()
+            # Retina pictures come back at two pixels a point; keep them small.
+            if max(png_size(data)) > PICTURE_EDGE:
+                subprocess.run(
+                    ["sips", "-Z", str(PICTURE_EDGE), path],
+                    capture_output=True,
+                    timeout=20,
+                    check=False,
+                )
+                with open(path, "rb") as handle:
+                    data = handle.read()
+        return data
+
+    def click(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
+        """Click a screen point, only when it lands on the target app's element."""
+        if button not in _MOUSE or count not in (1, 2):
+            raise ComputerUseError("Use the left, right or middle button, once or twice.")
+        left, top, width, height = self.window_box()
+        if not (left <= x < left + width and top <= y < top + height):
+            raise ComputerUseError("That point is outside the target window.")
+        services = _services()
+        system = services.AXUIElementCreateSystemWide()
+        hit = _P(0)
+        try:
+            error = services.AXUIElementCopyElementAtPosition(system, x, y, ctypes.byref(hit))
+            owner = _Element(hit.value).pid() if error == 0 and hit.value else 0
+        finally:
+            _cf_release(hit.value)
+            _cf_release(system)
+        if not owner or owner == os.getpid() or owner != self._pid:
+            raise ComputerUseError("Another window covers that point. Nothing was clicked.")
+        graphics = _graphics()
+        down, up, number = _MOUSE[button]
+        for click in range(1, count + 1):
+            for kind in (down, up):
+                event = graphics.CGEventCreateMouseEvent(None, kind, _CGPoint(x, y), number)
+                if not event:
+                    raise ComputerUseError("macOS refused the click.")
+                graphics.CGEventSetIntegerValueField(event, _CLICK_STATE, click)
+                graphics.CGEventPost(0, event)  # kCGHIDEventTap
+                _cf_release(event)
+        return f"Clicked at {x}, {y}."

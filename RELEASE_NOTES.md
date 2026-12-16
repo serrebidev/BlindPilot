@@ -1,3 +1,13 @@
+# BlindPilot 0.73.0
+
+**Voice input on macOS and Linux.** Projects, Voice Input now works on all three systems. On the Mac it uses Apple's on-device speech recognition; macOS asks once for the microphone and for speech recognition. The Mac shortcut is Ctrl+Command+V (add Shift to keep listening), because Ctrl+Option is VoiceOver's key and VoiceOver never passes it on; double tap Control or Shift also works. On Linux BlindPilot uses Sherpa-onnx, which runs on your computer: the first time you turn voice input on, it asks before downloading a 57 MB English model. It records with pw-record, parec or arecord, and Ctrl+Alt+V comes from your desktop's global shortcuts setting, which asks you to confirm it.
+
+**Computer Use can see and click.** The model can ask for a picture of the window it is driving and click a control by number or a point in that picture, with the left, right or middle button, once or twice. Every click names what it is for, stays inside the target window, and is refused when another window covers the point or the window changed size since the picture. Pictures go to Claude Code tabs; in Chat the model clicks by control number. This works on Windows, macOS and Linux; on the Mac, pictures need Screen Recording permission for BlindPilot.
+
+**Computer Use starts on the Mac.** It never could: the permission check needed a package BlindPilot does not ship, so it always said Accessibility was missing. The stop key also registered Command+Shift+F12 on the Mac instead of Ctrl+Shift+F12. Both are fixed, and Ctrl+Shift+F12 now stops Computer Use on Windows, macOS and, through the desktop portal, Linux. Browse in the Computer Use dialog now opens Applications on the Mac and /usr/bin on Linux instead of a Windows folder.
+
+**Honest gaps.** Tested live on a Mac with VoiceOver running: voice input heard a spoken question and Claude answered it; Ctrl+Command+V started listening; Computer Use took pictures, listed TextEdit's controls, typed into it and clicked by number and by point; Ctrl+Shift+F12 fired. On Linux the speech engine was tested under WSL with the model's sample recording, not a microphone, and the portal shortcuts and portal screenshots were tested with stand-ins, not on a real GNOME or KDE desktop. Linux clicks could not be tested under WSL. JAWS, Orca and NVDA have not been heard on the new parts. Please tell us what you hear.
+
 # BlindPilot 0.72.0
 
 **A Projects menu.** Open Project and New Project pick or create a folder inside your Projects folder and open a tab there. Continue Last Conversation resumes the newest conversation in the current folder, skipping hidden ones and ones that cannot be resumed. Show Projects Folder opens it in the file manager.

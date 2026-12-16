@@ -444,7 +444,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.72.0"
+APP_VERSION = "0.73.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -18256,13 +18256,12 @@ class MainFrame(wx.Frame):
             "Open a separate tab for general questions",
             lambda: voice_assistant.open_assistant(self),
         )
-        if sys.platform == "win32":
-            self._menu_item(
-                menu,
-                "&Voice Input…",
-                "Speak to a tab or the Assistant",
-                lambda: voice_assistant.show_settings(self),
-            )
+        self._menu_item(
+            menu,
+            "&Voice Input…",
+            "Speak to a tab or the Assistant",
+            lambda: voice_assistant.show_settings(self),
+        )
         self._menu_item(
             menu,
             "Project &Launcher…",
@@ -18773,7 +18772,7 @@ class MainFrame(wx.Frame):
         add(
             browse,
             "Computer &Use…",
-            "Let the model operate another app through its accessibility tree for this conversation",
+            "Let the model operate another app for this conversation, by its controls or by named clicks",
             self._computer_use_browse_active,
         )
         add(
@@ -21425,7 +21424,7 @@ Ctrl+Shift+B: browse code blocks. Ctrl+Shift+L: browse links, in Agent or Chat m
 Ctrl+Comma: Preferences. F1: this list.
 Projects: open, create or show projects, continue the last conversation, or open the Assistant.
 Project Launcher lets Claude on your phone start sessions in folders you choose.
-On Windows, Projects, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
+Projects, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
 Claude MCP Servers in Projects manages tools in a connected Claude session.
 Options, Tool detail hides tool results or entire tool steps. Find still searches them.
 

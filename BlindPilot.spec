@@ -131,6 +131,19 @@ else:
     version_info = None
     manifest = None
 
+if sys.platform == "darwin":
+    # Voice input and global shortcuts import these inside functions.
+    hiddenimports += ["Speech", "AVFoundation", "Foundation", "AppKit"]
+elif sys.platform.startswith("linux"):
+    # Voice input's speech engine ships native libraries beside its module,
+    # and the desktop portals talk D-Bus through jeepney; both load lazily.
+    for _package in ("sherpa_onnx", "jeepney"):
+        _datas, _binaries, _hidden = collect_all(_package)
+        datas += _datas
+        binaries += _binaries
+        hiddenimports += _hidden
+    hiddenimports += ["portal", "numpy"]
+
 # An arm64 bundle: Apple Silicon only (Brandon's call, 2026-11-07 — the
 # universal2 build cannot collect wcwidth's single-arch C extension, which
 # pyte pulls in, and Intel Macs are not a primary platform).
@@ -197,6 +210,14 @@ if sys.platform == "darwin":
             "NSHighResolutionCapable": True,
             "NSSupportsAutomaticGraphicsSwitching": True,
             "NSPrincipalClass": "NSApplication",
+            # Voice input. macOS refuses the microphone and speech recognition
+            # to an app that does not say why it wants them.
+            "NSMicrophoneUsageDescription": (
+                "BlindPilot listens only while you have turned on voice input."
+            ),
+            "NSSpeechRecognitionUsageDescription": (
+                "BlindPilot turns what you say into messages, on this Mac."
+            ),
             "NSHumanReadableCopyright": (
                 "Copyright (c) 2026 doubletaponair and BlindPilot contributors"
             ),

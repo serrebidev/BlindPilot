@@ -1,10 +1,11 @@
 """Drive other apps through their accessibility trees (Linux, AT-SPI).
 
 The same contract as the Windows and macOS sessions: controls are addressed
-by their position in the target window's accessibility tree, never by screen
-coordinates; every action finds the target again first and refuses
-BlindPilot's own process (by process id, never by name); a target that has
-gone raises instead of guessing.
+by their position in the target window's accessibility tree; every action
+finds the target again first and refuses BlindPilot's own process (by process
+id, never by name); a target that has gone raises instead of guessing. The
+one use of coordinates is an explicit, named click inside the target window.
+Pictures come from grim (Wayland) or ImageMagick's import (X11).
 
 libatspi is called through ctypes, like the GTK announcer in
 ``linux_accessibility``: loading PyGObject next to wxPython would make both
@@ -18,16 +19,22 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
 
-from computer_use import ComputerUseError, ControlRef
+from computer_use import ComputerUseError, ControlRef, picture_size
 
 # Controls listed per window; a huge document tree is cut off here.
 CONTROL_LIMIT = 400
 ATSPI_STATE_ACTIVE = 1
+
+
+class _Rect(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_int) for name in ("x", "y", "width", "height")]
 
 
 class _GError(ctypes.Structure):
@@ -53,7 +60,15 @@ _SIGNATURES: dict[str, tuple[list[Any], Any]] = {
     "atspi_editable_text_set_text_contents": ([_P, ctypes.c_char_p, _E], ctypes.c_int),
     "atspi_accessible_get_component_iface": ([_P], _P),
     "atspi_component_grab_focus": ([_P, _E], ctypes.c_int),
+    "atspi_component_get_extents": ([_P, ctypes.c_int, _E], ctypes.POINTER(_Rect)),
+    "atspi_generate_mouse_event": (
+        [ctypes.c_long, ctypes.c_long, ctypes.c_char_p, _E],
+        ctypes.c_int,
+    ),
 }
+ATSPI_COORD_TYPE_SCREEN = 0
+# AT-SPI's synthetic mouse event names: button number, then click or double click.
+_MOUSE = {"left": "b1", "middle": "b2", "right": "b3"}
 _libraries: tuple[Any, Any, Any] | None = None
 _load_lock = threading.Lock()
 
@@ -154,6 +169,23 @@ class _Tree:
     def iface(self, getter: str, handle: int) -> int | None:
         return self._hold(getattr(self.atspi, getter)(handle))
 
+    def extents(self, handle: int) -> tuple[int, int, int, int]:
+        """Left, top, width and height on screen."""
+        component = self.iface("atspi_accessible_get_component_iface", handle)
+        rect = component and self._call(
+            self.atspi.atspi_component_get_extents, component, ATSPI_COORD_TYPE_SCREEN
+        )
+        if not rect:
+            raise ComputerUseError("That element has no position on screen.")
+        try:
+            box = rect.contents
+            return box.x, box.y, box.width, box.height
+        finally:
+            self._glib.g_free(ctypes.cast(rect, _P))
+
+    def mouse(self, x: int, y: int, event: str) -> bool:
+        return bool(self._call(self.atspi.atspi_generate_mouse_event, x, y, event.encode("ascii")))
+
 
 def _window_of(tree: _Tree, app: int) -> int | None:
     """The app's active window, else its first one."""
@@ -244,8 +276,8 @@ class LinuxAtspiSession:
             + (f" Last one seen was {last_name!r}." if last_name else "")
         )
 
-    def _controls(self, tree: _Tree) -> list[tuple[int, str, str]]:
-        """The target's controls, found again for this action."""
+    def _window(self, tree: _Tree) -> int:
+        """The target's window, found again for this action."""
         with self._lock:
             pid = self._pid
         if not pid:
@@ -257,8 +289,12 @@ class LinuxAtspiSession:
                 window = _window_of(tree, app)
                 if window is None:
                     break
-                return _walk(tree, window)
+                return window
         raise ComputerUseError("The target window disappeared.")
+
+    def _controls(self, tree: _Tree) -> list[tuple[int, str, str]]:
+        """The target's controls, found again for this action."""
+        return _walk(tree, self._window(tree))
 
     def list_controls(self) -> list[ControlRef]:
         tree = _Tree()
@@ -273,7 +309,7 @@ class LinuxAtspiSession:
             raise ComputerUseError("The target window shows no accessible controls.")
         return refs
 
-    def _act(self, number: int, action) -> str:
+    def _act(self, number: int, action) -> Any:
         tree = _Tree()
         try:
             controls = self._controls(tree)
@@ -312,3 +348,109 @@ class LinuxAtspiSession:
             raise ComputerUseError(f"Control {number} takes no text from its accessibility tree.")
 
         return self._act(number, set_text)
+
+    def window_box(self) -> tuple[int, int, int, int]:
+        """Left, top, width and height of the target window on screen."""
+        tree = _Tree()
+        try:
+            box = tree.extents(self._window(tree))
+        finally:
+            tree.release()
+        if box[2] <= 0 or box[3] <= 0:
+            raise ComputerUseError("The target window is minimized or has no size.")
+        return box
+
+    def control_point(self, number: int) -> tuple[int, int]:
+        """The centre of a numbered control, on screen."""
+
+        def centre(tree: _Tree, control: int) -> tuple[int, int]:
+            left, top, width, height = tree.extents(control)
+            if width <= 0 or height <= 0:
+                raise ComputerUseError(f"Control {number} is not on screen.")
+            return left + width // 2, top + height // 2
+
+        return self._act(number, centre)
+
+    def capture(self) -> bytes:
+        """A PNG of the target window: grim, ImageMagick, else the Screenshot portal."""
+        left, top, width, height = self.window_box()
+        out_w, out_h = picture_size(width, height)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "window.png")
+            commands = [
+                ["grim", "-s", f"{out_w / width:.4f}", "-g", f"{left},{top} {width}x{height}"],
+                ["import", "-window", "root", "-crop", f"{width}x{height}+{left}+{top}"],
+            ]
+            commands[1] += ["+repage", "-resize", f"{out_w}x{out_h}!"]
+            if not os.environ.get("WAYLAND_DISPLAY"):
+                commands.reverse()
+            for command in commands:
+                if not shutil.which(command[0]):
+                    continue
+                done = subprocess.run(
+                    [*command, path], capture_output=True, timeout=20, check=False
+                )
+                if done.returncode == 0 and os.path.isfile(path):
+                    with open(path, "rb") as handle:
+                        return handle.read()
+        # GNOME and KDE on Wayland let only the desktop read the screen.
+        return _portal_picture((left, top, width, height), (out_w, out_h))
+
+    def click(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
+        """Click a screen point inside the target window through AT-SPI."""
+        if button not in _MOUSE or count not in (1, 2):
+            raise ComputerUseError("Use the left, right or middle button, once or twice.")
+        left, top, width, height = self.window_box()
+        # shortcut: checks the point is inside the target window, not that no other
+        # window covers it; AT-SPI has no reliable top-window-at-point query.
+        if not (left <= x < left + width and top <= y < top + height):
+            raise ComputerUseError("That point is outside the target window.")
+        tree = _Tree()
+        try:
+            component = tree.iface("atspi_accessible_get_component_iface", self._window(tree))
+            if component:
+                tree._call(tree.atspi.atspi_component_grab_focus, component)
+            event = _MOUSE[button] + ("d" if count == 2 else "c")
+            if not tree.mouse(x, y, event):
+                raise ComputerUseError("This desktop refused the click.")
+        finally:
+            tree.release()
+        return f"Clicked at {x}, {y}."
+
+
+def _portal_picture(box: tuple[int, int, int, int], size: tuple[int, int]) -> bytes:
+    """The window's part of a whole-screen picture from the Screenshot portal."""
+    import wx
+
+    import portal
+
+    try:
+        path = portal.screenshot()
+    except portal.PortalError as exc:
+        raise ComputerUseError(
+            f"No picture could be taken. {exc} Install grim or ImageMagick, or allow "
+            "screenshots for BlindPilot in the desktop's privacy settings."
+        ) from None
+    try:
+        image = wx.Image(path, wx.BITMAP_TYPE_PNG)
+    finally:
+        # The portal saves into the user's Pictures folder; this copy is ours.
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if not image.IsOk():
+        raise ComputerUseError("The desktop's picture could not be read.")
+    left, top, width, height = box
+    area = wx.Rect(left, top, width, height).Intersect(
+        wx.Rect(0, 0, image.GetWidth(), image.GetHeight())
+    )
+    if area.IsEmpty():
+        raise ComputerUseError("The target window is not on the screen in the picture.")
+    picture = image.GetSubImage(area).Scale(*size, wx.IMAGE_QUALITY_HIGH)
+    with tempfile.TemporaryDirectory() as folder:
+        saved = os.path.join(folder, "window.png")
+        if not picture.SaveFile(saved, wx.BITMAP_TYPE_PNG):
+            raise ComputerUseError("The picture could not be saved.")
+        with open(saved, "rb") as handle:
+            return handle.read()

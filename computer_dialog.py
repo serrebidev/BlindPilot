@@ -48,14 +48,39 @@ class ComputerDrive:
             from computer_use import ComputerUseSession
 
             self.session = ComputerUseSession(title)
-        # Windows delivers WM_HOTKEY to the window which registered it.
-        self.hotkey = sys.platform == "win32" and parent.RegisterHotKey(
-            HOTKEY_ID, wx.MOD_CONTROL | wx.MOD_SHIFT, wx.WXK_F12
+        # wx registers a global hotkey on Windows and macOS (RAW_CONTROL is Ctrl
+        # there; plain CONTROL means Command); the event comes to
+        # the window that registered it. Linux asks the desktop portal instead.
+        self.hotkey = sys.platform in ("win32", "darwin") and parent.RegisterHotKey(
+            HOTKEY_ID, wx.MOD_RAW_CONTROL | wx.MOD_SHIFT, wx.WXK_F12
         )
+        self.portal = threading.Event()
         if self.hotkey:
             parent.Bind(wx.EVT_HOTKEY, self._emergency_stop, id=HOTKEY_ID)
-        elif not ask:
+        elif sys.platform.startswith("linux"):
+            self._portal_stop_key()
+        if not self.hotkey and not ask:
             raise RuntimeError("The stop key is unavailable. Choose Ask before each action.")
+
+    def _portal_stop_key(self) -> None:
+        import wx
+
+        import portal
+
+        def notify(key, message) -> None:
+            if key and not self.stopped.is_set():
+                wx.CallAfter(self._stop_if_alive)
+
+        threading.Thread(
+            target=portal.watch_shortcuts,
+            args=(self.portal, {"stop": ("Stop Computer Use", "CTRL+SHIFT+F12")}, notify),
+            daemon=True,
+            name="computer-use-stop-key",
+        ).start()
+
+    def _stop_if_alive(self) -> None:
+        if self.parent and not self.stopped.is_set():
+            self._emergency_stop()
 
     def _emergency_stop(self, event=None) -> None:
         self.stop()
@@ -65,6 +90,7 @@ class ComputerDrive:
         import wx
 
         self.stopped.set()
+        self.portal.set()
         if self.hotkey and self.parent:
             self.parent.UnregisterHotKey(HOTKEY_ID)
             self.parent.Unbind(wx.EVT_HOTKEY, handler=self._emergency_stop, id=HOTKEY_ID)
@@ -184,7 +210,7 @@ def show_computer_use_dialog(
             outer.Add(self.target, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             self.ask = wx.CheckBox(self, label="Ask before &each action")
             self.ask.SetValue(True)
-            if claude or sys.platform != "win32":
+            if claude or sys.platform not in ("win32", "darwin"):
                 self.ask.Disable()
             self.rehearse = wx.CheckBox(
                 self, label="&Rehearsal. Read controls but only describe changes"
@@ -195,11 +221,7 @@ def show_computer_use_dialog(
             outer.Add(
                 wx.StaticText(
                     self,
-                    label=(
-                        f"{STOP_KEY_LABEL} stops Computer Use from any app when available. "
-                        if sys.platform == "win32"
-                        else ""
-                    )
+                    label=(f"{STOP_KEY_LABEL} stops Computer Use from any app when available. ")
                     + "Choose Computer Use again to stop.",
                 ),
                 0,
@@ -219,12 +241,16 @@ def show_computer_use_dialog(
             self.CentreOnParent()
 
         def _browse(self, _event) -> None:
+            folder, wildcard = {
+                "win32": ("C:\\Windows\\System32", "Applications (*.exe)|*.exe"),
+                "darwin": ("/Applications", "Applications (*.app)|*.app"),
+            }.get(sys.platform, ("/usr/bin", "All files (*)|*"))
             dialog = wx.FileDialog(
                 self,
                 "Choose the app to open",
-                defaultDir="C:\\Windows\\System32",
+                defaultDir=folder,
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard="Applications (*.exe)|*.exe",
+                wildcard=wildcard,
             )
             try:
                 if dialog.ShowModal() == wx.ID_OK and dialog.GetPath():
@@ -243,9 +269,9 @@ def show_computer_use_dialog(
         if dialog.ShowModal() != wx.ID_OK:
             return None
         if sys.platform == "darwin":
-            from computer_trust import request_accessibility_permission
+            import computer_use_mac
 
-            if not request_accessibility_permission():
+            if not computer_use_mac.request_trust():
                 speak("Allow BlindPilot in System Settings, Privacy and Security, Accessibility.")
                 return None
         try:
@@ -263,6 +289,8 @@ def show_computer_use_dialog(
     stop = (
         f"Press {STOP_KEY_LABEL} to stop." if drive.hotkey else "Choose Computer Use again to stop."
     )
+    if not drive.hotkey and sys.platform.startswith("linux"):
+        stop += f" {STOP_KEY_LABEL} also stops it once the desktop confirms the shortcut."
     target = drive.title or drive.app or "the window you switch to after sending your message"
     speak(f"Computer Use is on for {target}. {stop}")
     return drive

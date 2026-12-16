@@ -93,7 +93,7 @@ def test_executor_binds_tools_to_session(monkeypatch, tmp_path):
     session = _bind_session(monkeypatch)
     cancel = threading.Event()
     executor = ComputerUseExecutor(session, cancel)
-    assert isinstance(TOOL_DEFINITIONS, list) and len(TOOL_DEFINITIONS) == 3
+    assert isinstance(TOOL_DEFINITIONS, list) and len(TOOL_DEFINITIONS) == 4
     result = executor.run("list_controls", {})
     assert "1. Document" in result
 
@@ -108,4 +108,4 @@ def test_executor_refuses_when_stopped(monkeypatch):
 
 def test_tools_have_definitions():
     names = [tool["function"]["name"] for tool in TOOL_DEFINITIONS]
-    assert names == ["list_controls", "press_control", "set_control_text"]
+    assert names == ["list_controls", "press_control", "set_control_text", "click"]
