@@ -8,70 +8,140 @@ cancellation object the turn uses is what in-window Stop sets.
 
 from __future__ import annotations
 
-import ctypes
+import sys
 import threading
-from typing import Callable
+from typing import Callable, Any
+
+from computer_tools import ComputerUseExecutor
 
 
 STOP_KEY_LABEL = "Ctrl+Shift+F12"
 HOTKEY_ID = 48101
 
 
-def register_stop_key(callback: Callable[[], None]) -> Callable[[], None]:
-    """Register the global stop key. Returns an unregister function.
+class ComputerDrive:
+    """Local consent and Stop remain in BlindPilot, even under Bypass permissions."""
 
-    Must succeed before automatic actions start; failure raises so the
-    caller can speak the reason and offer Ask mode instead.
-    """
-    if not hasattr(ctypes, "windll"):
-        raise RuntimeError("Computer use needs Windows.")
-    user32 = ctypes.windll.user32
-    MOD_SHIFT = 0x0004
-    MOD_CONTROL = 0x0002
-    VK_F12 = 0x7B
-    if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_SHIFT | MOD_CONTROL, VK_F12):
-        raise RuntimeError("The stop key is already in use by another app.")
-    state = {"alive": True, "tid": 0}
+    def __init__(
+        self, parent, speak: Callable[[str], None], app: str, title: str, ask: bool, rehearse: bool
+    ):
+        import wx
 
-    def pump() -> None:
-        import ctypes as _ct
+        self.parent = parent
+        self.speak = speak
+        self.app = app
+        self.title = title
+        self.ask = ask
+        self.rehearse = rehearse
+        self.stopped = threading.Event()
+        self.target = ""
+        self.session: Any
+        if sys.platform == "darwin":
+            from computer_use_mac import MacAXSession
 
-        state["tid"] = _ct.windll.kernel32.GetCurrentThreadId()
+            self.session = MacAXSession(title)
+        elif sys.platform.startswith("linux"):
+            from computer_use_linux import LinuxAtspiSession
 
-        class Message(_ct.Structure):
-            _fields_ = [
-                ("hwnd", _ct.c_void_p),
-                ("message", _ct.c_uint),
-                ("wparam", _ct.c_ulonglong),
-                ("lparam", _ct.c_longlong),
-                ("time", _ct.c_ulonglong),
-                ("pt_x", _ct.c_long),
-                ("pt_y", _ct.c_long),
-            ]
+            self.session = LinuxAtspiSession(title)
+        else:
+            from computer_use import ComputerUseSession
 
-        message = Message()
-        while state["alive"]:
-            if user32.GetMessageW(_ct.byref(message), None, 0, 0) <= 0:
-                break
-            if message.message == 0x0312 and message.wparam == HOTKEY_ID:
-                callback()
-            user32.TranslateMessage(_ct.byref(message))
-            user32.DispatchMessageW(_ct.byref(message))
+            self.session = ComputerUseSession(title)
+        # Windows delivers WM_HOTKEY to the window which registered it.
+        self.hotkey = sys.platform == "win32" and parent.RegisterHotKey(
+            HOTKEY_ID, wx.MOD_CONTROL | wx.MOD_SHIFT, wx.WXK_F12
+        )
+        if self.hotkey:
+            parent.Bind(wx.EVT_HOTKEY, self._emergency_stop, id=HOTKEY_ID)
+        elif not ask:
+            raise RuntimeError("The stop key is unavailable. Choose Ask before each action.")
 
-    thread = threading.Thread(target=pump, daemon=True)
-    thread.start()
+    def _emergency_stop(self, event=None) -> None:
+        self.stop()
+        self.speak("Computer Use stopped.")
 
-    def unregister() -> None:
-        state["alive"] = False
-        if state["tid"]:
-            user32.PostThreadMessageW(state["tid"], 0x0012, 0, 0)
-        user32.UnregisterHotKey(None, HOTKEY_ID)
+    def stop(self) -> None:
+        import wx
 
-    return unregister
+        self.stopped.set()
+        if self.hotkey and self.parent:
+            self.parent.UnregisterHotKey(HOTKEY_ID)
+            self.parent.Unbind(wx.EVT_HOTKEY, handler=self._emergency_stop, id=HOTKEY_ID)
+            self.hotkey = False
+
+    def _open(self) -> str:
+        if not self.target:
+            self.target = self.session.open(app_path=self.app) or "Target app"
+        return self.target
+
+    def executor(self, cancelled: Callable[[], bool]) -> ComputerUseExecutor:
+        import wx
+
+        def stopped() -> bool:
+            return self.stopped.is_set() or cancelled()
+
+        def say(label: str) -> None:
+            if self.parent and not stopped():
+                self.speak(label)
+
+        def ask(label: str) -> bool:
+            answer = threading.Event()
+            done = threading.Event()
+
+            def prompt() -> None:
+                try:
+                    if not self.parent or stopped() or done.is_set():
+                        return
+                    with wx.MessageDialog(
+                        self.parent,
+                        label,
+                        "Computer Use",
+                        wx.YES_NO | wx.NO_DEFAULT | wx.CANCEL | wx.ICON_QUESTION,
+                    ) as dialog:
+                        dialog.SetYesNoCancelLabels("&Continue", "S&kip", "&Stop computer use")
+                        choice = dialog.ShowModal()
+                    if choice == wx.ID_YES:
+                        answer.set()
+                    elif choice == wx.ID_CANCEL and self.parent and not stopped():
+                        self._emergency_stop()
+                finally:
+                    done.set()
+
+            wx.CallAfter(prompt)
+            while not done.wait(0.1):
+                if stopped():
+                    done.set()
+                    return False
+            return answer.is_set() and not stopped()
+
+        return ComputerUseExecutor(
+            self.session,
+            stopped,
+            ask if self.ask else None,
+            prepare=self._open,
+            speak=lambda text: wx.CallAfter(say, text),
+            rehearse=self.rehearse,
+        )
 
 
-def show_computer_use_dialog(parent, speak: Callable[[str], None]) -> tuple | None:
-    """Opt-in dialog. Returns (app_path, ask) or None when cancelled."""
+def toggle_claude(panel, speak: Callable[[str], None]) -> None:
+    current = getattr(panel, "_computer_drive", None)
+    if current is not None and not current.stopped.is_set():
+        current.stop()
+        panel._computer_drive = None
+        speak("Computer Use stopped for this conversation.")
+        return
+    if panel._run_in_progress():
+        speak("Wait for the turn to finish before starting Computer Use.")
+        return
+    panel._computer_drive = show_computer_use_dialog(panel, speak, claude=True)
+
+
+def show_computer_use_dialog(
+    parent, speak: Callable[[str], None], *, claude: bool = False
+) -> ComputerDrive | None:
+    """Opt in to one target for the conversation."""
     import wx
 
     class StartDialog(wx.Dialog):
@@ -90,9 +160,7 @@ def show_computer_use_dialog(parent, speak: Callable[[str], None]) -> tuple | No
                 pad,
             )
             outer.Add(
-                wx.StaticText(
-                    self, label="&App to open (or leave empty to use the window in front):"
-                ),
+                wx.StaticText(self, label="&App to open (leave blank for an existing window):"),
                 0,
                 wx.LEFT | wx.RIGHT,
                 pad,
@@ -105,14 +173,34 @@ def show_computer_use_dialog(parent, speak: Callable[[str], None]) -> tuple | No
             row.Add(browse, 0, 0, 0)
             outer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             browse.Bind(wx.EVT_BUTTON, self._browse)
-            self.ask = wx.CheckBox(self, label="Ask before each action")
+            outer.Add(
+                wx.StaticText(self, label="&Window title or app name to find:"),
+                0,
+                wx.LEFT | wx.TOP,
+                pad,
+            )
+            self.target = wx.TextCtrl(self)
+            self.target.SetName("Window title or app name to find")
+            outer.Add(self.target, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
+            self.ask = wx.CheckBox(self, label="Ask before &each action")
+            self.ask.SetValue(True)
+            if claude or sys.platform != "win32":
+                self.ask.Disable()
+            self.rehearse = wx.CheckBox(
+                self, label="&Rehearsal. Read controls but only describe changes"
+            )
+            outer.Add(self.rehearse, 0, wx.ALL, pad)
             self.ask.SetName("Ask before each action")
             outer.Add(self.ask, 0, wx.ALL, pad)
             outer.Add(
                 wx.StaticText(
                     self,
-                    label=f"The stop key is {STOP_KEY_LABEL}. It works with another app "
-                    "in front. An in-window Stop does the same thing.",
+                    label=(
+                        f"{STOP_KEY_LABEL} stops Computer Use from any app when available. "
+                        if sys.platform == "win32"
+                        else ""
+                    )
+                    + "Choose Computer Use again to stop.",
                 ),
                 0,
                 wx.LEFT | wx.RIGHT | wx.BOTTOM,
@@ -124,13 +212,11 @@ def show_computer_use_dialog(parent, speak: Callable[[str], None]) -> tuple | No
             row2.Add(start, 0, wx.RIGHT, pad)
             row2.Add(cancel, 0, wx.RIGHT, pad)
             outer.Add(row2, 0, wx.ALL, pad)
-            self.SetSizer(outer)
+            self.SetSizerAndFit(outer)
             start.Bind(wx.EVT_BUTTON, self._start)
-            cancel.Bind(wx.EVT_BUTTON, lambda _e: self.Destroy())
-            self.Bind(wx.EVT_CLOSE, lambda _e: self.Destroy())
+            start.SetDefault()
             self.app.SetFocus()
             self.CentreOnParent()
-            self._result: tuple | None = None
 
         def _browse(self, _event) -> None:
             dialog = wx.FileDialog(
@@ -147,11 +233,36 @@ def show_computer_use_dialog(parent, speak: Callable[[str], None]) -> tuple | No
                 dialog.Destroy()
 
         def _start(self, _event) -> None:
-            self._result = (self.app.GetValue().strip(), bool(self.ask.GetValue()))
-            self.Destroy()
+            if not self.target.GetValue().strip() and sys.platform == "darwin":
+                self.target.SetFocus()
+                speak("Enter the app name.")
+                return
+            self.EndModal(wx.ID_OK)
 
-    dialog = StartDialog()
-    dialog.ShowModal()
-    result = dialog._result
-    dialog.Destroy()
-    return result
+    with StartDialog() as dialog:
+        if dialog.ShowModal() != wx.ID_OK:
+            return None
+        if sys.platform == "darwin":
+            from computer_trust import request_accessibility_permission
+
+            if not request_accessibility_permission():
+                speak("Allow BlindPilot in System Settings, Privacy and Security, Accessibility.")
+                return None
+        try:
+            drive = ComputerDrive(
+                parent,
+                speak,
+                dialog.app.GetValue().strip(),
+                dialog.target.GetValue().strip(),
+                dialog.ask.GetValue(),
+                dialog.rehearse.GetValue(),
+            )
+        except Exception as exc:
+            speak(f"Computer Use could not start: {exc}")
+            return None
+    stop = (
+        f"Press {STOP_KEY_LABEL} to stop." if drive.hotkey else "Choose Computer Use again to stop."
+    )
+    target = drive.title or drive.app or "the window you switch to after sending your message"
+    speak(f"Computer Use is on for {target}. {stop}")
+    return drive

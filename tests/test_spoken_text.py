@@ -22,10 +22,8 @@ def test_spoken_text_reads_list_items_as_sentences():
 
 def test_list_row_payload_carries_the_sentences():
     rows = parse_response("- First item\n- Second item", 1)
-    lst = rows[-1]
-    assert lst.kind == "list"
-    assert lst.payload == "First item. Second item."
-    assert lst.label == "List: First item. Second item."
+    assert [row.payload for row in rows[1:]] == ["First item.", "Second item."]
+    assert [row.label for row in rows[1:]] == ["List: First item.", "List: Second item."]
 
 
 def test_spoken_text_empty_reply_is_empty():

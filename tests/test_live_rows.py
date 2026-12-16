@@ -1184,12 +1184,21 @@ def test_streamed_sentences_become_rows_of_whole_markdown_blocks(monkeypatch):
     app.SessionPanel._on_activity(panel, "assistant", answer[streamed:])
     app.SessionPanel._on_activity(panel, "tool", "git status")
 
-    assert [row.kind for row in panel._rows] == ["prose", "list", "prose", "list", "tool"]
+    assert [row.kind for row in panel._rows] == [
+        "prose",
+        "list",
+        "list",
+        "prose",
+        "list",
+        "list",
+        "tool",
+    ]
+    assert [row for row in panel._rows if row.message_start] == [panel._rows[0]]
     assert panel._rows[0].label == "FreeBuff: Audit:"
-    assert panel._rows[1].label == "List: Fallback (a.py): sound. Order holds. Tests match."
-    assert (
-        panel._rows[3].label == "List: Fixed: the docstring. Now accurate. No action: build output."
-    )
+    assert panel._rows[1].label == "List: Fallback (a.py): sound. Order holds."
+    assert panel._rows[2].label == "List: Tests match."
+    assert panel._rows[4].label == "List: Fixed: the docstring. Now accurate."
+    assert panel._rows[5].label == "List: No action: build output."
 
 
 def _streaming_panel(app, monkeypatch):

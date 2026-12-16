@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Protocol, Sequence
+from typing import TYPE_CHECKING, Callable, Protocol, Sequence
 
 from questions import AskQuestions
+
+if TYPE_CHECKING:
+    from computer_dialog import ComputerDrive
 
 
 class Worker(Protocol):
@@ -55,6 +58,7 @@ class WorkerCallbacks:
 @dataclass(frozen=True)
 class ClaudeOptions:
     held_for: object = None
+    computer: ComputerDrive | None = None
     remote_control: dict | None = None
     fork_source: str = ""
     fork_at: str = ""

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import mimetypes
-import sys
 import threading
 from copy import deepcopy
 from pathlib import Path
@@ -134,8 +133,7 @@ class ChatPanel(wx.Panel):
         self.closing = False
         self._recovery_tasks = TaskSlot(wx.CallAfter)
         self._recovery_busy = False
-        self._computer_sessions: dict[int, dict[str, Any]] = {}
-        self._stop_key_unregister = None
+        self._computer_sessions: dict[int, Any] = {}
 
         self.refresh_models_item = _ActionState()
         self.history_list_view_item = _ActionState()
@@ -167,6 +165,8 @@ class ChatPanel(wx.Panel):
 
     def shutdown(self) -> None:
         self.closing = True
+        for drive in self._computer_sessions.values():
+            drive.stop()
         self._recovery_tasks.close()
         self._cancel_response_announcement_timer()
         self.assistant_announcement_buffer = ""
@@ -486,104 +486,28 @@ class ChatPanel(wx.Panel):
         """The turn executor when computer use is on for this conversation."""
         conversation_id = self.current_conversation_id
         entry = self._computer_sessions.get(conversation_id or -1)
-        if entry is None:
+        if entry is None or entry.stopped.is_set() or self.generation_cancel is None:
             return None
-        session = entry.get("session")
-        if session is None:
-            try:
-                if sys.platform == "darwin":
-                    from computer_use_mac import MacAXSession
-
-                    session = MacAXSession()
-                elif sys.platform.startswith("linux"):
-                    from computer_use_linux import LinuxAtspiSession
-
-                    session = LinuxAtspiSession()
-                else:
-                    from computer_use import ComputerUseSession
-
-                    session = ComputerUseSession()
-                session.open(app_path=str(entry.get("app_path") or ""))
-            except Exception as exc:
-                self.SetStatusText(f"Computer use could not start: {exc}")
-                self._speak(f"Computer use could not start: {exc}")
-                return None
-            entry["session"] = session
-        from computer_dialog import register_stop_key
-        from computer_tools import ComputerUseExecutor
-
-        ask_mode = bool(entry.get("ask"))
-        if self._stop_key_unregister is None:
-            try:
-                self._stop_key_unregister = register_stop_key(lambda: self.generation_cancel.set())
-            except Exception as exc:
-                if not ask_mode:
-                    self.SetStatusText(f"Computer use needs the stop key: {exc}")
-                    self._speak(f"Computer use needs the stop key: {exc}")
-                    return None
-                self.SetStatusText(
-                    "Asking before each action, since the stop key is unavailable here."
-                )
-
-        def ask(label: str) -> bool:
-            answer: list[bool] = []
-            decided = threading.Event()
-
-            def prompt() -> None:
-                accepted = (
-                    wx.MessageBox(
-                        f"The model wants to: {label}. Allow it?",
-                        "Computer Use",
-                        wx.YES_NO | wx.ICON_QUESTION,
-                        self,
-                    )
-                    == wx.YES
-                )
-                answer.append(accepted)
-                decided.set()
-
-            wx.CallAfter(prompt)
-            decided.wait(120)
-            return bool(answer and answer[0])
-
-        return ComputerUseExecutor(session, self.generation_cancel, ask if ask_mode else None)
+        return entry.executor(self.generation_cancel.is_set)
 
     def on_computer_use_item(self, event: wx.CommandEvent | None) -> None:
         """Start (or stop) computer use for this conversation. Opt-in only."""
         conversation_id = self.current_conversation_id
         if conversation_id is None:
+            self._speak("Start a chat first.")
             return
-        if conversation_id in self._computer_sessions:
-            del self._computer_sessions[conversation_id]
+        current = self._computer_sessions.pop(conversation_id, None)
+        if current is not None and not current.stopped.is_set():
+            current.stop()
             self._speak("Computer use stopped for this conversation.")
             self.SetStatusText("Computer use stopped for this conversation.")
             return
         from computer_dialog import show_computer_use_dialog
 
-        choice = show_computer_use_dialog(self, self._speak)
-        if choice is None:
-            return
-        app_path, ask = choice
-        if sys.platform == "darwin":
-            from computer_trust import request_accessibility_permission
-
-            if not request_accessibility_permission():
-                self._speak(
-                    "This Mac has not granted Accessibility permission to BlindPilot. "
-                    "Open System Settings, Privacy and Security, Accessibility, and enable "
-                    "BlindPilot, then start computer use again."
-                )
-                return
-        self._computer_sessions[conversation_id] = {
-            "app_path": app_path,
-            "ask": ask,
-            "session": None,
-        }
-        self._speak(
-            "Computer use will operate the window in front when you send your next message. "
-            "The model will act through its accessibility tree."
-        )
-        self.SetStatusText("Computer use is on for this conversation.")
+        drive = show_computer_use_dialog(self, self._speak)
+        if drive is not None:
+            self._computer_sessions[conversation_id] = drive
+            self.SetStatusText("Computer use is on for this conversation.")
 
     def on_compact_history_item(self, event: wx.CommandEvent | None) -> None:
         """Summarize older messages, keep the last few, preserve the original."""

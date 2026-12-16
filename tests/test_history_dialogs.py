@@ -35,6 +35,7 @@ def frame(wx_app):
         "_task_list_active",
         "_queued_messages_active",
         "_stop_background_task_active",
+        "_send_to_background_active",
         "_put_files_back_active",
         "_computer_use_browse_active",
         "_find_in_all_conversations",

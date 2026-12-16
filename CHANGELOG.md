@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.72.0 - 2026-12-16
+
+From an audit of Claudio (ShaunPreece/Claudio) through 8e13b9d. New Projects menu: open or create a project folder, continue the last conversation, show the folder, the Assistant tab (always Plan mode), Voice Input (Windows speech engine, once, continuous or "Hey BlindPilot" wake phrase, opt-in global shortcut), Project Launcher (opt-in `claude remote-control --spawn same-dir` per confirmed folder) and Claude MCP Servers (`mcp_status`, enable, disable, reconnect). Claude task control: Ctrl+B background request, Background Tasks reads output or stops one task by id. Rewind Before Here: conversation, files (`--rewind-files`, confirmed, history must match) or both. Computer Use in Claude Code tabs with app or window targeting, per-action approval and rehearsal; Windows stop key fixed. Answer list jumps H, 2, 3, 4, I, L (Shift backwards) and K for links; list items are rows. Options, Tool detail hides results or whole tool steps without dropping them from Find. Skipped: Claudio's screenshots and free mouse clicks in desktop control.
+
 ## v0.71.0 - 2026-12-10
 
 From an audit of FastChat through b352f82. Codex takes `/add-dir <folder>`: each folder named is sent as a writable root of Codex's workspace-write sandbox from the next message (not in Plan mode or under a permission profile); bare `/add-dir` lists them. Venice AI is a built-in Chat provider at api.venice.ai with Chat Completions. On macOS the status bar carries a text VoiceOver can read (VO+End), since wx draws the Mac bar itself. Already present and so skipped: Codex session picker across folders with preview, forking, Plan mode, additional-access approvals, the Windows sandbox check and usage windows. Skipped: listing Codex's own known workspaces in New Session (Recent folders covers it).

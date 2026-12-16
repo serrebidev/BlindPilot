@@ -75,7 +75,10 @@ from backend_workers import (
 )
 from backend_updates import BackendUpdateResult, BackendUpdateService, BackendUpdateState
 import claude_fable
+import claude_mcp
 import claude_session
+import project_launcher
+import voice_assistant
 import codex_browser
 import codex_browsers
 import codex_commands
@@ -441,7 +444,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.71.0"
+APP_VERSION = "0.72.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2760,6 +2763,18 @@ def _last_block_start(text: str) -> int:
     return start
 
 
+_SYSTEM_ROWS = {"tool", "result", "error", "step", "notice"}
+_MESSAGE_ROWS = _SYSTEM_ROWS | {"you", "thinking"}
+_ROW_JUMPS: dict[int, tuple[str, Callable[[Row], bool]]] = {
+    ord("H"): ("message", lambda row: row.message_start or row.kind in _MESSAGE_ROWS),
+    ord("2"): ("reply or thought", lambda row: row.message_start or row.kind == "thinking"),
+    ord("3"): ("prompt", lambda row: row.kind == "you"),
+    ord("4"): ("tool or system message", lambda row: row.kind in _SYSTEM_ROWS),
+    ord("I"): ("list item", lambda row: row.item_start),
+    ord("L"): ("list", lambda row: row.list_start),
+}
+
+
 def _search_key(row: Row) -> tuple[str, str]:
     """The row's lowercased payload and label, lowered once per content.
 
@@ -2876,6 +2891,11 @@ def _save_or_announce(cfg: dict) -> bool:
 # and errors - and leaves the step-by-step in the list to be read.
 NARRATION_EVERYTHING = "everything"
 NARRATION_KEEP_UP = "keep_up"
+TOOL_DETAIL = {
+    "all": ("&Tools and results", ()),
+    "none": ("&Replies without tools", ("tool", "result")),
+    "summary": ("One &line per tool", ("result",)),
+}
 NARRATION_MODES = (
     (NARRATION_EVERYTHING, "Follow &everything", "Speak every step of a run as it happens"),
     (
@@ -2991,6 +3011,8 @@ class _Settings:
     def __init__(self) -> None:
         cfg = _load_config()
         self.live_rows = bool(cfg.get("live_rows", True))
+        detail = cfg.get("tool_detail")
+        self.tool_detail = detail if isinstance(detail, str) and detail in TOOL_DETAIL else "all"
         self.speak_live = bool(cfg.get("speak_live", True))
         self.sounds_enabled = bool(cfg.get("sounds_enabled", True))
         # A mode this version does not know is somebody else's config, not an
@@ -3078,6 +3100,7 @@ class _Settings:
         """Write the settings out. False means the file did not take them."""
         cfg = _load_config()
         cfg["live_rows"] = self.live_rows
+        cfg["tool_detail"] = self.tool_detail
         cfg["speak_live"] = self.speak_live
         cfg["sounds_enabled"] = self.sounds_enabled
         cfg["narration"] = self.narration
@@ -8079,6 +8102,7 @@ class SessionPanel(wx.Panel):
         # Set while the user's Stop is being carried out, so the backend's own
         # "cancelled" report is not announced to them as an error.
         self._stopping = False
+        self._rewinding_files = False
         # The backend's own question, while it is on screen. Held so stopping
         # the run can close it: the worker thread is blocked on the answer, and
         # the thread that would stop it is the one the dialog is running on.
@@ -11828,6 +11852,9 @@ class SessionPanel(wx.Panel):
         raw = self.prompt.GetValue().strip()
         backend = self.selected_backend()
         command = raw.split(maxsplit=1)[0].lower() if raw else ""
+        if getattr(self, "_rewinding_files", False):
+            self._announce("Wait for Claude Code to finish putting files back.")
+            return
         if getattr(self, "_codex_thread_changing", False):
             self._announce("Wait for Codex to finish changing this conversation")
             return
@@ -12281,6 +12308,7 @@ class SessionPanel(wx.Panel):
         return {
             "held_for": self,
             "agent": getattr(self, "claude_agent", ""),
+            "computer": getattr(self, "_computer_drive", None),
             "on_unsolicited": wake,
             "on_suggestion": suggest,
             "on_permission": ask,
@@ -12899,6 +12927,10 @@ class SessionPanel(wx.Panel):
         # conversation it went with. Read through getattr because this also
         # runs on half-built panels and on test stand-ins.
         self._claude_generation = getattr(self, "_claude_generation", 0) + 1
+        drive = getattr(self, "_computer_drive", None)
+        if drive is not None:
+            drive.stop()
+            self._computer_drive = None
 
     def _on_session_started(self, session_id: str) -> None:
         # Normally the held id wins, so a worker's incidental ids never move
@@ -13109,7 +13141,8 @@ class SessionPanel(wx.Panel):
             prefix = "<!-- -->\n\n" + prefix
         rows = parse_response(prefix, n)[1:]
         for i, row in enumerate(rows):
-            if done == 0 and i == 0 and row.kind != "code":
+            row.message_start = done == 0 and i == 0
+            if row.message_start and row.kind != "code":
                 row.label = f"{speaker}: {row.label}"
             self._rows.append(row)
         live[3] = offset + split
@@ -13144,6 +13177,8 @@ class SessionPanel(wx.Panel):
             return False
         if SETTINGS.narration == NARRATION_KEEP_UP and kind not in _ALWAYS_SPOKEN:
             return False
+        if kind in TOOL_DETAIL[SETTINGS.tool_detail][1]:
+            return False
         book = self.GetParent()
         if isinstance(book, wx.BookCtrlBase) and book.GetCurrentPage() is not self:
             return False
@@ -13169,6 +13204,8 @@ class SessionPanel(wx.Panel):
             speak_responses=bool(saved.get("speak_responses", True)),
         )
         override = str((cfg.get("speech_overrides") or {}).get(self._session_id or "", "inherit"))
+        if getattr(self, "_voice_reply", False) and override != "off":
+            override = "on"
         if not resolve_override(override, settings) or not text.strip():
             return
         frame = self.GetTopLevelParent()
@@ -13350,6 +13387,8 @@ class SessionPanel(wx.Panel):
         _notify_if_away(self, f"The turn failed: {message}")
 
     def _on_worker_finished(self) -> None:
+        self._voice_reply = False
+        self._last_finished_at = time.monotonic()
         answered = not self._stopping and not getattr(self, "_turn_failed", False)
         started = getattr(self, "_turn_started_at", None)
         if started is not None:
@@ -13491,7 +13530,10 @@ class SessionPanel(wx.Panel):
         term = self._search_term.lower()
         labels: List[str] = []
         self._displayed = []
+        hidden = TOOL_DETAIL[SETTINGS.tool_detail][1]
         for row in self._rows:
+            if not term and row.kind in hidden:
+                continue
             if term:
                 payload, label = _search_key(row)
                 if term not in payload and term not in label:
@@ -13657,6 +13699,34 @@ class SessionPanel(wx.Panel):
                 self._jump_to_prev_response(sel)
             return
 
+        if (
+            (key in _ROW_JUMPS or key == ord("K"))
+            and not event.CmdDown()
+            and not event.ControlDown()
+            and not event.AltDown()
+        ):
+            if key == ord("K"):
+                if sel != wx.NOT_FOUND:
+                    self.open_items("links", self._displayed[sel].response_number)
+                else:
+                    self._announce("No response selected")
+                return
+            name, matches = _ROW_JUMPS[key]
+            backwards = event.ShiftDown()
+            if backwards:
+                start = len(self._displayed) if sel == wx.NOT_FOUND else sel
+                indices = range(start - 1, -1, -1)
+            else:
+                indices = range(sel + 1, len(self._displayed))
+            for index in indices:
+                row = self._displayed[index]
+                if matches(row):
+                    self._focus_row(index)
+                    self._announce(row.label)
+                    return
+            self._announce(f"No {'previous' if backwards else 'next'} {name}")
+            return
+
         # Plain 'c' copies the row; Shift+C copies the whole response. Modifier
         # combos (Cmd/Ctrl/Alt + C) fall through to the platform default.
         if (
@@ -13732,7 +13802,7 @@ class SessionPanel(wx.Panel):
             return "Copied your message"
         names = {
             "heading": "heading",
-            "list": "list",
+            "list": "list item",
             "quote": "quote",
             "result": "result",
             "thinking": "thinking",
@@ -16546,6 +16616,7 @@ class MainFrame(wx.Frame):
         menubar.Append(self._build_conversation_menu(), "&Conversation")
 
         menubar.Append(self._build_model_menu(), "&Model")
+        menubar.Append(self._build_projects_menu(), "&Projects")
 
         # ----- Options: how much of a run is narrated -----
         options_menu = wx.Menu()
@@ -16571,6 +16642,16 @@ class MainFrame(wx.Frame):
             "Play sounds when a message is sent, while it is working, when a response "
             "arrives, and when a turn fails",
         )
+        detail_menu = wx.Menu()
+        for value, (label, _) in TOOL_DETAIL.items():
+            item = detail_menu.AppendRadioItem(wx.ID_ANY, label)
+            item.Check(value == SETTINGS.tool_detail)
+
+            def choose_detail(_event: wx.CommandEvent, chosen: str = value) -> None:
+                self._set_tool_detail(chosen)
+
+            self.Bind(wx.EVT_MENU, _gui_work(label, choose_detail), item)
+        options_menu.AppendSubMenu(detail_menu, "Tool &detail")
         options_menu.AppendSubMenu(
             self._build_narration_menu(),
             "&Narration",
@@ -18028,6 +18109,8 @@ class MainFrame(wx.Frame):
         initial_prompt: str = "",
         session_title: str = "",
         open_main_chat: bool = True,
+        *,
+        activate: bool = True,
     ) -> "SessionPanel":
         panel = SessionPanel(
             self.notebook,
@@ -18045,7 +18128,7 @@ class MainFrame(wx.Frame):
         # falls back to the folder, which for a remote session may be empty --
         # and an unnamed tab is the one thing a screen reader cannot tell from
         # its neighbour.
-        self.notebook.AddPage(panel, _tab_label(session_title, cwd), select=True)
+        self.notebook.AddPage(panel, _tab_label(session_title, cwd), select=activate)
         if (
             open_main_chat
             and self._backend == BACKEND_MUSEAI
@@ -18058,7 +18141,7 @@ class MainFrame(wx.Frame):
             panel.prompt.SetValue(initial_prompt)
             # Defer so the page is shown before the request fires.
             wx.CallAfter(panel.send_now)
-        else:
+        elif activate:
             # Defer initial focus so VoiceOver picks it up after the page is shown.
             wx.CallAfter(panel.focus_prompt)
         return panel
@@ -18142,6 +18225,160 @@ class MainFrame(wx.Frame):
         """
         handler = _gui_work(name, action)
         self.Bind(wx.EVT_MENU, lambda _event: handler(), id=bind_id)
+
+    def _build_projects_menu(self) -> wx.Menu:
+        menu = wx.Menu()
+        self._agent_item(
+            menu, "&Open Project…", "Choose a folder inside Projects", self._pick_project
+        )
+        self._agent_item(
+            menu,
+            "&New Project…",
+            "Create a folder inside Projects",
+            lambda: self._pick_project(create=True),
+        )
+        self._agent_item(
+            menu,
+            "&Continue Last Conversation",
+            "Resume the latest conversation in this folder",
+            self._continue_last,
+        )
+        self._menu_item(
+            menu,
+            "&Show Projects Folder",
+            "Open your projects folder in the file manager",
+            lambda: self._pick_project(reveal=True),
+        )
+        menu.AppendSeparator()
+        self._agent_item(
+            menu,
+            "&Assistant",
+            "Open a separate tab for general questions",
+            lambda: voice_assistant.open_assistant(self),
+        )
+        if sys.platform == "win32":
+            self._menu_item(
+                menu,
+                "&Voice Input…",
+                "Speak to a tab or the Assistant",
+                lambda: voice_assistant.show_settings(self),
+            )
+        self._menu_item(
+            menu,
+            "Project &Launcher…",
+            "Start Claude sessions from your phone",
+            lambda: project_launcher.show_settings(self),
+        )
+        self._agent_item(
+            menu,
+            "Claude &MCP Servers…",
+            "Manage this session's Claude tools",
+            lambda: claude_mcp.show(self),
+        )
+        return menu
+
+    def _pick_project(self, *, create: bool = False, reveal: bool = False) -> None:
+        root = self._projects_folder or self._set_projects_folder()
+        if not root:
+            return
+        folder = Path(root)
+        if create:
+            with wx.TextEntryDialog(self, "New folder name", "New Project") as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return
+                name = dialog.GetValue().strip()
+            if not name or name in (".", "..") or Path(name).name != name or ":" in name:
+                announce("Enter a single folder name without a path.")
+                return
+            folder /= name
+
+        def work() -> None:
+            try:
+                choices = []
+                if create:
+                    folder.mkdir()
+                elif reveal:
+                    if not folder.is_dir() or not _open_path(folder):
+                        raise OSError(f"Cannot open {folder}")
+                else:
+                    choices = sorted(
+                        (p.name for p in folder.iterdir() if p.is_dir()), key=str.casefold
+                    )
+            except (OSError, ValueError) as exc:
+                _call_after_alive(done, [], str(exc))
+                return
+            _call_after_alive(done, choices, "")
+
+        def done(choices: list[str], error: str) -> None:
+            if not self or self.IsBeingDeleted():
+                return
+            if error:
+                announce(f"Project folder unavailable. {error}")
+                return
+            if reveal:
+                return
+            if self._app_mode != APP_MODE_AGENT:
+                announce(f"Return to Agent mode to open projects in {folder}.")
+                return
+            path = folder
+            if not create:
+                if not choices:
+                    announce("No projects here yet. Choose New Project to create one.")
+                    return
+                with wx.SingleChoiceDialog(
+                    self, "Choose a project", "Open Project", choices
+                ) as dlg:
+                    if dlg.ShowModal() != wx.ID_OK:
+                        return
+                    path /= dlg.GetStringSelection()
+            _remember_folder(str(path))
+            self._add_session(str(path))
+            wx.CallAfter(announce, f"Opened {path.name}")
+
+        threading.Thread(target=work, daemon=True, name="project-folder").start()
+
+    def _continue_last(self) -> None:
+        backend, cwd = self._backend, self._history_cwd()
+        serial = self._history_open_serial
+
+        def work() -> None:
+            try:
+                hidden = _load_config().get("hidden_conversations")
+                skipped = set(hidden) if isinstance(hidden, list) else set()
+                entry = next(
+                    (
+                        e
+                        for e in list_history(backend, cwd)
+                        if e.resumable and _history_key(e) not in skipped
+                    ),
+                    None,
+                )
+            except Exception as exc:
+                _call_after_alive(done, None, f"Cannot read history. {exc}")
+                return
+            _call_after_alive(done, entry, "")
+
+        def done(entry: HistoryEntry | None, error: str) -> None:
+            if not self or self.IsBeingDeleted() or self._history_open_serial != serial:
+                return
+            if (
+                self._app_mode != APP_MODE_AGENT
+                or self._backend != backend
+                or self._history_cwd() != cwd
+            ):
+                return
+            if entry is None:
+                announce(error or "No conversation to continue in this folder.")
+                return
+            for page in self._session_panels():
+                if page._session_id == entry.session_id and page._session_backend == backend:
+                    self._select_session(self.notebook.FindPage(page))
+                    announce("Last conversation already open.")
+                    return
+            self._resume_history(entry)
+
+        announce("Looking for the last conversation.")
+        threading.Thread(target=work, daemon=True, name="continue-last").start()
 
     def _build_model_menu(self) -> wx.Menu:
         """What answers you, and what it may do.
@@ -18511,9 +18748,15 @@ class MainFrame(wx.Frame):
         )
         add(
             browse,
-            "Stop Back&ground Task…",
-            "Stop one Claude task or Codex background terminal, leaving the rest running",
+            "Back&ground Tasks…",
+            "Read Claude task output or stop one Claude task or Codex background terminal",
             self._stop_background_task_active,
+        )
+        add(
+            browse,
+            "Send to Background\tCtrl+B",
+            "Ask Claude Code to run waiting commands and agents in the background",
+            self._send_to_background_active,
         )
         add(
             browse,
@@ -18650,8 +18893,8 @@ class MainFrame(wx.Frame):
         browse.AppendSubMenu(recovery, "Conversation &Copies")
         add(
             recovery,
-            "Put &Files Back Before Here…",
-            "Undo the file edits Claude made since the selected message; the conversation stays",
+            "Re&wind Before Here…",
+            "Rewind the Claude conversation, put back edited files, or do both",
             self._put_files_back_active,
         )
         self._menu_item(
@@ -18707,6 +18950,30 @@ class MainFrame(wx.Frame):
             return None
         return page
 
+    def _send_to_background_active(self) -> None:
+        import claude_session
+
+        page = self._claude_page("Sending work to the background")
+        if page is None:
+            return
+        session = claude_session.held_session(page)
+        if session is None or not page._run_in_progress():
+            announce("No Claude Code turn is running.")
+            return
+
+        def work() -> None:
+            _call_after_alive(done, session.background_tasks())
+
+        def done(accepted: bool) -> None:
+            if self and page and claude_session.held_session(page) is session:
+                announce(
+                    "Claude Code accepted the request. Check Background Tasks for running work."
+                    if accepted
+                    else "Claude Code did not confirm the request to run in the background."
+                )
+
+        threading.Thread(target=work, name="claude-background", daemon=True).start()
+
     def _stop_background_task_active(self) -> None:
         """List the tab's running tasks and stop only the one chosen."""
         import claude_session
@@ -18719,107 +18986,110 @@ class MainFrame(wx.Frame):
         ):
             shown.open_background_terminals()
             return
-        page = self._claude_page("Stopping one background task")
+        page = self._claude_page("Background Tasks")
         if page is None:
             return
         session = claude_session.held_session(page)
-        tasks = session.running_tasks() if session is not None else []
+        tasks = session.task_list() if session is not None else []
         if session is None or not tasks:
-            announce("No background tasks are running in this session.")
+            announce("No running or recent background tasks in this session.")
             return
         with wx.SingleChoiceDialog(
             self,
-            "Choose the task to stop. The turn and the other tasks keep running.",
-            "Stop Background Task",
-            [what for _task_id, what in tasks],
+            "Choose a task to read its output or stop it.",
+            "Background Tasks",
+            [f"{what}, {state}" for _task_id, what, state in tasks],
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
-            task_id, what = tasks[dlg.GetSelection()]
-        announce(f"Stopping {what}")
+            task_id, what, state = tasks[dlg.GetSelection()]
+        stop = False
+        if state in ("running", "running in background"):
+            with wx.MessageDialog(self, what, "Background Task", wx.YES_NO | wx.CANCEL) as action:
+                action.SetYesNoLabels("&Read Output", "&Stop Task")
+                choice = action.ShowModal()
+                if choice not in (wx.ID_YES, wx.ID_NO):
+                    return
+                stop = choice == wx.ID_NO
+        announce(f"Stopping {what}" if stop else f"Reading output for {what}")
 
         def work() -> None:
-            stopped = session.stop_task(task_id)
-            wx.CallAfter(done, stopped)
+            if stop:
+                _call_after_alive(done, session.stop_task(task_id))
+            else:
+                _call_after_alive(done, session.task_output(task_id))
 
-        def done(stopped: bool) -> None:
-            if self:
+        def done(result: bool | str) -> None:
+            if not self or not page or claude_session.held_session(page) is not session:
+                return
+            if isinstance(result, str):
+                if self.notebook.GetCurrentPage() is page:
+                    with ReadView(self, result, f"Task Output: {what}", monospace=True) as viewer:
+                        viewer.ShowModal()
+            else:
                 announce(
-                    f"Stopped {what}" if stopped else f"Claude Code did not confirm stopping {what}"
+                    f"Stopped {what}" if result else f"Claude Code did not confirm stopping {what}"
                 )
 
-        threading.Thread(target=work, name="claude-stop-task", daemon=True).start()
+        threading.Thread(target=work, name="claude-task", daemon=True).start()
 
     def _put_files_back_active(self) -> None:
         """Rewind the files Claude's edit tools changed since one message."""
-        import claude_session
         from conversation_recovery import turn_index_for_response
 
-        page = self._claude_page("Putting files back")
+        page = self._claude_page("Rewind")
         if page is None:
             return
-        if page._run_in_progress():
-            announce("Stop or finish the current turn before putting files back.")
+        if page._run_in_progress() or getattr(page, "_rewinding_files", False):
+            announce("Wait for the current task to finish before rewinding.")
             return
-        session_id = page._session_id or ""
         selected = page._selected_row()
         index = (
             turn_index_for_response(page._turns, page._displayed[selected].response_number)
-            if session_id and 0 <= selected < len(page._displayed)
+            if 0 <= selected < len(page._displayed)
             else None
         )
         if index is None:
-            announce("Select one of your messages, or its answer, in a saved conversation.")
+            announce("Select a completed Claude message or its answer to rewind.")
             return
+        row = page._displayed[selected]
         turn = page._turns[index]
-        prompts = {turn.prompt, turn.sent_prompt or turn.prompt}
+        session_id, count = page._session_id, len(page._turns)
         shown = " ".join(turn.prompt.split())[:200]
-        answer = wx.MessageBox(
-            "Put back every file Claude changed with its edit tools since this message?\n\n"
-            f"{shown}\n\n"
-            "Changes made by shell commands are not undone, and the conversation "
-            "itself stays as it is.",
-            "Put Files Back",
-            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        with wx.SingleChoiceDialog(
             self,
-        )
-        if answer != wx.YES:
+            f"Rewind to before this message? The original conversation stays open.\n\n{shown}",
+            "Rewind Before Here",
+            ["Conversation only (new tab)", "Files only", "Conversation and files (new tab)"],
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            choice = dialog.GetSelection()
+        if choice not in (0, 1, 2):
             return
-        cwd = page.cwd
-        announce("Putting files back.")
-
-        def work() -> None:
-            ok, said = False, ""
-            try:
-                entry = next(
-                    (
-                        item
-                        for item in list_history(backend=BACKEND_CLAUDE, limit=1000)
-                        if item.session_id == session_id
-                    ),
-                    None,
-                )
-                loaded = load_turns(entry) if entry is not None else []
-                if index >= len(loaded) or loaded[index].prompt not in prompts:
-                    said = "The saved conversation no longer matches the one shown."
-                else:
-                    binary = claude_session._find_claude()
-                    if not binary:
-                        said = "Claude Code was not found."
-                    else:
-                        ok, said = claude_session.rewind_files(
-                            binary, cwd, session_id, loaded[index].prompt_id
-                        )
-            except Exception as exc:
-                said = f"Could not put the files back: {exc}"
-            wx.CallAfter(done, ok, said)
-
-        def done(ok: bool, said: str) -> None:
-            if self:
-                self._set_status_text(said)
-                announce(said if ok else f"Files not put back: {said}")
-
-        threading.Thread(target=work, name="claude-rewind-files", daemon=True).start()
+        if choice in (1, 2):
+            if not page._session_id or page._session_backend != BACKEND_CLAUDE:
+                announce("Putting files back requires a saved Claude Code conversation.")
+                return
+            answer = wx.MessageBox(
+                "Put back every file Claude changed with its edit tools since this message?\n\n"
+                f"{shown}\n\n"
+                "This can overwrite later edits. Changes made by shell commands are not undone.",
+                "Put Files Back",
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+                self,
+            )
+            if answer != wx.YES:
+                return
+        if (
+            self.notebook.GetCurrentPage() is not page
+            or page._session_id != session_id
+            or len(page._turns) != count
+            or page._turns[index] is not turn
+        ):
+            announce("Rewind cancelled because the conversation changed.")
+            return
+        self._recover_agent_response(page, row, retry=True, rewind=("", "files", "both")[choice])
 
     def _export_conversations(self) -> None:
         from conversation_export import show_export_dialog
@@ -18887,7 +19157,9 @@ class MainFrame(wx.Frame):
         finally:
             dialog.Destroy()
 
-    def _recover_agent_response(self, source: "SessionPanel", row: Row, retry: bool) -> None:
+    def _recover_agent_response(
+        self, source: "SessionPanel", row: Row, retry: bool, *, rewind: str = ""
+    ) -> None:
         from copy import deepcopy
         from dataclasses import replace
         from conversation_recovery import (
@@ -18897,7 +19169,7 @@ class MainFrame(wx.Frame):
             turn_index_for_response,
         )
 
-        if source._run_in_progress():
+        if source._run_in_progress() or getattr(source, "_rewinding_files", False):
             announce("Stop or finish the current turn before copying its conversation.")
             return
         index = turn_index_for_response(source._turns, row.response_number)
@@ -18934,9 +19206,17 @@ class MainFrame(wx.Frame):
             if retry and index
             else (0 if retry else row.response_number)
         )
-        rows = deepcopy([item for item in source._rows if 0 < item.response_number <= stop])
+        rows = (
+            deepcopy([item for item in source._rows if 0 < item.response_number <= stop])
+            if rewind != "files"
+            else []
+        )
         codex_account = getattr(source, "_codex_plan_account", UNBOUND)
-        announce("Preparing a conversation copy. Workspace files will stay as they are.")
+        if rewind:
+            source._rewinding_files = True
+            announce("Putting files back.")
+        else:
+            announce("Preparing a conversation copy. Workspace files will stay as they are.")
 
         def work():
             error = ""
@@ -18955,6 +19235,7 @@ class MainFrame(wx.Frame):
                     else None
                 )
                 turns = captured
+                checkpoint = ""
                 if entry is not None:
                     identity = source_identity(entry)
                     loaded = load_turns(entry)
@@ -18965,6 +19246,8 @@ class MainFrame(wx.Frame):
                             loaded[: len(captured)], captured, expected_prompts, strict=True
                         )
                     ):
+                        if len(loaded) == len(captured):
+                            checkpoint = loaded[index].prompt_id
                         turns = [
                             replace(
                                 a,
@@ -18981,22 +19264,49 @@ class MainFrame(wx.Frame):
                     entry = HistoryEntry(backend, "", title, "", 0, cwd=cwd)
                     request = RecoveryRequest(entry, index, "retry" if retry else "branch")
                 result = prepare_recovery(request, turns)
+                if rewind:
+                    import claude_session
+
+                    if backend != BACKEND_CLAUDE or not session_id or not checkpoint:
+                        raise ValueError("The saved conversation no longer matches the one shown.")
+                    binary = claude_session._find_claude()
+                    if not binary:
+                        raise ValueError("Claude Code was not found.")
+                    ok, said = claude_session.rewind_files(binary, cwd, session_id, checkpoint)
+                    if not ok:
+                        error = said or "Claude Code could not restore the checkpoint."
             except Exception as exc:
-                error = str(exc)
-            wx.CallAfter(done, result, error)
+                error = str(exc) or type(exc).__name__
+            _call_after_alive(done, result, error)
 
         def done(result, error):
-            if not self or not source:
+            if not self:
                 return
+            if rewind:
+                if source:
+                    source._rewinding_files = False
+                if error or rewind == "files":
+                    said = (
+                        f"Files not put back: {error}"
+                        if error
+                        else "Files put back to how they were before that message."
+                    )
+                    self._set_status_text(said)
+                    announce(said)
+                    return
             if (
-                self.notebook.GetCurrentPage() is not source
+                not source
+                or self.notebook.GetCurrentPage() is not source
                 or source._turns is not request_turns
                 or len(source._turns) != len(captured)
                 or source._session_id != session_id
                 or source._run_in_progress()
                 or source.prompt.GetValue() != request_draft
             ):
-                announce("Conversation copy cancelled because the active conversation changed.")
+                announce(
+                    ("Files put back. " if rewind else "")
+                    + "Conversation copy cancelled because the active conversation changed."
+                )
                 return
             if error:
                 announce(f"Could not copy the conversation: {error}")
@@ -19023,9 +19333,8 @@ class MainFrame(wx.Frame):
             panel.prompt.SetValue(result.prompt)
             panel._attachments = list(result.attachments)
             panel.focus_prompt()
-            announce(
-                f"{result.label} ready. The copy is created when you Send. Workspace files are unchanged."
-            )
+            files = "Files put back." if rewind else "Workspace files are unchanged."
+            announce(f"{result.label} ready. The copy is created when you Send. {files}")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -19640,6 +19949,20 @@ class MainFrame(wx.Frame):
 
             self.Bind(wx.EVT_MENU, _gui_work(f"Narration: {label}", set_narration), item)
         return menu
+
+    def _set_tool_detail(self, mode: str) -> None:
+        SETTINGS.tool_detail = mode
+        for page in self._session_panels():
+            index = page._selected_row()
+            selected = page._displayed[index] if index >= 0 else None
+            page._refresh_list()
+            if selected is not None:
+                for position, row in enumerate(page._displayed):
+                    if row is selected:
+                        page._select_row(position)
+                        break
+        label = TOOL_DETAIL[mode][0].replace("&", "")
+        self._announce_setting(label if SETTINGS.save() else _SAVE_FAILED)
 
     def _set_narration(self, mode: str) -> None:
         SETTINGS.narration = mode
@@ -20826,7 +21149,13 @@ class MainFrame(wx.Frame):
         if self._app_mode == APP_MODE_CHAT and self.chat_panel is not None:
             self.chat_panel.on_computer_use_item(None)
             return
-        announce("Computer Use is available in Chat mode.")
+        page = self.notebook.GetCurrentPage()
+        if isinstance(page, SessionPanel) and page.selected_backend() == BACKEND_CLAUDE:
+            from computer_dialog import toggle_claude
+
+            toggle_claude(page, announce)
+            return
+        announce("Computer Use is available in Claude Code and Chat.")
 
     def _connected_tools_active(self) -> None:
         from connected_dialogs import show_connected_tools_dialog
@@ -20938,6 +21267,8 @@ class MainFrame(wx.Frame):
                 refresh()
 
     def _on_close(self, event: wx.CloseEvent) -> None:
+        project_launcher.shutdown(self)
+        voice_assistant.shutdown(self)
         self._agent_files_serial = getattr(self, "_agent_files_serial", 0) + 1
         self._desktop_shortcut_serial = getattr(self, "_desktop_shortcut_serial", 0) + 1
         timer = getattr(self, "_links_timer", None)
@@ -21092,6 +21423,11 @@ Alt+E edits whatever is selected; in the text, Ctrl+S saves.
 Ctrl+Shift+R: repeat the last announcement.
 Ctrl+Shift+B: browse code blocks. Ctrl+Shift+L: browse links, in Agent or Chat mode.
 Ctrl+Comma: Preferences. F1: this list.
+Projects: open, create or show projects, continue the last conversation, or open the Assistant.
+Project Launcher lets Claude on your phone start sessions in folders you choose.
+On Windows, Projects, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
+Claude MCP Servers in Projects manages tools in a connected Claude session.
+Options, Tool detail hides tool results or entire tool steps. Find still searches them.
 
 Prompt
 Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send.
@@ -21099,12 +21435,18 @@ With "Send with Ctrl+Enter" on in Preferences, Enter inserts a new line instead 
 Ctrl+Shift+P: saved prompts. In its list, Enter inserts one and Delete removes it.
 Ctrl+/: slash commands. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
 Ctrl+Period or Shift+Escape: stop the running task.
+Ctrl+B: ask Claude Code to move waiting commands and agents to the background.
+Conversation, Find and Browse, Background Tasks: read output or stop one task.
 Ctrl+Shift+K: compact the conversation. Ctrl+Shift+N: start a fresh one.
 Ctrl+E: export the conversation.
 Ctrl+Up or Alt+Up: into the newest response.
 
 Responses
 Up and Down: rows. Ctrl+Down: next response.
+H: next message. 2: reply or thought. 3: your message. 4: tool or system message.
+L: next list. I: next list item. Add Shift to any jump to go back.
+K: choose a link in this response.
+In Claude, Conversation, Find and Browse, Conversation Copies, Rewind Before Here can restore files, retry in a new tab, or both.
 Enter: read the row in full. Shift+Enter: read the response as a formatted page.
 Applications key: the row's actions.
 C: copy the row. Shift+C: copy the whole response. Ctrl+Shift+C: copy its last code block.
@@ -21290,6 +21632,8 @@ def main() -> int:
         wx.CallLater(1500, frame.Close)
     else:
         frame.Show()
+        project_launcher.startup(frame, cfg)
+        voice_assistant.startup(frame)
         frame.watch_for_links()
         frame.watch_model_catalogs()
         if link:
@@ -21304,6 +21648,8 @@ def main() -> int:
         # Abandoned downloads are tens of megabytes each.
         wx.CallLater(8000, sweep_temporary_files)
     app.MainLoop()
+    project_launcher.shutdown(frame)
+    voice_assistant.shutdown(frame)
     # The main window, destroyed as the loop ended, is only queued for
     # deletion. Left queued, wxMSW tears the app down around it and prints
     # "UnregisterClass failed ... Class still has open windows". One more idle

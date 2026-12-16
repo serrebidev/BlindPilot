@@ -13,6 +13,8 @@ def _bare_session() -> claude_session.ClaudeSession:
     session = claude_session.ClaudeSession.__new__(claude_session.ClaudeSession)
     session._state = threading.Lock()
     session._running_tasks = {}
+    session._background_ids = set()
+    session._finished_tasks = {}
     return session
 
 
@@ -31,6 +33,46 @@ def test_the_reader_keeps_every_running_task_until_the_cli_says_it_ended():
 
     session._note_task({"type": "system", "subtype": "task_notification", "task_id": "t1"})
     assert session.running_tasks() == [("t2", "local_bash")]
+
+
+def test_a_moved_task_stays_readable_after_a_final_patch_or_notification():
+    session = _bare_session()
+
+    def send(task_id, subtype, **fields):
+        session._note_task({"type": "system", "subtype": subtype, "task_id": task_id, **fields})
+
+    send("a", "task_started", description="Run server")
+    send("b", "task_started", description="Monitor", is_backgrounded=True)
+    send("c", "task_started", description="Foreground")
+    send("a", "task_updated", patch={"is_backgrounded": True})
+    send("c", "task_notification", status="completed")
+    assert session.task_list() == [
+        ("a", "Run server", "running in background"),
+        ("b", "Monitor", "running in background"),
+    ]
+    send("a", "task_updated", patch={"status": "killed"})
+    send("a", "task_notification", status="stopped")
+    send("b", "task_notification", status="failed")
+    assert session.running_tasks() == []
+    assert session.task_list() == [("b", "Monitor", "failed"), ("a", "Run server", "stopped")]
+
+
+def test_background_request_and_clean_task_output(monkeypatch):
+    session = _bare_session()
+    asked = []
+
+    def answer(subtype, **fields):
+        asked.append((subtype, fields))
+        output = "\x1b[31mred\x1b[0m\r\n1%\r100%"
+        return {"subtype": "success", "response": {"output": output, "truncated": True}}
+
+    monkeypatch.setattr(session, "send_control", answer)
+    assert session.background_tasks()
+    assert session.task_output("task") == "Only the end of the output is available.\n\nred\n100%"
+    assert asked == [("background_tasks", {}), ("get_task_output", {"task_id": "task"})]
+    monkeypatch.setattr(session, "send_control", lambda *args, **kwargs: None)
+    assert not session.background_tasks()
+    assert "could not" in session.task_output("task")
 
 
 def test_stop_task_names_only_the_chosen_task(monkeypatch):

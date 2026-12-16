@@ -1,5 +1,8 @@
 """Recovery chooses a new session; it never resumes the source for a prompt."""
 
+import claude_session
+import claude_worker
+import installers
 import pytest
 
 from session_history import HistoryEntry, HistoryTurn
@@ -135,9 +138,20 @@ def test_empty_success_cannot_capture_the_next_completed_responses_number():
     assert turn_index_for_response(turns, 2) == 1
 
 
-@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize(
+    "rewind, changed, stale, ok",
+    [
+        ("", False, False, True),
+        ("", True, False, True),
+        ("files", False, False, True),
+        ("both", False, False, True),
+        ("both", True, False, True),
+        ("both", False, True, True),
+        ("both", False, False, False),
+    ],
+)
 def test_agent_copy_restores_mode_and_attachments_but_discards_stale_completion(
-    monkeypatch, changed
+    monkeypatch, rewind, changed, stale, ok
 ):
     from types import SimpleNamespace
     import blindpilot_app as app
@@ -158,14 +172,32 @@ def test_agent_copy_restores_mode_and_attachments_but_discards_stale_completion(
         "Thread",
         lambda target, **kw: SimpleNamespace(start=lambda: jobs.append(target)),
     )
-    monkeypatch.setattr(app.wx, "CallAfter", lambda cb, *args: callbacks.append((cb, args)))
+    monkeypatch.setattr(app, "_call_after_alive", lambda cb, *args: callbacks.append((cb, args)))
     import conversation_export
     import session_history
 
     for holder in (app, conversation_export, session_history):
         if hasattr(holder, "list_history"):
             monkeypatch.setattr(holder, "list_history", lambda **kw: [])
-    monkeypatch.setattr(app, "announce", lambda text: None)
+    restored, said = [], []
+    monkeypatch.setattr(app, "announce", said.append)
+    if rewind:
+        entry = HistoryEntry("claude", "source", "Title", "", 0)
+        turns = [HistoryTurn("Describe", "answer", prompt_id="checkpoint")]
+        if stale:
+            turns.append(HistoryTurn("Describe", "newer answer"))
+        # Modules that import these inside a function read session_history
+        # when called, so these holders cover every copy.
+        for holder in (app, session_history):
+            monkeypatch.setattr(holder, "list_history", lambda **kw: [entry])
+            monkeypatch.setattr(holder, "load_turns", lambda entry: turns)
+        for holder in (app, claude_session, claude_worker, installers):
+            monkeypatch.setattr(holder, "_find_claude", lambda: "claude")
+        monkeypatch.setattr(
+            claude_session,
+            "rewind_files",
+            lambda *args: restored.append(args) or (ok, "Missing checkpoint"),
+        )
     source = SimpleNamespace(
         _run_in_progress=lambda: False,
         _session_id="source",
@@ -191,14 +223,20 @@ def test_agent_copy_restores_mode_and_attachments_but_discards_stale_completion(
     frame = SimpleNamespace(
         notebook=notebook,
         _add_session=lambda *args, **kwargs: opened.append(destination) or destination,
+        _set_status_text=lambda text: None,
     )
-    app.MainFrame._recover_agent_response(frame, source, source._rows[0], True)
+    app.MainFrame._recover_agent_response(frame, source, source._rows[0], True, rewind=rewind)
+    assert not restored
     if changed:
         notebook.active = object()
     jobs.pop()()
     callback, args = callbacks.pop()
     callback(*args)
-    if changed:
+    if rewind:
+        assert not source._rewinding_files
+        assert restored == ([] if stale else [("claude", ".", "source", "checkpoint")])
+        assert ("Files put back" in said[-1]) == (not stale and ok)
+    if changed or stale or not ok or rewind == "files":
         assert not opened
     else:
         assert opened == [destination]
@@ -207,3 +245,37 @@ def test_agent_copy_restores_mode_and_attachments_but_discards_stale_completion(
         assert destination.prompt.GetValue() == "Describe"
         assert selections == [app._MODE_VALUES.index(source.mode)]
         assert destination.mode == source.mode
+
+
+@pytest.mark.parametrize("choice", [0, 1, 2])
+def test_rewind_never_restores_files_without_explicit_confirmation(monkeypatch, choice):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import blindpilot_app as app
+    from markdown_rows import Row
+
+    page = SimpleNamespace(
+        _run_in_progress=lambda: False,
+        _session_id="source",
+        _session_backend="claude",
+        _selected_row=lambda: 0,
+        _displayed=[Row("you", "Describe", "Describe", 1)],
+        _turns=[app.Turn("Describe", "answer", response_number=1)],
+    )
+    requests, confirmations = [], []
+    frame = SimpleNamespace(
+        notebook=SimpleNamespace(GetCurrentPage=lambda: page),
+        _claude_page=lambda what: page,
+        _recover_agent_response=lambda *args, **kwargs: requests.append(kwargs),
+    )
+    dialog = SimpleNamespace(ShowModal=lambda: app.wx.ID_OK, GetSelection=lambda: choice)
+    monkeypatch.setattr(app.wx, "SingleChoiceDialog", lambda *args: nullcontext(dialog))
+    monkeypatch.setattr(
+        app.wx, "MessageBox", lambda *args: confirmations.append(args[2]) or app.wx.NO
+    )
+    app.MainFrame._put_files_back_active(frame)
+    if choice == 0:
+        assert not confirmations and requests == [{"retry": True, "rewind": ""}]
+    else:
+        assert not requests and confirmations[0] & app.wx.NO_DEFAULT

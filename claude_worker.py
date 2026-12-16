@@ -24,7 +24,7 @@ import queue
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from agent_backends import (
     BACKEND_CLAUDE,
@@ -36,7 +36,6 @@ from agent_backends import (
     claude_limit_warning,
     ignore_subagents,
     subagent_line,
-    subagent_status,
 )
 import backend_pool
 import claude_fable
@@ -46,6 +45,9 @@ import diagnostics
 from markdown_rows import SentenceStreamer
 from process_utils import no_window_kwargs, windows_shutdown_words
 from questions import AskQuestions, Question, _questions, question_summary
+
+if TYPE_CHECKING:
+    from computer_dialog import ComputerDrive
 import remote_sessions
 from task_list import CLAUDE_TASK_TOOLS
 
@@ -229,10 +231,12 @@ class ClaudeWorker(threading.Thread):
         fork_at: str = "",
         agent: str = "",
         allow_fable_overage: bool = False,
+        computer: ComputerDrive | None = None,
     ):
         super().__init__(daemon=True)
         # {"enabled", "name", "reattach"}: Remote Control as the tab wants it.
         self._remote_control = remote_control
+        self._computer = computer.executor(lambda: self._cancelled) if computer else None
         self._api_key = api_key
         self._chosen_fable = claude_fable.is_fable(model)
         self._allow_fable_overage = allow_fable_overage
@@ -416,16 +420,22 @@ class ClaudeWorker(threading.Thread):
                 summary = subagent_line(event.get("summary"))
                 tool = str(event.get("last_tool_name") or "")
                 report(agent_id, "", "", summary or (f"Using {tool}" if tool else ""))
-            elif subtype == "task_notification":
+            elif subtype in ("task_updated", "task_notification"):
+                moved, ending = claude_session.task_change(event)
+                if not ending:
+                    agent_id = session.agent_tasks.get(task_id, "")
+                    if moved and agent_id and agent_id not in session.background_agents:
+                        session.background_agents.add(agent_id)
+                        report(agent_id, "", "", "Moved to the background")
+                    return
                 agent_id = session.agent_tasks.pop(task_id, "")
                 if not agent_id:
                     return
-                status = subagent_status(event.get("status")) or SUBAGENT_COMPLETED
                 report(
                     agent_id,
                     "",
-                    status,
-                    subagent_line(event.get("summary")) or f"Finished: {status}",
+                    ending,
+                    subagent_line(event.get("summary")) or f"Finished: {ending}",
                 )
             return
         message = event.get("message")
@@ -564,7 +574,7 @@ class ClaudeWorker(threading.Thread):
     def _handle_control_request(self, event: dict) -> None:
         """Answer one control request from the CLI.
 
-        Only `can_use_tool` reaches us, because that is the only kind
+        Apart from opted-in desktop tools, only `can_use_tool` reaches us, because that is the only kind
         `--permission-prompt-tool stdio` turns on. AskUserQuestion arrives that
         way too: the CLI asks permission to run it and takes the answers back in
         the tool's own input, so the dialog is opened here and what the person
@@ -577,6 +587,13 @@ class ClaudeWorker(threading.Thread):
         request_id = event.get("request_id")
         if not isinstance(request, dict) or not isinstance(request_id, str):
             return
+        if request.get("subtype") == "mcp_message" and self._computer is not None:
+            from computer_tools import desktop_reply
+
+            reply = desktop_reply(event, self._computer)
+            if reply is not None:
+                self._write_json(reply)
+                return
         if request.get("subtype") != "can_use_tool":
             # Nothing else is switched on for this session. Say so rather than
             # stay silent, so an unexpected request cannot stall the turn.
@@ -710,6 +727,7 @@ class ClaudeWorker(threading.Thread):
             api_key=self._api_key,
             suggestions=claude_session.use_suggestions and self._on_suggestion is not None,
             agent=self._agent,
+            computer=self._computer is not None,
         )
         session = self._take(wants, binary)
         if session is None:

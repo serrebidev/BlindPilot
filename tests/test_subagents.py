@@ -186,6 +186,19 @@ def test_claude_agents_are_followed_from_the_tool_call_to_the_notification():
     assert session.agent_tasks == {}
 
 
+def test_a_moved_agent_stays_active_until_the_cli_reports_its_end():
+    reports = []
+    worker, session = _claude(reports)
+    session.agent_tasks["a"] = "tool"
+    update = {"type": "system", "subtype": "task_updated", "task_id": "a"}
+    worker._track_subagents({**update, "patch": {"is_backgrounded": True}}, session)
+    assert session.background_agents == {"tool"}
+    assert "background" in reports[-1][-1]
+    worker._track_subagents({**update, "patch": {"status": "killed"}}, session)
+    assert session.agent_tasks == {}
+    assert reports[-1][2] == SUBAGENT_STOPPED
+
+
 def test_a_background_agents_launch_is_not_its_answer():
     reports = []
     worker, session = _claude(reports)

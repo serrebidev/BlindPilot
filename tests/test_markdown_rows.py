@@ -89,16 +89,19 @@ def test_heading_becomes_labelled_prose_row():
     assert heading.payload == "Setup steps"
 
 
-def test_bullet_list_is_one_row_by_default():
+def test_bullet_list_has_one_navigable_row_per_item():
     text = "Steps:\n\n- First item\n- Second item\n- Third item"
     rows = parse_response(text, 1)
-    assert kinds(rows) == ["header", "prose", "list"]
-    lst = rows[2]
-    assert lst.kind == "list"
-    assert "First item" in lst.payload
-    assert "Second item" in lst.payload
-    assert "Third item" in lst.payload
-    assert lst.label.startswith("List: ")
+    assert kinds(rows) == ["header", "prose", "list", "list", "list"]
+    assert [r.payload for r in rows[2:]] == ["First item.", "Second item.", "Third item."]
+    assert all(r.item_start and r.label.startswith("List: ") for r in rows[2:])
+    assert [r.list_start for r in rows[2:]] == [True, False, False]
+
+
+def test_nested_and_adjacent_lists_keep_their_own_starts():
+    rows = parse_response("- Outer\n  - Nested\n- Last\n\n1. Next list", 1)[1:]
+    assert [r.list_start for r in rows] == [True, True, False, True]
+    assert all(r.item_start for r in rows)
 
 
 def test_blockquote_row():
@@ -162,11 +165,11 @@ def test_reassemble_fences_code_rows_that_have_no_language():
 def test_mixed_document_order_is_preserved():
     text = "# Title\n\nOpening prose.\n\n```bash\nls -la\n```\n\n- one\n- two\n\nClosing remark."
     rows = parse_response(text, 1)
-    assert kinds(rows) == ["header", "heading", "prose", "code", "list", "prose"]
+    assert kinds(rows) == ["header", "heading", "prose", "code", "list", "list", "prose"]
     assert rows[1].label == "Title"  # no '#', no "Heading:" prefix
     assert rows[3].payload == "ls -la"
     assert rows[3].language == "Bash"
-    assert rows[5].payload == "Closing remark."
+    assert rows[6].payload == "Closing remark."
 
 
 def test_emojis_are_stripped_from_prose():

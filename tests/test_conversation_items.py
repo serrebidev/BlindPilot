@@ -209,6 +209,7 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
         "_task_list_active",
         "_queued_messages_active",
         "_stop_background_task_active",
+        "_send_to_background_active",
         "_put_files_back_active",
         "_connected_tools_active",
         "_open_sessions_active",
@@ -235,7 +236,8 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
         agent_chords = (
             "Ctrl+Shift+J",
             "&Queued Messages…",
-            "Stop Back&ground Task…",
+            "Back&ground Tasks…",
+            "Ctrl+B",
             "&Connected Tools…",
             "&Open Sessions…",
             "Computer &Use…",

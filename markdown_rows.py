@@ -3,7 +3,7 @@
 Each assistant turn arrives as Markdown text. We run it through
 ``markdown-it-py`` to get a token stream, then flatten that into an ordered
 list of :class:`Row` objects — one header row per response, one prose row per
-paragraph / heading / list / quote block, and one *code* row per fenced code
+paragraph / heading / list item / quote block, and one *code* row per fenced code
 block.
 
 Built for a screen-reader user, so prose is delivered as clean **plain text**:
@@ -38,15 +38,10 @@ _MD = MarkdownIt("commonmark").enable("table")
 # <details> or <div> block are wanted, never the tags.
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
-# Container blocks we recurse INTO only when they hold a fenced code block, so
-# that nested code still becomes its own pristine code row. Without a nested
-# fence, the whole container is emitted as a single prose row.
-_CONTAINER_OPENS = {
-    "bullet_list_open",
-    "ordered_list_open",
-    "blockquote_open",
-    "list_item_open",
-}
+# Container blocks we recurse INTO when they hold a fenced code block or a
+# list, so that nested code still becomes its own pristine code row and each
+# list item is reachable. Otherwise the whole container is a single prose row.
+_CONTAINER_OPENS = {"blockquote_open", "list_item_open"}
 
 _CODE_TYPES = {"fence", "code_block"}
 
@@ -123,6 +118,9 @@ class Row:
     language: Optional[str] = None  # display name, code rows only
     lang_token: Optional[str] = None  # raw fence info word, code rows only
     source: Optional[str] = None  # original Markdown on headers, before speech cleanup
+    message_start: bool = False
+    list_start: bool = False
+    item_start: bool = False
 
 
 def _is_noise(cp: int) -> bool:
@@ -250,7 +248,7 @@ def _prose_label(kind: str, text: str) -> str:
 def _kind_for(open_type: str) -> str:
     if open_type == "heading_open":
         return "heading"
-    if open_type in ("bullet_list_open", "ordered_list_open"):
+    if open_type == "list_item_open":
         return "list"
     if open_type == "blockquote_open":
         return "quote"
@@ -332,9 +330,20 @@ def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
                 _emit_table(inner, rows, response_number)
                 i = close_idx + 1
                 continue
-            # Recurse into a container only to rescue a nested code fence;
-            # otherwise the whole container is one prose row.
-            if tok.type in _CONTAINER_OPENS and _contains_code(inner):
+            # Preserve list boundaries even for adjacent lists, nested lists
+            # and items whose first block is code.
+            start = len(rows)
+            if tok.type in ("bullet_list_open", "ordered_list_open"):
+                _emit(inner, rows, response_number)
+                if len(rows) > start:
+                    rows[start].list_start = True
+                i = close_idx + 1
+                continue
+            # Recurse into a container only to rescue a nested code fence or
+            # list item; otherwise the whole container is one prose row.
+            if tok.type in _CONTAINER_OPENS and (
+                _contains_code(inner) or any(t.type == "list_item_open" for t in inner)
+            ):
                 _emit(inner, rows, response_number)
             else:
                 payload = _tidy_prose(_block_plain_text(inner))
@@ -350,6 +359,8 @@ def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
                             response_number=response_number,
                         )
                     )
+            if tok.type == "list_item_open" and len(rows) > start:
+                rows[start].item_start = True
             i = close_idx + 1
             continue
         i += 1
@@ -375,6 +386,8 @@ def parse_response(text: str, response_number: int) -> List[Row]:
         return rows
     tokens = _MD.parse(full)
     _emit(tokens, rows, response_number)
+    if len(rows) > 1:
+        rows[1].message_start = True
     return rows
 
 

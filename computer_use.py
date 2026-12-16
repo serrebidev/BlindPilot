@@ -92,12 +92,14 @@ class ComputerUseSession:
                 title = str(window.window_text() or "")
                 if _is_blindpilot(window):
                     continue
+                if self._process and window.element_info.process_id != self._process.pid:
+                    continue
                 if self._title:
                     if self._title.lower() in title.lower():
                         self._window = window
                         window.set_focus()
                         return title
-                elif window.is_active():
+                elif self._process or window.is_active():
                     self._window = window
                     return title
                 if window.element_info.process_id:
@@ -137,7 +139,7 @@ class ComputerUseSession:
         refs = []
         for index, control in enumerate(descendants, 1):
             info = control.element_info
-            refs.append(ControlRef(index, str(info.control_type), str(control.window_text())))
+            refs.append(ControlRef(index, str(info.control_type), str(info.name or "")))
         if not refs:
             raise ComputerUseError("The target window shows no accessible controls.") from None
         return refs
@@ -183,12 +185,8 @@ class ComputerUseSession:
             return f"Set control {number}."
         except Exception:
             pass
-        try:
-            control.set_focus()
-            control.type_keys(text, with_spaces=True)
-            return f"Typed into control {number}."
-        except Exception:
-            raise ComputerUseError(f"Control {number} takes no text from its tree.") from None
+        # type_keys interprets text as shortcuts and can type in a different window.
+        raise ComputerUseError(f"Control {number} takes no text from its tree.")
 
 
 def screenshot_png() -> bytes:

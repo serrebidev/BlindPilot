@@ -7,7 +7,7 @@ longer match rows. Each row's start offset does.
 from __future__ import annotations
 
 import blindpilot_app as app
-from doubles import panel_stub
+from doubles import KeyEvent, panel_stub
 
 
 def test_a_caret_anywhere_in_a_row_names_that_row():
@@ -118,6 +118,52 @@ def test_selecting_a_row_puts_the_caret_at_its_start(monkeypatch):
     app.SessionPanel._select_row(panel, 2)
     assert panel.responses_text.caret == 14
     assert app.SessionPanel._selected_row(panel) == 2
+
+
+def test_quick_navigation_moves_the_caret_to_message_and_list_boundaries(monkeypatch):
+    monkeypatch.setattr(app.SETTINGS, "text_view", True)
+    panel = _panel([])
+    panel._rows = [
+        app.Row("you", "You: hi", "hi", 1),
+        app.Row("thinking", "Checking", "Checking", 1),
+        app.Row("tool", "Test", "Test", 1),
+        *app.parse_response("Answer\n\n- One\n- Two\n\nThen\n\n- Three", 1),
+        app.Row("error", "Timeout", "Timeout", 1),
+    ]
+    panel._focus_row = panel._select_row
+    app.SessionPanel._refresh_list(panel)
+
+    def press(key, expected, shift=False):
+        event = KeyEvent(ord(key), shift=shift)
+        app.SessionPanel._on_list_key(panel, event)
+        assert not event.skipped
+        assert panel._selected_row() == expected
+
+    press("H", 1)
+    press("2", 4)
+    press("L", 5)
+    press("I", 6)
+    press("L", 8)
+    press("L", 5, shift=True)
+    press("4", 9)
+    press("H", 9)
+    assert panel.announced[-1] == "No next message"
+    press("3", 0, shift=True)
+
+
+def test_link_key_is_scoped_to_the_selected_response_and_leaves_shortcuts_alone():
+    opened = []
+    panel = panel_stub(
+        _displayed=[app.Row("prose", "Docs", "Docs", 7)],
+        _selected_row=lambda: 0,
+        open_items=lambda kind, number: opened.append((kind, number)),
+    )
+    for modifier in ("cmd", "control", "alt"):
+        event = KeyEvent(ord("K"), **{modifier: True})
+        app.SessionPanel._on_list_key(panel, event)
+        assert event.skipped
+    app.SessionPanel._on_list_key(panel, KeyEvent(ord("K")))
+    assert opened == [("links", 7)]
 
 
 class _KeyEvent:

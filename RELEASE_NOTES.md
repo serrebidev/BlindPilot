@@ -1,3 +1,25 @@
+# BlindPilot 0.72.0
+
+**A Projects menu.** Open Project and New Project pick or create a folder inside your Projects folder and open a tab there. Continue Last Conversation resumes the newest conversation in the current folder, skipping hidden ones and ones that cannot be resumed. Show Projects Folder opens it in the file manager.
+
+**Talk to BlindPilot (Windows).** Projects, Voice Input sets up dictation through the Windows speech engine, so audio stays on your computer. Listen once, listen continuously, or listen for "Hey BlindPilot". An optional global shortcut (double tap Control, double tap Shift, or Ctrl+Alt+V) starts listening from any app. Say "talk to" and a tab name to choose a tab, or "talk to the assistant". The Assistant is a separate tab for general questions; it always starts in Plan mode and never takes a project's permission setting. Spoken replies can be read with System Speech. Use headphones so a spoken reply cannot become a new prompt. Say "stop listening" to stop.
+
+**Start Claude sessions from your phone.** Projects, Project Launcher runs Claude Code's Remote Control for folders you choose and confirm, so the Claude app on your phone can start sessions in them while BlindPilot is open. Each folder runs as its own process and stops with BlindPilot or when you remove it.
+
+**Claude MCP servers.** Projects, Claude MCP Servers lists the servers in the running Claude Code session, with their tools and state. Enable, disable or reconnect one, and refresh the list. Sign-in and adding servers stay in Claude Code.
+
+**Claude background tasks.** Ctrl+B asks Claude Code to move waiting commands and agents to the background. Conversation, Find and Browse, Background Tasks reads a task's output or stops just that task, and lists recent background work.
+
+**Rewind before here.** On a Claude message, Conversation Copies, Rewind Before Here rewinds the conversation, puts back the files Claude edited, or does both. Putting files back asks first and only runs when the saved history still matches.
+
+**Computer Use can drive desktop apps for Claude.** Claude Code tabs can now use Computer Use too. You can open an app or find a window by title, approve each action, or rehearse, where the model reads controls and only describes what it would change. On Windows the stop key works again.
+
+**Faster reading of answers.** In the answers list, H moves to the next message, 2 to the next reply or thought, 3 to your next message, 4 to the next tool or system message, I to the next list item and L to the next list. Add Shift to go back. K chooses a link in the selected response. List items are now their own rows.
+
+**Tool detail.** Options, Tool detail shows tools and results, one line per tool, or replies only. Hidden rows are still found by Find.
+
+**Honest gaps.** Voice input was tested with synthetic speech and Windows hotkey events, not a live microphone. Project Launcher was not tested with a live phone session. Rewind was not tested against a live Claude checkpoint, and Computer Use for Claude was not tested in a live model turn. NVDA read the new dialogs, navigation keys, rewind choices, MCP list, task output and Computer Use dialog in testing; JAWS and VoiceOver have not been heard. Please tell us what you hear.
+
 # BlindPilot 0.71.0
 
 **Codex can write in more than one folder.** Type `/add-dir` and a folder in a Codex tab, and Codex may also write there from your next message, beside the tab's own folder. Typing `/add-dir` alone lists the folders you added. It works whenever Codex's sandbox lets it write, so not in Plan mode or under a named permission profile. Command Code's `/add-dir` works as before.

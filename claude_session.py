@@ -30,7 +30,9 @@ import backend_pool
 from owned_process import owned_popen
 from agent_backends import (
     BACKEND_CLAUDE,
+    _strip_terminal_noise,
     ask_through_the_tool,
+    subagent_status,
     subprocess_env,
 )
 from process_utils import (
@@ -297,6 +299,7 @@ class Wants:
     # Run as agent: one of the agents Claude Code offers for the folder, or ""
     # for its own. Fixed at start, so a change starts a new process.
     agent: str = ""
+    computer: bool = False
 
 
 ASK_THROUGH_THE_TOOL = ask_through_the_tool("AskUserQuestion")
@@ -469,6 +472,22 @@ def build_command(binary: str, wants: Wants, prompt_tool: str) -> list[str]:
     return cmd
 
 
+def task_change(event: dict) -> tuple[bool, str]:
+    """Background flag and terminal status. A stopped task may send only a patch."""
+    subtype = event.get("subtype")
+    data = event.get("patch") if subtype == "task_updated" else event
+    if not isinstance(data, dict):
+        return False, ""
+    status = (
+        subagent_status(data.get("status"))
+        if subtype in ("task_updated", "task_notification")
+        else ""
+    )
+    if status not in ("completed", "failed", "stopped"):
+        status = "completed" if subtype == "task_notification" else ""
+    return bool(data.get("is_backgrounded")), status
+
+
 class ClaudeSession:
     """One live process and the two threads that belong to it, not to a turn."""
 
@@ -505,6 +524,8 @@ class ClaudeSession:
         # alike: task id -> what it is doing. Kept by the reader, so it stays
         # right between turns, when no worker is reading.
         self._running_tasks: dict[str, str] = {}
+        self._background_ids: set[str] = set()
+        self._finished_tasks: dict[str, tuple[str, str]] = {}
         # Called on every event the CLI sends, so the pool's idle clock
         # measures silence from the CLI rather than time since the last prompt.
         self.on_event: Optional[Callable[[], None]] = None
@@ -546,7 +567,17 @@ class ClaudeSession:
             **own_group_kwargs(),
             **(popen_kwargs or {}),
         )
-        return cls(proc, wants)
+        session = cls(proc, wants)
+        if wants.computer:
+            reply = session.send_control(
+                "initialize", timeout=_INIT_SECONDS, hooks=None, sdkMcpServers=["blindpilot"]
+            )
+            if not session._confirmed(reply):
+                session.stop()
+                raise RuntimeError(
+                    "Claude Code did not accept Computer Use. Turn it off or update Claude Code."
+                )
+        return session
 
     # ----- who hears the events -----
     def attach(self) -> queue.Queue:
@@ -627,6 +658,15 @@ class ClaudeSession:
                     if event.get("type") == "control_response":
                         self._settle(event)
                         continue
+                    if self.wants.computer and event.get("type") == "control_request":
+                        # The CLI can request SDK metadata before a turn attaches.
+                        # Actions always belong to a turn and its Stop button.
+                        from computer_tools import desktop_reply
+
+                        reply = desktop_reply(event)
+                        if reply is not None:
+                            self.write_json(reply)
+                            continue
                     if event.get("type") == "prompt_suggestion":
                         self._suggest(event.get("suggestion"))
                         continue
@@ -669,13 +709,50 @@ class ClaudeSession:
             if subtype == "task_started":
                 what = str(event.get("description") or event.get("task_type") or "").strip()
                 self._running_tasks[task_id] = " ".join(what.split())[:120] or "Background task"
-            elif subtype == "task_notification":
-                self._running_tasks.pop(task_id, None)
+            if task_id not in self._running_tasks:
+                return
+            background, status = task_change(event)
+            if background:
+                self._background_ids.add(task_id)
+            if status:
+                what = self._running_tasks.pop(task_id)
+                if task_id in self._background_ids:
+                    self._background_ids.remove(task_id)
+                    self._finished_tasks[task_id] = (what, status)
+                    if len(self._finished_tasks) > 100:
+                        del self._finished_tasks[next(iter(self._finished_tasks))]
 
     def running_tasks(self) -> list[tuple[str, str]]:
         """(task id, description) for each task the CLI says is still running."""
         with self._state:
             return list(self._running_tasks.items())
+
+    def task_list(self) -> list[tuple[str, str, str]]:
+        """Running tasks first, then recent background tasks, newest first."""
+        with self._state:
+            return [
+                (key, what, "running in background" if key in self._background_ids else "running")
+                for key, what in self._running_tasks.items()
+            ] + [
+                (key, what, state) for key, (what, state) in reversed(self._finished_tasks.items())
+            ]
+
+    def background_tasks(self) -> bool:
+        return self._confirmed(self.send_control("background_tasks"))
+
+    def task_output(self, task_id: str) -> str:
+        response = self.send_control("get_task_output", task_id=task_id)
+        body = response.get("response") if response and self._confirmed(response) else None
+        if not isinstance(body, dict) or not isinstance(body.get("output"), str):
+            return (
+                "Claude Code could not return output. Only shell commands and monitors "
+                "provide output here. Follow agents in the Subagents running list."
+            )
+        lines = (line.rstrip("\r").split("\r")[-1] for line in body["output"].split("\n"))
+        text = _strip_terminal_noise("\n".join(lines)) or "No output yet."
+        if body.get("truncated"):
+            return "Only the end of the output is available.\n\n" + text
+        return text
 
     def stop_task(self, task_id: str) -> bool:
         """Stop one task, leaving the turn and every other task running."""
@@ -791,6 +868,8 @@ class ClaudeSession:
         if self._ended.is_set():
             return False
         if not self.alive():
+            return False
+        if self.wants.computer != wants.computer:
             return False
         if (self.wants.cwd, self.wants.effort, self.wants.suggestions, self.wants.agent) != (
             wants.cwd,
