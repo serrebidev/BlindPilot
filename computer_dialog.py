@@ -237,7 +237,8 @@ def show_computer_use_dialog(
             self.SetSizerAndFit(outer)
             start.Bind(wx.EVT_BUTTON, self._start)
             start.SetDefault()
-            self.app.SetFocus()
+            # GTK ignores focus set before the dialog is shown.
+            wx.CallAfter(self.app.SetFocus)
             self.CentreOnParent()
 
         def _browse(self, _event) -> None:

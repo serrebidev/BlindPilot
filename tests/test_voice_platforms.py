@@ -234,3 +234,23 @@ def test_mac_chord_is_ctrl_command_v_because_voiceover_keeps_ctrl_option(monkeyp
     assert heard == ["once", "locked"]
     remove()
     assert handlers == []
+
+
+def test_linux_without_the_portal_says_the_shortcut_is_unavailable(monkeypatch):
+    monkeypatch.setattr(voice, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        portal,
+        "watch_shortcuts",
+        lambda cancel, shortcuts, notify: notify(
+            None, "The desktop has no GlobalShortcuts portal."
+        ),
+    )
+    engine, status, keys, posted = _engine()
+    engine.set_hotkeys(True, "chord")
+    callback, args = posted.get(timeout=5)
+    callback(*args)
+    assert status == [
+        "Ctrl+Alt+V is unavailable. The desktop has no GlobalShortcuts portal. "
+        "Open Voice Input to start listening."
+    ]
+    engine.close()

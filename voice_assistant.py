@@ -293,7 +293,8 @@ def show_settings(frame):
         add(dialog.CreateButtonSizer(wx.OK | wx.CANCEL))
         dialog.SetSizerAndFit(layout)
         dialog.CentreOnParent()
-        action.SetFocus()
+        # GTK ignores focus set before the dialog is shown.
+        wx.CallAfter(action.SetFocus)
         if dialog.ShowModal() != wx.ID_OK:
             return
         saved = {
@@ -307,13 +308,15 @@ def show_settings(frame):
         return
     voice.key, voice.minutes, voice.speak = saved["key"], saved["minutes"], saved["speak"]
     voice.hands_free = hands_free
-    voice.configure()
-    if not mode:
-        voice.report("Voice settings saved. Microphone off.")
+    if not mode or not voice_input.needs_model():
+        voice.configure()
+        if mode:
+            voice.toggle(mode, local=True)
+        else:
+            voice.report("Voice settings saved. Microphone off.")
         return
-    if not voice_input.needs_model():
-        voice.toggle(mode, local=True)
-        return
+    # Ask before the shortcut is set up: a portal message arriving with this
+    # question cut it off for Orca.
     agreed = wx.MessageBox(
         f"Voice input on Linux needs an English speech model ({voice_input.SPEECH_MODEL_SIZE}) "
         "from the sherpa-onnx project on GitHub. It is downloaded once and runs on this "
@@ -322,6 +325,7 @@ def show_settings(frame):
         wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
         frame,
     )
+    voice.configure()
     if agreed != wx.YES:
         voice.report("Voice settings saved. Microphone off.")
         return

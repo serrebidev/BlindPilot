@@ -7,6 +7,8 @@ reached the button. These tests pin the rules a stand-in session can check.
 
 import struct
 import zlib
+from itertools import count
+from types import SimpleNamespace
 from threading import Event
 from unittest.mock import Mock
 
@@ -185,3 +187,49 @@ def test_linux_refuses_a_point_outside_the_target_window(monkeypatch):
         session.click(5, 30)
     with pytest.raises(ComputerUseError, match="left, right or middle"):
         session.click(20, 30, "side")
+
+
+@pytest.mark.parametrize("comes_forward, clicked", [(True, True), (False, False)])
+def test_linux_clicks_only_once_the_target_window_is_in_front(monkeypatch, comes_forward, clicked):
+    """Live under Orca, BlindPilot's window covered gedit until gedit took focus."""
+    import computer_use_linux as linux
+    from computer_use import ComputerUseError
+
+    mice = []
+
+    class Tree:
+        atspi = SimpleNamespace(atspi_component_grab_focus=lambda component: True)
+
+        def at_point(self, window, x, y):
+            return [11, 12]
+
+        def iface(self, getter, handle):
+            return 7
+
+        def _call(self, function, *args):
+            return function(*args)
+
+        def active(self, window):
+            return comes_forward
+
+        def mouse(self, x, y, event):
+            mice.append((x, y, event))
+            return True
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(linux, "_Tree", Tree)
+    monotonic = count()
+    monkeypatch.setattr(linux.time, "monotonic", lambda: next(monotonic))
+    monkeypatch.setattr(linux.time, "sleep", lambda _seconds: None)
+    session = linux.LinuxAtspiSession()
+    monkeypatch.setattr(session, "window_box", lambda: (10, 20, 100, 50))
+    monkeypatch.setattr(session, "_window", lambda tree: 3)
+    if clicked:
+        assert session.click(20, 30) == "Clicked at 20, 30."
+        assert mice == [(20, 30, "b1c")]
+    else:
+        with pytest.raises(ComputerUseError, match="did not come to the front"):
+            session.click(20, 30)
+        assert mice == []

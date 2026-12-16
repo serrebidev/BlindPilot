@@ -649,7 +649,15 @@ class VoiceInput:
                 if sys.platform != "win32":
                     import portal
 
-                    portal.watch_shortcuts(cancel, PORTAL_SHORTCUTS, notify)
+                    def unavailable(mode, message=""):
+                        if message:
+                            message = (
+                                f"Ctrl+Alt+V is unavailable. {message} "
+                                "Open Voice Input to start listening."
+                            )
+                        notify(mode, message)
+
+                    portal.watch_shortcuts(cancel, PORTAL_SHORTCUTS, unavailable)
                 elif key == "chord":
                     _watch_chord(cancel, notify)
                 else:

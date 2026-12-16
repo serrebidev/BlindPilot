@@ -77,3 +77,60 @@ def test_continue_skips_hidden_and_read_only_sessions(window, monkeypatch):
     monkeypatch.setattr(app.threading, "Thread", lambda target, **kw: SimpleNamespace(start=target))
     window._continue_last()
     assert resumed == [entries[-1]]
+
+
+def test_show_projects_folder_says_whether_it_opened(window, monkeypatch, tmp_path):
+    """With no file manager installed, `xdg-open` exits 4 having opened
+    nothing, and the menu said nothing at all. Both outcomes are spoken."""
+    said = []
+    monkeypatch.setattr(app, "announce", said.append)
+    monkeypatch.setattr(app, "_call_after_alive", lambda fn, *args: fn(*args))
+    monkeypatch.setattr(app.threading, "Thread", lambda target, **kw: SimpleNamespace(start=target))
+    monkeypatch.setattr(app, "_open_path_checked", lambda path: True)
+    window._pick_project(reveal=True)
+    assert said == [f"Opened {tmp_path}."]
+
+    said.clear()
+    monkeypatch.setattr(app, "_open_path_checked", lambda path: False)
+    window._pick_project(reveal=True)
+    assert said == [f"Project folder unavailable. Cannot open {tmp_path}"]
+
+
+@pytest.mark.parametrize(
+    "waits, opened",
+    [
+        ([0], True),  # the opener handed the folder over and finished
+        ([4], False),  # xdg-open with no file manager: nothing opened
+    ],
+)
+def test_the_checked_opener_believes_only_the_openers_exit_code(monkeypatch, waits, opened):
+    class Proc:
+        def __init__(self):
+            self.waits = list(waits)
+
+        def wait(self, timeout=None):
+            return self.waits.pop(0)
+
+    monkeypatch.setattr(app.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(app.subprocess, "Popen", lambda args: Proc())
+    assert app._open_path_checked("/somewhere") is opened
+
+
+def test_the_checked_opener_counts_a_still_running_opener_as_opened(monkeypatch):
+    """`xdg-open` often execs the file manager and stays alive with it. That
+    is opened, not a failure, and the process is still reaped."""
+    import subprocess
+
+    calls = []
+
+    class Proc:
+        def wait(self, timeout=None):
+            calls.append(timeout)
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(cmd="xdg-open", timeout=timeout)
+            return 0
+
+    monkeypatch.setattr(app.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(app.subprocess, "Popen", lambda args: Proc())
+    assert app._open_path_checked("/somewhere") is True
+    assert calls[0] == 3

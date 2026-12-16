@@ -61,6 +61,10 @@ _SIGNATURES: dict[str, tuple[list[Any], Any]] = {
     "atspi_accessible_get_component_iface": ([_P], _P),
     "atspi_component_grab_focus": ([_P, _E], ctypes.c_int),
     "atspi_component_get_extents": ([_P, ctypes.c_int, _E], ctypes.POINTER(_Rect)),
+    "atspi_component_get_accessible_at_point": (
+        [_P, ctypes.c_int, ctypes.c_int, ctypes.c_int, _E],
+        _P,
+    ),
     "atspi_generate_mouse_event": (
         [ctypes.c_long, ctypes.c_long, ctypes.c_char_p, _E],
         ctypes.c_int,
@@ -182,6 +186,27 @@ class _Tree:
             return box.x, box.y, box.width, box.height
         finally:
             self._glib.g_free(ctypes.cast(rect, _P))
+
+    def at_point(self, handle: int, x: int, y: int) -> list[int]:
+        """The chain of objects under a screen point, from just below handle down."""
+        chain: list[int] = []
+        node = handle
+        for _depth in range(30):
+            component = self.iface("atspi_accessible_get_component_iface", node)
+            child = component and self._hold(
+                self._call(
+                    self.atspi.atspi_component_get_accessible_at_point,
+                    component,
+                    x,
+                    y,
+                    ATSPI_COORD_TYPE_SCREEN,
+                )
+            )
+            if not child or child in chain or child == node:
+                break
+            chain.append(child)
+            node = child
+        return chain
 
     def mouse(self, x: int, y: int, event: str) -> bool:
         return bool(self._call(self.atspi.atspi_generate_mouse_event, x, y, event.encode("ascii")))
@@ -401,15 +426,30 @@ class LinuxAtspiSession:
         if button not in _MOUSE or count not in (1, 2):
             raise ComputerUseError("Use the left, right or middle button, once or twice.")
         left, top, width, height = self.window_box()
-        # shortcut: checks the point is inside the target window, not that no other
-        # window covers it; AT-SPI has no reliable top-window-at-point query.
         if not (left <= x < left + width and top <= y < top + height):
             raise ComputerUseError("That point is outside the target window.")
         tree = _Tree()
         try:
-            component = tree.iface("atspi_accessible_get_component_iface", self._window(tree))
-            if component:
-                tree._call(tree.atspi.atspi_component_grab_focus, component)
+            window = self._window(tree)
+            # AT-SPI cannot say which window is on top at a point, but the window
+            # manager raises the active one. Live, BlindPilot's own window covered
+            # gedit until gedit took focus; a click before that lands in BlindPilot.
+            # Focusing the window itself did not raise it; GTK raises a window when
+            # a control in it takes focus, so try the one under the point first.
+            for handle in [*reversed(tree.at_point(window, x, y)), window]:
+                if tree.active(window):
+                    break
+                component = tree.iface("atspi_accessible_get_component_iface", handle)
+                if component:
+                    tree._call(tree.atspi.atspi_component_grab_focus, component)
+            deadline = time.monotonic() + 1.5
+            while not tree.active(window):
+                if time.monotonic() >= deadline:
+                    raise ComputerUseError(
+                        "The target window did not come to the front, so another window "
+                        "may cover that point. Nothing was clicked."
+                    )
+                time.sleep(0.05)
             event = _MOUSE[button] + ("d" if count == 2 else "c")
             if not tree.mouse(x, y, event):
                 raise ComputerUseError("This desktop refused the click.")

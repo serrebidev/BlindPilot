@@ -280,13 +280,34 @@ _ANNOUNCEMENT_WORKER: Optional[threading.Thread] = None
 _last_announcement = ""
 
 
+# Orca drops an ATK announcement that arrives while it is still taking in
+# the previous one. Heard live in WSL: "Looking for the last conversation."
+# and its answer, emitted milliseconds apart, reached Orca only in part.
+# Announcements therefore keep this much apart; a second one waits its turn
+# instead of vanishing.
+_LINUX_ANNOUNCE_GAP = 0.8
+_linux_announce_next = 0.0
+
+
+def _linux_announce_due(text: str) -> None:
+    if wx.GetApp() is not None:
+        _linux_native_announce(text)
+
+
 def _linux_announce(text: str) -> bool:
     """Post an ATK announcement that Orca reads without moving keyboard focus."""
+    global _linux_announce_next
     if wx.GetApp() is None:
         return False
     if not wx.IsMainThread():
         wx.CallAfter(_linux_announce, text)
         return True
+    now = time.monotonic()
+    if now < _linux_announce_next:
+        wx.CallLater(int((_linux_announce_next - now) * 1000), _linux_announce_due, text)
+        _linux_announce_next += _LINUX_ANNOUNCE_GAP
+        return True
+    _linux_announce_next = now + _LINUX_ANNOUNCE_GAP
     return _linux_native_announce(text)
 
 
@@ -444,7 +465,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.73.0"
+APP_VERSION = "0.73.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -623,6 +644,31 @@ def _open_path(path) -> bool:
         return True
     except (OSError, ValueError):
         return False
+
+
+def _open_path_checked(path) -> bool:
+    """Like `_open_path`, but only counts an opener that actually opened.
+
+    For callers already on a worker thread, which may wait. Spawning
+    `xdg-open` proves nothing: with no file manager installed it exits 4
+    moments later, having opened nothing, and `_open_path` would still
+    report success. An opener still running after the wait has handed the
+    folder to something that stays open, which counts as opened.
+    """
+    try:
+        system = platform.system()
+        if system == "Windows":
+            os.startfile(str(path))  # noqa: S606 - a path this application chose
+            return True
+        opener = "open" if system == "Darwin" else "xdg-open"
+        proc = subprocess.Popen([opener, str(path)])
+    except (OSError, ValueError):
+        return False
+    try:
+        return proc.wait(timeout=3) == 0
+    except subprocess.TimeoutExpired:
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return True
 
 
 def _settings_label(entry) -> str:
@@ -18297,7 +18343,7 @@ class MainFrame(wx.Frame):
                 if create:
                     folder.mkdir()
                 elif reveal:
-                    if not folder.is_dir() or not _open_path(folder):
+                    if not folder.is_dir() or not _open_path_checked(folder):
                         raise OSError(f"Cannot open {folder}")
                 else:
                     choices = sorted(
@@ -18315,6 +18361,7 @@ class MainFrame(wx.Frame):
                 announce(f"Project folder unavailable. {error}")
                 return
             if reveal:
+                announce(f"Opened {folder}.")
                 return
             if self._app_mode != APP_MODE_AGENT:
                 announce(f"Return to Agent mode to open projects in {folder}.")
@@ -21550,6 +21597,7 @@ def main() -> int:
     app.SetAppName(APP_NAME)
     app.SetAppDisplayName(APP_NAME)
     linux_accessibility.name_controls_when_created(app)
+    linux_accessibility.readable_message_dialogs()
     # One copy per user. A second one shares the config, the history and
     # Codex's app server with the first and fights it over all three; starting
     # it again is almost always somebody looking for the window they lost.

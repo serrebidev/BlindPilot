@@ -1,3 +1,11 @@
+# BlindPilot 0.73.1
+
+**Linux fixes, found by listening with Orca.** On Linux, Orca now reads the whole text of BlindPilot's question boxes, not just "Question": the speech model download ask, voice confirmations and Computer Use approvals all speak in full. Announcements in quick succession no longer lose their second line, so "No conversation to continue in this folder" and "Opened alpha" are heard. The Voice Input and Computer Use dialogs open with the first control focused, so the first arrow key works. Show Projects Folder now says whether it opened the folder.
+
+**Installers on Linux work again.** The packaged app handed its own bundled libraries to every program it started, so the system curl crashed and installs that download a program, such as Install Claude Code in Setup, reported success with nothing installed. Programs BlindPilot starts now get your system's libraries.
+
+**Linux clicks stay in their window.** A Computer Use click by point now waits until the target window is in front, and is refused with a spoken reason when another window covers the point, instead of landing in BlindPilot's own window.
+
 # BlindPilot 0.73.0
 
 **Voice input on macOS and Linux.** Projects, Voice Input now works on all three systems. On the Mac it uses Apple's on-device speech recognition; macOS asks once for the microphone and for speech recognition. The Mac shortcut is Ctrl+Command+V (add Shift to keep listening), because Ctrl+Option is VoiceOver's key and VoiceOver never passes it on; double tap Control or Shift also works. On Linux BlindPilot uses Sherpa-onnx, which runs on your computer: the first time you turn voice input on, it asks before downloading a 57 MB English model. It records with pw-record, parec or arecord, and Ctrl+Alt+V comes from your desktop's global shortcuts setting, which asks you to confirm it.

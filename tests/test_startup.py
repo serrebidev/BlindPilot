@@ -50,6 +50,36 @@ def test_linux_announcement_from_worker_is_queued_on_the_gui_thread(monkeypatch)
     assert queued == [(blindpilot_app._linux_announce, "Finished")]
 
 
+def test_a_second_linux_announcement_waits_for_the_first(monkeypatch):
+    """Orca drops announcements that arrive while it is taking in the last
+    one. Heard live in WSL: the answer to "Looking for the last
+    conversation." never reached Orca because it followed milliseconds
+    later. The second announcement is held for its turn, then sent."""
+    import blindpilot_app
+
+    spoken: list[str] = []
+    scheduled: list[tuple] = []
+    monkeypatch.setattr(blindpilot_app.wx, "GetApp", lambda: object())
+    monkeypatch.setattr(blindpilot_app.wx, "IsMainThread", lambda: True)
+    monkeypatch.setattr(blindpilot_app.wx, "CallLater", lambda *args: scheduled.append(args))
+    monkeypatch.setattr(
+        blindpilot_app, "_linux_native_announce", lambda text: spoken.append(text) or True
+    )
+    monkeypatch.setattr(
+        blindpilot_app, "_linux_announce_next", blindpilot_app.time.monotonic() + 60
+    )
+
+    assert blindpilot_app._linux_announce("No conversation to continue.") is True
+    assert spoken == []
+    [(delay, due, text)] = scheduled
+    assert 59_000 < delay <= 60_000
+    assert due is blindpilot_app._linux_announce_due
+    assert text == "No conversation to continue."
+
+    due(text)
+    assert spoken == ["No conversation to continue."]
+
+
 def test_gui_startup_smoke_skips_first_run_wizard(monkeypatch):
     import blindpilot_app
 

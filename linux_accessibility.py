@@ -211,3 +211,80 @@ def name_controls_when_created(app) -> None:
                 set_accessible_name(int(window.GetGtkWidget()), name)
 
     app.Bind(wx.EVT_WINDOW_CREATE, on_create)
+
+
+# Kept alive for the life of the process: GTK calls it on every widget shown.
+_SHOW_HOOK: object = None
+
+
+def readable_message_dialogs() -> None:
+    """Let Orca read the text of every wx message box on Linux.
+
+    wxGTK makes each message label selectable so it can be copied. A
+    selectable label takes focus, and Orca leaves focusable labels out of an
+    alert: it said only "Question", never the message. wx builds the GTK
+    dialog inside ShowModal and Orca reads it as it appears, so a hook on
+    GTK's "show" signal makes the labels plain before that, for wx.MessageBox
+    and wx.MessageDialog alike.
+    """
+    global _SHOW_HOOK
+
+    if platform.system() != "Linux" or _SHOW_HOOK is not None:
+        return
+    try:
+        gtk = ctypes.CDLL(ctypes.util.find_library("gtk-3") or "libgtk-3.so.0")
+        gobject = ctypes.CDLL(ctypes.util.find_library("gobject-2.0") or "libgobject-2.0.so.0")
+        glib = ctypes.CDLL(ctypes.util.find_library("glib-2.0") or "libglib-2.0.so.0")
+        gtk.gtk_widget_get_type.restype = ctypes.c_size_t
+        gtk.gtk_message_dialog_get_type.restype = ctypes.c_size_t
+        gtk.gtk_message_dialog_get_message_area.argtypes = [ctypes.c_void_p]
+        gtk.gtk_message_dialog_get_message_area.restype = ctypes.c_void_p
+        gtk.gtk_container_get_children.argtypes = [ctypes.c_void_p]
+        gtk.gtk_container_get_children.restype = ctypes.POINTER(_GList)
+        gtk.gtk_label_get_type.restype = ctypes.c_size_t
+        gtk.gtk_label_set_selectable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        gtk.gtk_label_set_selectable.restype = None
+        gobject.g_type_check_instance_is_a.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        gobject.g_type_check_instance_is_a.restype = ctypes.c_int
+        gobject.g_value_get_object.argtypes = [ctypes.c_void_p]
+        gobject.g_value_get_object.restype = ctypes.c_void_p
+        gobject.g_signal_lookup.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        gobject.g_signal_lookup.restype = ctypes.c_uint
+        hook_type = ctypes.CFUNCTYPE(
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p
+        )
+        gobject.g_signal_add_emission_hook.argtypes = [
+            ctypes.c_uint,
+            ctypes.c_uint32,
+            hook_type,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        gobject.g_signal_add_emission_hook.restype = ctypes.c_ulong
+        glib.g_list_free.argtypes = [ctypes.POINTER(_GList)]
+        dialog_type, label_type = gtk.gtk_message_dialog_get_type(), gtk.gtk_label_get_type()
+
+        def on_show(_hint, _count, params, _data) -> int:
+            try:
+                widget = gobject.g_value_get_object(params)
+                if widget and gobject.g_type_check_instance_is_a(widget, dialog_type):
+                    area = gtk.gtk_message_dialog_get_message_area(widget)
+                    children = gtk.gtk_container_get_children(area) if area else None
+                    node = children
+                    while node:
+                        child = node.contents.data
+                        if child and gobject.g_type_check_instance_is_a(child, label_type):
+                            gtk.gtk_label_set_selectable(child, 0)
+                        node = node.contents.next
+                    if children:
+                        glib.g_list_free(children)
+            except Exception:
+                pass  # Accessibility must never make BlindPilot itself unstable.
+            return 1  # keep the hook
+
+        hook = hook_type(on_show)
+        signal = gobject.g_signal_lookup(b"show", gtk.gtk_widget_get_type())
+        if signal and gobject.g_signal_add_emission_hook(signal, 0, hook, None, None):
+            _SHOW_HOOK = hook
+    except Exception:
+        pass

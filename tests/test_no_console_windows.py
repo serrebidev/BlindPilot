@@ -24,6 +24,7 @@ EXEMPT = {
     ("install_path.py", "_posix_persistent_path_dirs"): "POSIX login shell",
     ("process_utils.py", "_descendant_pids"): "POSIX ps",
     ("blindpilot_app.py", "_open_path"): "Windows uses os.startfile",
+    ("blindpilot_app.py", "_open_path_checked"): "Windows uses os.startfile",
     ("diagnostics.py", "_reveal"): "Windows uses os.startfile",
     ("computer_use_mac.py", "open"): "macOS only",
     ("computer_use_linux.py", "open"): "Linux only",
