@@ -1,4 +1,4 @@
-# BlindPilot 0.73.1
+# BlindPilot 0.73.2
 
 **Linux fixes, found by listening with Orca.** On Linux, Orca now reads the whole text of BlindPilot's question boxes, not just "Question": the speech model download ask, voice confirmations and Computer Use approvals all speak in full. Announcements in quick succession no longer lose their second line, so "No conversation to continue in this folder" and "Opened alpha" are heard. The Voice Input and Computer Use dialogs open with the first control focused, so the first arrow key works. Show Projects Folder now says whether it opened the folder.
 

@@ -98,10 +98,12 @@ def test_message_boxes_are_left_alone_off_linux(monkeypatch):
     assert linux_accessibility._SHOW_HOOK is None
 
 
-def test_a_shown_message_dialog_has_plain_labels_orca_reads():
+def test_a_shown_message_dialog_has_plain_labels_orca_reads(wx_app):
     """wxGTK makes message labels selectable, so focusable, and Orca then read
     only "Question" and the button. Heard under WSL with Orca: with the hook
-    the message is read. Here, a real GtkMessageDialog with a selectable label."""
+    the message is read. Here, a real GtkMessageDialog with a selectable label.
+    Uses the session app: a second wx.App throwing away its app takes the
+    session's with it, as conftest says."""
     import ctypes
     import ctypes.util
     import sys
@@ -110,9 +112,6 @@ def test_a_shown_message_dialog_has_plain_labels_orca_reads():
 
     if not sys.platform.startswith("linux"):
         pytest.skip("GTK only")
-    import wx
-
-    wx.App(False)  # initialises GTK, as BlindPilot does
     linux_accessibility.readable_message_dialogs()
     assert linux_accessibility._SHOW_HOOK is not None
     gtk = ctypes.CDLL(ctypes.util.find_library("gtk-3") or "libgtk-3.so.0")
