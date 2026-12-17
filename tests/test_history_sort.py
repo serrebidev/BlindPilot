@@ -43,3 +43,11 @@ def test_a_name_given_here_is_what_title_order_sorts_by():
 
 def test_the_key_names_backend_and_session():
     assert app._history_key(ENTRIES[0]) == "claude:a"
+
+
+def test_export_shown_keeps_the_filtered_order_and_excludes_other_chats():
+    import conversation_export
+
+    entries = conversation_export.load_export_entries([ENTRIES[2], ENTRIES[0]])
+    assert [entry.title for entry in entries] == ["gamma [claude]", "beta [claude]"]
+    assert conversation_export.load_export_entries([]) == []

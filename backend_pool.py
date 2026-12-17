@@ -104,6 +104,7 @@ class HeldProcess:
         self._now = now
         self._stopped = False
         self._touched = now()
+        self.keep_until = 0.0
         self._lock = threading.Lock()
 
     def alive(self) -> bool:
@@ -161,6 +162,13 @@ class HeldProcess:
 
     def touch(self) -> None:
         self._touched = self._now()
+
+    def expired(self, now: float, idle_limit: float) -> bool:
+        # An online deadline replaces the ordinary timeout. A process taken
+        # during this sweep still gets the usual protection against races.
+        if self.keep_until:
+            return now >= self.keep_until and self.idle_seconds(now) > 1.0
+        return self.idle_seconds(now) > idle_limit
 
     def idle_seconds(self, now: float) -> float:
         return max(0.0, now - self._touched)
@@ -248,6 +256,11 @@ class BackendPool:
         if panel is _SHARED:
             return self._shared
         return self._per_panel.get(panel)
+
+    def peek(self, key: tuple) -> Optional[HeldProcess]:
+        """Inspect in-memory status without probing or renewing the process."""
+        with self._lock:
+            return (self._slot(key) or {}).get(_filed_as(key))
 
     def take(self, key: tuple) -> Optional[HeldProcess]:
         """The process for this key if it can still serve a turn, else None.
@@ -536,11 +549,11 @@ class BackendPool:
         found: list[tuple[tuple, HeldProcess]] = []
         with self._lock:
             for name, held in list(self._shared.items()):
-                if held.idle_seconds(now) > idle_limit:
+                if held.expired(now, idle_limit):
                     found.append((_key_of(name, _SHARED), held))
             for panel, slot in list(self._per_panel.items()):
                 for name, held in list(slot.items()):
-                    if held.idle_seconds(now) > idle_limit:
+                    if held.expired(now, idle_limit):
                         found.append((_key_of(name, panel), held))
         return found
 
@@ -557,7 +570,7 @@ class BackendPool:
                     # Dropped, or replaced by a newer process, since the sweep
                     # looked. Either way this key is not this object's any more.
                     continue
-                if held.idle_seconds(now) <= idle_limit:
+                if not held.expired(now, idle_limit):
                     # A turn took it while the sweep was asking, and taking
                     # touches it. It is in use, not idle.
                     continue

@@ -97,14 +97,14 @@ def export_many(
     return result
 
 
-def load_export_entries() -> list[ExportEntry]:
+def load_export_entries(sources=None) -> list[ExportEntry]:
     from accessible_ai.storage.database import Database
     from chat_integration import database_path, ensure_legacy_import
     from conversation_recovery import source_identity
     from session_history import HistoryEntry, list_history, load_turns
 
     entries = []
-    for source in list_history(limit=1000):
+    for source in list_history(limit=1000) if sources is None else sources:
         identity = source_identity(source)
 
         def read_agent(entry=source, expected=identity):
@@ -121,6 +121,8 @@ def load_export_entries() -> list[ExportEntry]:
             ]
 
         entries.append(ExportEntry(f"{source.title} [{source.backend}]", read_agent))
+    if sources is not None:
+        return entries
     ensure_legacy_import()
     db = Database(database_path())
     reference = HistoryEntry("chat", "", "", str(db.path), 0)
@@ -148,7 +150,7 @@ def load_export_entries() -> list[ExportEntry]:
     return entries
 
 
-def show_export_dialog(parent, speak) -> None:
+def show_export_dialog(parent, speak, sources=None) -> None:
     import wx
     from dialog_tasks import TaskSlot
 
@@ -204,7 +206,7 @@ def show_export_dialog(parent, speak) -> None:
             self.cancel.Bind(wx.EVT_BUTTON, self._stop)
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
-            self._tasks.start(load_export_entries, self._loaded)
+            self._tasks.start(lambda: load_export_entries(sources), self._loaded)
             self.filter.SetFocus()
             self.CentreOnParent()
 

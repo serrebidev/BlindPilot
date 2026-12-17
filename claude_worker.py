@@ -40,6 +40,7 @@ from agent_backends import (
 import backend_pool
 import claude_fable
 import claude_session
+import claude_waits
 from claude_session import _find_claude
 import diagnostics
 from markdown_rows import SentenceStreamer
@@ -853,6 +854,7 @@ class ClaudeWorker(threading.Thread):
         # tool_use id -> (name, input) for the task-list tools, applied only
         # once their result says they worked.
         task_calls: dict[str, tuple[str, dict]] = {}
+        peers: set[str] = set()
         gap_note_said = False
         # Partial-message stream, by speaker (the parent tool call for a
         # subagent): the sentences a text block has already said live, so
@@ -1062,7 +1064,9 @@ class ClaudeWorker(threading.Thread):
                         call_id = block.get("id")
                         if isinstance(call_id, str):
                             tool_names[call_id] = name
-                            if name in CLAUDE_TASK_TOOLS and isinstance(params, dict):
+                            if (
+                                name in CLAUDE_TASK_TOOLS or name in claude_waits.TOOLS
+                            ) and isinstance(params, dict):
                                 task_calls[call_id] = (name, params)
                         self._on_activity(
                             "tool",
@@ -1072,7 +1076,25 @@ class ClaudeWorker(threading.Thread):
                             ),
                         )
 
+            elif (
+                etype == "command_lifecycle"
+                and event.get("state") == "started"
+                and self._prompt is None
+            ):
+                source = event.get("wakeup_source")
+                if source == "schedule_wakeup":
+                    session.waits.checks.pop("loop", None)
+                if source or session.remote_control_on:
+                    self._on_activity(
+                        "notice",
+                        "Scheduled check started." if source else "Message over Remote Control.",
+                    )
             elif etype == "user":
+                peer = claude_waits.peer_message(event)
+                uid = str(event.get("uuid") or "")
+                if peer and (not uid or uid not in peers):
+                    peers.add(uid)
+                    self._on_activity("peer", peer)
                 # Tool results come back as user-role messages. Surface the actual
                 # output (file contents, command output, …) as its own live row.
                 message = event.get("message") or {}
@@ -1083,7 +1105,16 @@ class ClaudeWorker(threading.Thread):
                         result = _tool_result_text(block.get("content"))
                         task_call = task_calls.pop(str(block.get("tool_use_id") or ""), None)
                         report_tasks = self.on_tasks
-                        if task_call and report_tasks and not block.get("is_error"):
+                        if task_call and task_call[0] in claude_waits.TOOLS:
+                            if not block.get("is_error"):
+                                if self._api_key:
+                                    self._on_activity(
+                                        "notice",
+                                        "API credits do not extend the session for scheduled checks.",
+                                    )
+                                else:
+                                    session.waits.record(*task_call, result)
+                        elif task_call and report_tasks and not block.get("is_error"):
                             report_tasks("claude", task_call[0], task_call[1], result)
                         if not result:
                             continue
@@ -1143,6 +1174,26 @@ class ClaudeWorker(threading.Thread):
                         break
                     self._fail(note)
                     return
+                if self._api_key and session.remote_control_on:
+                    self._drop_process()
+                elif not self._api_key and (
+                    session.remote_control_on or session.waits.checks or session.waits.until
+                ):
+                    options = self._remote_control or {}
+                    note = session.waits.reserve(
+                        session.remote_control_on, options.get("hours", 3), options.get("limit", 3)
+                    )
+                    held = backend_pool.pool().peek(
+                        backend_pool.pool_key(BACKEND_CLAUDE, self._held_for)
+                    )
+                    if held and held.handle is session:
+                        held.keep_until = session.waits.until
+                        if note:
+                            self._on_activity("notice", note)
+                        if not held.keep_until and (
+                            session.remote_control_on or session.waits.checks
+                        ):
+                            self._drop_process()
                 # The turn is over. The process is not: it belongs to the tab,
                 # and whatever it left running keeps running.
                 break

@@ -1,3 +1,13 @@
+# BlindPilot 0.74.0
+
+**Find the conversations you want.** In Recent Conversations, Ctrl+Shift+V combines backend, type, group, Remote Control and visibility. Space checks an item. Tab to Count to hear how many match. Alt+X opens Export shown for just those results.
+
+**Follow background replies.** Ctrl+0 opens Express. Alt+S filters tabs, including tabs with new replies. Alt+O sorts them. Ctrl+C copies the complete reply, Alt+Enter opens Properties and F5 refreshes. The list updates every five seconds while active.
+
+**Claude can answer between turns.** Newly enabled Remote Control sessions on a subscription stay online for up to three hours after a successful reply. For a bridge saved by an older version, turn Remote Control off and on to allow this. Anyone signed in to your Claude account can interact with the tab while it is online. Set the hours to zero in Preferences to disconnect after each reply.
+
+**Scheduled checks and watches.** BlindPilot can keep three subscription tabs open by default. Preferences changes that limit. Leave BlindPilot running and the computer awake. The Remote Control window takes precedence over a longer check. Use Ctrl+Shift+T to hear what is waiting. Ctrl+period on an idle waiting tab disconnects it and ends local checks.
+
 # BlindPilot 0.73.2
 
 **Linux fixes, found by listening with Orca.** On Linux, Orca now reads the whole text of BlindPilot's question boxes, not just "Question": the speech model download ask, voice confirmations and Computer Use approvals all speak in full. Announcements in quick succession no longer lose their second line, so "No conversation to continue in this folder" and "Opened alpha" are heard. The Voice Input and Computer Use dialogs open with the first control focused, so the first arrow key works. Show Projects Folder now says whether it opened the folder.

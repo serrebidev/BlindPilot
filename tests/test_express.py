@@ -79,3 +79,48 @@ def test_express_buttons_have_their_own_alt_letters(wx_app):
     finally:
         dlg.Destroy()
         frame.Destroy()
+
+
+def test_category_choices_combine_and_reset_keeps_hidden_out(frame):
+    categories = {
+        "Backend": ["Claude", "Codex"],
+        "Group": ["One", "Two"],
+        "Visibility": ["Current", "Hidden"],
+    }
+    record = {"Backend": ["Claude"], "Group": ["One", "Two"], "Visibility": ["Current"]}
+    dlg = app.SessionFilterDialog(frame, categories, {"Group": ["Two"]}, [record])
+    try:
+        assert "1 of 1" in dlg.count.GetValue()
+        dlg.boxes["Backend"].Check(0, False)
+        dlg._count()
+        assert "0 of 1" in dlg.count.GetValue()
+        dlg._reset(None)
+        assert dlg.excluded() == {"Visibility": ["Hidden"]}
+        assert app._matches_categories({"Backend": ["New"]}, dlg.excluded())
+    finally:
+        dlg.Destroy()
+
+
+def test_express_keeps_selected_tab_and_copies_original_code(frame, monkeypatch):
+    first, second = panel(title="Zulu"), panel(title="Alpha", reply="**done**\n```\nprint(1)\n```")
+    second._new_reply = True
+    rows = app.express_rows([first, second])
+    monkeypatch.setattr(app, "_load_config", dict)
+    copied = []
+    monkeypatch.setattr(app, "_copy_to_clipboard", lambda text: copied.append(text) or True)
+    monkeypatch.setattr(app, "announce", lambda *args: None)
+    dlg = app.ExpressDialog(frame, rows, frame)
+    try:
+        dlg.order = "By title"
+        dlg._fill(rows, second)
+        assert dlg._selected_row().panel is second
+        assert "new reply" in dlg.list.GetString(0)
+        monkeypatch.setattr(dlg, "FindFocus", lambda: dlg.list)
+        key = SimpleNamespace(GetKeyCode=lambda: ord("C"), CmdDown=lambda: True)
+        dlg._on_key(key)
+        assert copied == [second._turns[0].response]
+        dlg.excluded = {"New reply": ["With a new reply"]}
+        dlg._fill(rows, second)
+        assert dlg._selected_row().panel is first
+    finally:
+        dlg.Destroy()

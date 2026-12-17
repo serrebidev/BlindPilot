@@ -148,9 +148,17 @@ Everything is in the menu bar, so if you forget a key, it's there.
 
 Report a Bug asks what happened, what you expected, and how to make it happen. It shows you exactly what else goes in the report (versions and settings, never anything from your conversations), then opens GitHub with it filled in or copies it for you.
 
+### Express
+
+Press Ctrl+0 in Agent mode to hear what each tab is doing. A reply received on another tab is marked new until you visit it. The list updates every five seconds while active. F5 refreshes and reapplies the sort order. Alt+O chooses tab order, status, newest or oldest activity, title, or folder. Alt+S combines backend, status, new reply and Remote Control filters. Reset includes every tab. BlindPilot remembers the order and filter.
+
+Enter switches tabs. Shift+Enter reads the last reply, Ctrl+C copies it with its original formatting, and Alt+Enter opens Properties. Alt+R replies without switching. Ctrl+0 again or Escape returns to your draft.
+
 ### Recent Conversations
 
 Ctrl+Shift+H lists your old conversations. Sort them newest first, oldest first, by title, or by folder. Type in Filter to narrow the list. Under the list, Last exchange (Alt+T) shows your last message in the selected conversation and the answer to it, so you can tell apart two that started the same way. Enter opens one in a new tab.
+
+Ctrl+Shift+V opens Filter Sessions. Use the arrows and Space to choose backends, conversation types, groups, Remote Control and visibility. A conversation needs one checked match in each list. Tab to Count to review the result. OK searches across backends within the chosen folder scope and remembers the categories. Reset returns to current conversations and excludes hidden ones. Ctrl+F selects the search text. Export shown (Alt+X) lets you select from the filtered results.
 
 For a FreeBuff Desktop conversation, Open shows its transcript read only; a transcript over the reader's 20,000-message limit stops there. Import Desktop transcript starts a new conversation using your selected backend. Review the transcript, choose turns, edit the context, and enter a fresh instruction before approving what gets sent. If the transcript went past that limit, BlindPilot identifies the partial text and asks you to approve that partial context separately.
 
@@ -213,7 +221,11 @@ Restart BlindPilot, open a Codex tab, and ask it to use Playwright. Playwright o
 
 ### Remote Control, other machines and session links
 
-Remote Control, in Conversation, Find and Browse, lets you reach a Claude Code session from claude.ai or the Claude app while one of its turns runs. It asks first, because turning it on copies the conversation to claude.ai, where it stays, and anyone signed in to your Claude account can then type into it or answer its questions there. It starts with your next message, and the same claude.ai session is joined every turn, even after you reopen the conversation from Recent Conversations. Choose Remote Control again to copy its claude.ai address or turn it off.
+Remote Control, in Conversation, Find and Browse, lets you reach a Claude Code session from claude.ai or the Claude app during a turn and, on a subscription, between turns. It asks first, because turning it on copies the conversation to claude.ai, where it stays, and anyone signed in to your Claude account can then type into it or answer its questions there. It starts with your next message, and the same claude.ai session is joined every turn, even after you reopen the conversation from Recent Conversations. Choose Remote Control again to copy its claude.ai address or turn it off.
+
+Newly enabled subscription sessions stay online for up to three hours after each successful reply by default. For an older saved bridge, turn Remote Control off and on again to allow the extra time. A message from another Claude session appears with its sender’s name. You can change the hours (0 to 24) and the number of tabs kept open (1 to 20, initially 3) in Preferences. Changes apply after the next successful reply.
+
+BlindPilot also keeps subscription tabs open for Claude’s scheduled checks and watches. Claude runs the checks. Leave the tab open and the computer awake. Loop checks have ten minutes of grace, and cron jobs and watches can keep a process for up to seven days. A Remote Control tab uses its online window instead. Check Turn Status (Ctrl+Shift+T) or Properties (Alt+Enter) for details. Stop (Ctrl+period) while idle ends the local process. Closing the tab or quitting also ends local waits. API-credit turns get no extended wait.
 
 Other Machines (Ctrl+Shift+U) reaches your Claude Code sessions on other computers through Claude, in a Claude Code tab with Remote Control on; they need it on too. The first time, choose Refresh the list, and Claude looks them up. After that the list shows each session's name and whether it's idle, working or offline. Offline often only means between turns. Pick one, type your message, and Claude sends it word for word; a reply comes back into this conversation.
 

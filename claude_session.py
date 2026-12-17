@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 import weakref
 from dataclasses import dataclass, replace
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Callable, Optional, cast
 
 import backend_pool
+import claude_waits
 from owned_process import owned_popen
 from agent_backends import (
     BACKEND_CLAUDE,
@@ -498,6 +500,7 @@ class ClaudeSession:
         # Whether Remote Control is on for this process; it lasts as long
         # as the process, so it is asked for once, not every turn.
         self.remote_control_on = False
+        self.waits = claude_waits.Waits()
         self._write_lock = threading.Lock()
         self._state = threading.Lock()
         self._sink: Optional[queue.Queue] = None
@@ -654,6 +657,9 @@ class ClaudeSession:
                     except json.JSONDecodeError:
                         _log.warning("malformed Claude JSON line: %r", line[:200])
                         continue
+                    if event.get("type") == "command_lifecycle" and event.get("state") != "started":
+                        # A completion after the result must not wake an empty turn.
+                        continue
                     self._touch()
                     if event.get("type") == "control_response":
                         self._settle(event)
@@ -681,6 +687,7 @@ class ClaudeSession:
             # the stream is over and the turn is told so below.
             _log.warning("Claude Code's output stopped being readable: %s", exc)
         finally:
+            self.waits.until = 0.0
             self._ended.set()
             with self._state:
                 waiters = list(self._waiting.values())
@@ -922,6 +929,7 @@ class ClaudeSession:
             if self._stopped:
                 return
             self._stopped = True
+        self.waits.until = 0.0
         end_process_group(self._proc)
         stdin = self._proc.stdin
         if stdin is not None:
@@ -991,6 +999,18 @@ def _lock_for(panel: object) -> threading.Lock:
             lock = threading.Lock()
             _panel_locks[panel] = lock
         return lock
+
+
+def waiting_status(panel: object) -> str:
+    try:
+        held = backend_pool.pool().peek(backend_pool.pool_key(BACKEND_CLAUDE, panel))
+    except TypeError:
+        return ""
+    if held and isinstance(held.handle, ClaudeSession):
+        session = held.handle
+        if session.waits.until > time.monotonic() and not session.busy():
+            return session.waits.status
+    return ""
 
 
 def held_session(panel: object) -> Optional[ClaudeSession]:

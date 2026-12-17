@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.74.0 - 2026-12-16
+
+Recent Conversations gains saved category filters and export of the displayed set. Express adds live refresh, sorting, filters, new reply markers, copy and Properties. Claude subscription tabs can stay open for Remote Control, scheduled checks and watches. Peer messages name the sender. Stop disconnects an idle waiting tab. See [the AIChat comparison](docs/aichat-parity-0.6.7.md).
+
 ## v0.73.2 - 2026-12-16
 
 Linux fixes from a live Orca run in WSL. The frozen build no longer leaks its bundled library path to programs it starts, which had system curl dying on a missing symbol so Setup's Install Claude Code reported success with nothing installed. Orca now reads the text of wx message boxes, whose labels wx makes selectable and Orca then skips, so voice confirmations, the speech model download question and Computer Use approvals are heard in full. The Voice Input and Computer Use dialogs open with focus on their first control on GTK, the model download question is asked before the shortcut is set up so a portal message cannot cut it off, and a missing GlobalShortcuts portal now says the shortcut is unavailable and points at Voice Input. Linux clicks go ahead only once the target window is in front, refused otherwise. ATK announcements keep 800 ms apart because Orca drops a second one that arrives while it is taking in the first, which had silenced the answer to Continue Last Conversation and the "Opened" confirmation. Show Projects Folder checks that the opener actually opened the folder and says so either way.

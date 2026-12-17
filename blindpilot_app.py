@@ -465,7 +465,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.73.2"
+APP_VERSION = "0.74.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1815,7 +1815,7 @@ def _remote_sessions() -> dict:
     return dict(saved) if isinstance(saved, dict) else {}
 
 
-def _remember_remote(session_id: str, bridge: str, url: str) -> None:
+def _remember_remote(session_id: str, bridge: str, url: str, between_turns: bool = False) -> None:
     """Save where this session's Remote Control bridge is, newest last.
 
     The newest `_REMOTE_SESSIONS_KEPT` are the ones kept: this session is taken
@@ -1828,7 +1828,10 @@ def _remember_remote(session_id: str, bridge: str, url: str) -> None:
         return
     saved = _remote_sessions()
     ordered = [(sid, row) for sid, row in saved.items() if sid != session_id]
-    ordered.append((session_id, {"bridge": bridge, "url": url}))
+    record: dict = {"bridge": bridge, "url": url}
+    if between_turns:
+        record["between_turns"] = True
+    ordered.append((session_id, record))
     cfg = _load_config()
     cfg["remote_control"] = dict(ordered[-_REMOTE_SESSIONS_KEPT:])
     _save_config(cfg)
@@ -3113,6 +3116,10 @@ class _Settings:
         codex_browser.allowed = self.codex_browser
         # Suggested messages in Claude Code tabs. Off by default: each one is
         # an extra request on the plan.
+        hours = cfg.get("remote_hours", 3)
+        limit = cfg.get("claude_wait_limit", 3)
+        self.remote_hours = hours if type(hours) is int and 0 <= hours <= 24 else 3
+        self.claude_wait_limit = limit if type(limit) is int and 1 <= limit <= 20 else 3
         self.prompt_suggestions = bool(cfg.get("prompt_suggestions", False))
         claude_session.use_suggestions = self.prompt_suggestions
         # Hold a turn a usage limit stopped until the limit resets, then
@@ -3161,6 +3168,8 @@ class _Settings:
         claude_session.use_chrome = self.claude_chrome
         cfg["codex_browser"] = self.codex_browser
         codex_browser.allowed = self.codex_browser
+        cfg["remote_hours"] = self.remote_hours
+        cfg["claude_wait_limit"] = self.claude_wait_limit
         cfg["prompt_suggestions"] = self.prompt_suggestions
         claude_session.use_suggestions = self.prompt_suggestions
         cfg["auto_continue_at_limit"] = self.auto_continue_at_limit
@@ -3350,7 +3359,9 @@ class WrappedText(wx.StaticText):
 def _copy_to_clipboard(text: str) -> bool:
     if wx.TheClipboard.Open():
         try:
-            wx.TheClipboard.SetData(wx.TextDataObject(text))
+            if not wx.TheClipboard.SetData(wx.TextDataObject(text)):
+                return False
+            wx.TheClipboard.Flush()
             return True
         finally:
             wx.TheClipboard.Close()
@@ -5698,6 +5709,89 @@ class ConnectDialog(wx.Dialog):
         self._refresh()
 
 
+def _excluded(key: str) -> dict[str, list[str]]:
+    saved = _load_config().get(key)
+    if not isinstance(saved, dict):
+        return {}
+    return {
+        k: v
+        for k, v in saved.items()
+        if isinstance(v, list) and v and all(isinstance(s, str) for s in v)
+    }
+
+
+def _matches_categories(values: dict[str, list[str]], excluded: dict[str, list[str]]) -> bool:
+    return all(
+        any(item not in excluded.get(name, ()) for item in options)
+        for name, options in values.items()
+    )
+
+
+class SessionFilterDialog(wx.Dialog):
+    """Store unchecked items so new backends and groups start included."""
+
+    def __init__(self, parent, categories, excluded, records):
+        super().__init__(
+            parent, title="Filter Sessions", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+        )
+        self.records = records
+        self.boxes: dict[str, wx.CheckListBox] = {}
+        pad = self.FromDIP(PAD)
+        root = wx.BoxSizer(wx.VERTICAL)
+        grid = wx.FlexGridSizer(0, 2, pad, pad)
+        grid.AddGrowableCol(1)
+        for name, items in categories.items():
+            grid.Add(wx.StaticText(self, label=name + ":"))
+            box = wx.CheckListBox(self, choices=items, name=name)
+            box.SetMinSize(self.FromDIP(wx.Size(330, 78)))
+            box.SetCheckedItems(
+                [i for i, item in enumerate(items) if item not in excluded.get(name, ())]
+            )
+            if items:
+                box.SetSelection(0)
+            box.Bind(wx.EVT_CHECKLISTBOX, self._count)
+            self.boxes[name] = box
+            grid.Add(box, 1, wx.EXPAND)
+        root.Add(grid, 1, wx.ALL | wx.EXPAND, pad)
+        root.Add(wx.StaticText(self, label="&Count:"), 0, wx.LEFT, pad)
+        self.count = wx.TextCtrl(self, style=wx.TE_READONLY, name="Count")
+        root.Add(self.count, 0, wx.ALL | wx.EXPAND, pad)
+        reset = wx.Button(self, label="&Reset")
+        reset.Bind(wx.EVT_BUTTON, self._reset)
+        root.Add(reset, 0, wx.LEFT, pad)
+        root.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALL | wx.EXPAND, pad)
+        self.SetSizerAndFit(root)
+        self._count()
+        next(iter(self.boxes.values())).SetFocus()
+
+    def set_records(self, records):
+        if self:
+            if records is None:
+                self.count.ChangeValue("Could not count all backends.")
+                return
+            self.records = records
+            self._count()
+
+    def excluded(self):
+        result = {}
+        for name, box in self.boxes.items():
+            omitted = [item for i, item in enumerate(box.GetStrings()) if not box.IsChecked(i)]
+            if omitted:
+                result[name] = omitted
+        return result
+
+    def _count(self, event=None):
+        excluded = self.excluded()
+        count = sum(_matches_categories(record, excluded) for record in self.records)
+        self.count.ChangeValue(f"Showing {count} of {len(self.records)} sessions in this scope.")
+
+    def _reset(self, event):
+        for name, box in self.boxes.items():
+            box.SetCheckedItems([0] if name == "Visibility" else list(range(box.GetCount())))
+        self._count()
+        announce(self.count.GetValue())
+
+
 @dataclass
 class ExpressRow:
     """One tab as Express shows it: name, backend, state and newest line."""
@@ -5710,7 +5804,23 @@ class ExpressRow:
 
     @property
     def label(self) -> str:
-        return f"{self.title}, {self.backend}, {self.state}: {self.newest}"
+        extra = ", new reply" if getattr(self.panel, "_new_reply", False) else ""
+        status = claude_session.waiting_status(self.panel)
+        if status:
+            extra += ", " + status.rstrip(".")
+        return f"{self.title}, {self.backend}, {self.state}{extra}: {self.newest}"
+
+    def categories(self):
+        return {
+            "Backend": [self.backend],
+            "Status": [self.state],
+            "New reply": [
+                "With a new reply"
+                if getattr(self.panel, "_new_reply", False)
+                else "Without a new reply"
+            ],
+            "Remote Control": ["On" if getattr(self.panel, "remote_control", False) else "Off"],
+        }
 
 
 def express_state(panel) -> str:
@@ -5726,13 +5836,8 @@ def express_state(panel) -> str:
 
 def express_newest(panel) -> str:
     """The first spoken sentence of a tab's latest reply, or its absence."""
-    turns = getattr(panel, "_turns", None) or []
-    text = ""
-    for turn in reversed(turns):
-        text = str(getattr(turn, "response", "") or "")
-        if text.strip():
-            break
-    spoken = spoken_text(text)
+    text = express_reply_text(panel)
+    spoken = spoken_text(text[:2000])
     if not spoken:
         return "No reply yet."
     first = spoken.split(". ")[0]
@@ -5767,19 +5872,27 @@ def express_summary(rows: Sequence[ExpressRow]) -> str:
         parts.append(f"{need} need{'s' if need == 1 else ''} you")
     if working:
         parts.append(f"{working} working")
+    new = sum(bool(getattr(row.panel, "_new_reply", False)) for row in rows)
+    if new:
+        parts.append(f"{new} with new replies")
     if not parts:
         return "No tab needs you. None working."
     return ", ".join(parts) + "."
 
 
-def express_latest_reply(panel) -> str:
-    """A tab's whole latest reply, as it should be read aloud."""
+def express_reply_text(panel) -> str:
+    """The original reply, including formatting and code."""
     turns = getattr(panel, "_turns", None) or []
     for turn in reversed(turns):
         text = str(getattr(turn, "response", "") or "")
         if text.strip():
-            return spoken_text(text)
+            return text
     return ""
+
+
+def express_latest_reply(panel) -> str:
+    """A tab's whole latest reply, as it should be read aloud."""
+    return spoken_text(express_reply_text(panel))
 
 
 class ExpressDialog(wx.Dialog):
@@ -5808,6 +5921,7 @@ class ExpressDialog(wx.Dialog):
             wx.LEFT | wx.RIGHT | wx.TOP,
             pad,
         )
+        self.excluded = _excluded("express_filter")
         self.list = wx.ListBox(self)
         self.list.SetName("Express")
         self.list.SetHelpText(
@@ -5816,7 +5930,7 @@ class ExpressDialog(wx.Dialog):
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        switch = wx.Button(self, label="&Switch to tab")
+        switch = wx.Button(self, label="S&witch to tab")
         switch.Bind(wx.EVT_BUTTON, lambda _e: self._switch())
         read = wx.Button(self, label="Read &latest reply")
         read.Bind(wx.EVT_BUTTON, lambda _e: self._read_latest())
@@ -5825,7 +5939,12 @@ class ExpressDialog(wx.Dialog):
         refresh = wx.Button(self, label="Re&fresh")
         refresh.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
         close = wx.Button(self, wx.ID_CANCEL, "&Close")
-        for button in (switch, read, reply, refresh, close):
+        filters = wx.Button(self, label="Filter &sessions…")
+        filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter())
+        sort = wx.Button(self, label="S&ort…")
+        sort.Bind(wx.EVT_BUTTON, lambda _e: self._sort())
+        self.order = _load_config().get("express_sort", "Tab order")
+        for button in (switch, read, reply, refresh, filters, sort, close):
             buttons.Add(button, 0, wx.RIGHT, pad)
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -5835,19 +5954,86 @@ class ExpressDialog(wx.Dialog):
         # this event, so Shift+Enter is told apart here, not in _on_key.
         self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._activate())
         self._fill(list(rows))
+        self.timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, _gui_work("Timer: refresh Express", self._update), self.timer)
+        self.timer.Start(5000)
         self.list.SetFocus()
         self.CentreOnParent()
 
     def _fill(self, rows: List[ExpressRow], keep_panel=None, keep_index: int = 0) -> None:
+        self.all_rows = rows
+        rows = [r for r in rows if _matches_categories(r.categories(), self.excluded)]
+        if self.order == "By status":
+            rows.sort(key=lambda r: ("needs you", "working", "idle").index(r.state))
+        elif self.order == "By title":
+            rows.sort(key=lambda r: r.title.casefold())
+        elif self.order == "By folder":
+            rows.sort(key=lambda r: str(getattr(r.panel, "cwd", "")).casefold())
+        elif self.order in ("Newest first", "Oldest first"):
+            rows.sort(
+                key=lambda r: getattr(r.panel, "_last_activity", 0),
+                reverse=self.order == "Newest first",
+            )
         self._rows = rows
-        self.summary.SetLabel(express_summary(rows))
-        self.list.Clear()
-        for row in rows:
-            self.list.Append(row.label)
+        summary = f"{len(rows)} of {len(self.all_rows)} tabs. " if self.excluded else ""
+        summary += express_summary(rows) if rows else "No matches. Alt+S, Reset clears the filter."
+        self.summary.SetLabel(summary)
+        self.list.SetHelpText(summary)
+        self.list.Set([row.label for row in rows])
         if not rows:
             return
         chosen = next((at for at, row in enumerate(rows) if row.panel is keep_panel), keep_index)
         self.list.SetSelection(min(max(chosen, 0), len(rows) - 1))
+
+    def _sort(self):
+        orders = ["Tab order", "By status", "Newest first", "Oldest first", "By title", "By folder"]
+        with wx.SingleChoiceDialog(self, "Order", "Sort Express", orders) as dlg:
+            dlg.SetSelection(orders.index(self.order) if self.order in orders else 0)
+            if dlg.ShowModal() == wx.ID_OK:
+                self.order = dlg.GetStringSelection()
+                _save_or_announce({**_load_config(), "express_sort": self.order})
+                self._refresh()
+
+    def _filter(self):
+        categories = {
+            "Backend": list(BACKEND_LABELS.values()),
+            "Status": ["needs you", "working", "idle"],
+            "New reply": ["With a new reply", "Without a new reply"],
+            "Remote Control": ["On", "Off"],
+        }
+        with SessionFilterDialog(
+            self, categories, self.excluded, [r.categories() for r in self.all_rows]
+        ) as dlg:
+            if dlg.ShowModal() == wx.ID_OK:
+                self.excluded = dlg.excluded()
+                _save_or_announce({**_load_config(), "express_filter": self.excluded})
+                self._refresh()
+
+    def _update(self, event):
+        if not self.IsEnabled() or not self.IsShownOnScreen() or not self.IsActive():
+            return
+        rows = self._frame._express_current_rows()
+        visible = [r for r in rows if _matches_categories(r.categories(), self.excluded)]
+        if {id(r.panel) for r in visible} != {id(r.panel) for r in self._rows}:
+            row = self._selected_row()
+            self._fill(rows, row.panel if row else None, self.list.GetSelection())
+            return
+        self.all_rows = rows
+        by_panel = {id(r.panel): r for r in visible}
+        for i, old in enumerate(self._rows):
+            row = by_panel[id(old.panel)]
+            self._rows[i] = row
+            label = row.label
+            if self.list.GetString(i) != label:
+                self.list.SetString(i, label)
+                if i == self.list.GetSelection():
+                    self.list.SetSelection(i)
+        if visible:
+            prefix = f"{len(visible)} of {len(rows)} tabs. " if self.excluded else ""
+            summary = prefix + express_summary(visible)
+            if self.summary.GetLabel() != summary:
+                self.summary.SetLabel(summary)
+                self.list.SetHelpText(summary)
 
     def _selected_row(self) -> Optional[ExpressRow]:
         index = self.list.GetSelection()
@@ -5882,7 +6068,7 @@ class ExpressDialog(wx.Dialog):
         rows = self._frame._express_current_rows()
         self._fill(rows, keep_panel=row.panel if row else None, keep_index=index)
         self.list.SetFocus()
-        announce(express_summary(rows))
+        announce(self.summary.GetLabel())
 
     def _reply(self) -> None:
         row = self._selected_row()
@@ -5992,8 +6178,23 @@ class ExpressDialog(wx.Dialog):
         if key == ord("0") and (event.CmdDown() or event.ControlDown()) and not event.AltDown():
             self.EndModal(wx.ID_CANCEL)
             return
+        if key == wx.WXK_F5:
+            self._refresh()
+            return
+        if self.FindFocus() is self.list and key == ord("C") and event.CmdDown():
+            row = self._selected_row()
+            text = express_reply_text(row.panel) if row else ""
+            if not text:
+                announce("No reply to copy.")
+            else:
+                announce("Reply copied." if _copy_to_clipboard(text) else "Could not copy reply.")
+            return
         if self.FindFocus() is self.list and key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
-            if event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
+            if event.AltDown():
+                row = self._selected_row()
+                if row:
+                    cast(SessionPanel, row.panel).open_properties()
+            elif event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
                 self._read_latest()
             else:
                 self._switch()
@@ -6953,6 +7154,7 @@ class HistoryDialog(wx.Dialog):
         self._load_serial = 0
         self._loading = False
         self._load_error = ""
+        self.excluded = _excluded("history_filter")
 
         backend_label_text = wx.StaticText(self, label="&Backend:")
         self._backend_values = [""] + list(BACKEND_IDS)
@@ -6961,7 +7163,9 @@ class HistoryDialog(wx.Dialog):
             choices=[_HISTORY_ANY_BACKEND] + [BACKEND_LABELS[b] for b in BACKEND_IDS],
         )
         self.backend_picker.SetName("Backend")
-        self.backend_picker.SetSelection(self._backend_values.index(normalize_backend(backend)))
+        self.backend_picker.SetSelection(
+            0 if self.excluded else self._backend_values.index(normalize_backend(backend))
+        )
         self.backend_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
 
         scope_label = wx.StaticText(self, label="&Show:")
@@ -6984,7 +7188,12 @@ class HistoryDialog(wx.Dialog):
         self.group_picker.SetSelection(0)
         self.group_picker.Bind(wx.EVT_CHOICE, lambda _e: self._refresh())
         self.show_hidden = wx.CheckBox(self, label="Show &hidden conversations")
-        self.show_hidden.Bind(wx.EVT_CHECKBOX, lambda _e: self._refresh())
+        self.filters = wx.Button(self, label="Filter sessions… (Ctrl+Shift+V)")
+        self.filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter_sessions())
+        self.export_shown = wx.Button(self, label="E&xport shown…")
+        self.export_shown.Bind(wx.EVT_BUTTON, self._export_shown)
+        self.show_hidden.SetValue(bool(_load_config().get("history_show_hidden", False)))
+        self.show_hidden.Bind(wx.EVT_CHECKBOX, self._visibility_changed)
 
         filter_label = wx.StaticText(self, label="&Filter:")
         self.filter_box = wx.TextCtrl(self)
@@ -7047,7 +7256,11 @@ class HistoryDialog(wx.Dialog):
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(pickers, 0, wx.EXPAND | wx.ALL, pad)
-        sizer.Add(self.show_hidden, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        visibility = wx.BoxSizer(wx.HORIZONTAL)
+        visibility.Add(self.show_hidden, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
+        visibility.Add(self.filters, 0, wx.RIGHT, pad)
+        visibility.Add(self.export_shown)
+        sizer.Add(visibility, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         sizer.Add(filter_label, 0, wx.LEFT | wx.RIGHT, pad)
         sizer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
         sizer.Add(list_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
@@ -7118,6 +7331,9 @@ class HistoryDialog(wx.Dialog):
         self._names = dict(names) if isinstance(names, dict) else {}
         self._hidden_keys = set(hidden) if isinstance(hidden, list) else set()
         self._groups = conversation_groups(cfg)
+        self._remote_ids = (
+            cfg.get("remote_control") if isinstance(cfg.get("remote_control"), dict) else {}
+        )
 
     def _title(self, entry: HistoryEntry) -> str:
         """The name you gave it here, or the one the backend has."""
@@ -7145,8 +7361,86 @@ class HistoryDialog(wx.Dialog):
             parts.append(backend_label(entry.backend))
         return " — ".join(parts)
 
+    def _categories(self, entry):
+        key = _history_key(entry)
+        return {
+            "Backend": [backend_label(entry.backend)],
+            "Type": ["Resumable" if entry.resumable else "Desktop transcript"],
+            "Group": self._groups.get(key) or ["(Ungrouped)"],
+            "Remote Control": [
+                "On"
+                if entry.backend == BACKEND_CLAUDE and entry.session_id in self._remote_ids
+                else "Off"
+            ],
+            "Visibility": ["Hidden" if key in self._hidden_keys else "Current"],
+        }
+
+    def _visibility_changed(self, event):
+        self.excluded.pop("Visibility", None)
+        _save_or_announce(
+            {
+                **_load_config(),
+                "history_filter": self.excluded,
+                "history_show_hidden": self.show_hidden.GetValue(),
+            }
+        )
+        self._refresh()
+
+    def _filter_sessions(self):
+        categories = {
+            "Backend": list(BACKEND_LABELS.values()),
+            "Type": ["Resumable", "Desktop transcript"],
+            "Group": ["(Ungrouped)", *group_names(self._groups)],
+            "Remote Control": ["On", "Off"],
+            "Visibility": ["Current", "Hidden"],
+        }
+        initial = dict(self.excluded)
+        if not self.show_hidden.GetValue():
+            initial.setdefault("Visibility", ["Hidden"])
+        records = [self._categories(e) for e in self._entries]
+        with SessionFilterDialog(self, categories, initial, records) as dlg:
+            if self._selected_backend() or self._loading:
+                cwd = self._selected_cwd()
+                dlg.count.ChangeValue("Counting all backends…")
+
+                def load():
+                    try:
+                        entries = list_history(None, cwd)
+                    except Exception:
+                        _call_after_alive(dlg.set_records, None)
+                        return
+                    _call_after_alive(dlg.set_records, [self._categories(e) for e in entries])
+
+                threading.Thread(target=load, daemon=True).start()
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            self.excluded = dlg.excluded()
+        visibility = self.excluded.get("Visibility", [])
+        self.show_hidden.SetValue("Hidden" not in visibility)
+        if visibility == ["Hidden"]:
+            self.excluded.pop("Visibility")
+        _save_or_announce(
+            {
+                **_load_config(),
+                "history_filter": self.excluded,
+                "history_show_hidden": self.show_hidden.GetValue(),
+            }
+        )
+        self.group_picker.SetSelection(0)
+        self.filter_box.ChangeValue("")
+        if self.backend_picker.GetSelection():
+            self.backend_picker.SetSelection(0)
+            self._reload()
+        else:
+            self._refresh()
+            announce(self.summary.GetLabel())
+        self.list_box.SetFocus()
+
     def _refresh(self, keep: Optional[HistoryEntry] = None) -> None:
         self._read_own_names()
+        selected = self.list_box.GetSelection()
+        if keep is None and 0 <= selected < len(self._shown):
+            keep = self._shown[selected]
         term = self.filter_box.GetValue().strip().lower()
         hidden = self._hidden() if not self.show_hidden.GetValue() else set()
         group = self._sync_group_picker()
@@ -7155,6 +7449,7 @@ class HistoryDialog(wx.Dialog):
             for entry in self._entries
             if (not term or term in self._title(entry).lower())
             and _history_key(entry) not in hidden
+            and (not self.excluded or _matches_categories(self._categories(entry), self.excluded))
             and (not group or group in self._groups.get(_history_key(entry), []))
         ]
         order = _HISTORY_SORTS[max(0, self.sort_picker.GetSelection())]
@@ -7173,9 +7468,21 @@ class HistoryDialog(wx.Dialog):
             message = "1 conversation"
         else:
             message = f"{count} conversations"
+        if self._entries and (count != len(self._entries) or self.excluded):
+            message = f"Showing {count} of {len(self._entries)} conversations."
+            if not count:
+                message += " Clear Filter or use Filter sessions, Reset."
         self.summary.SetLabel(message)
+        self.list_box.SetHelpText(message)
+        self.export_shown.Enable(bool(self._shown))
         self._set_open_enabled(bool(self._shown))
         self._schedule_preview()
+
+    def _export_shown(self, event):
+        from conversation_export import show_export_dialog
+
+        sources = [replace(entry, title=self._title(entry)) for entry in self._shown]
+        show_export_dialog(self, announce, sources)
 
     def _conversation_selected(self) -> None:
         self._schedule_preview()
@@ -7377,6 +7684,7 @@ class HistoryDialog(wx.Dialog):
         self._refresh(entry)
         if entry not in self._shown and self._shown:
             self.list_box.SetSelection(min(selection, len(self._shown) - 1))
+            self._conversation_selected()
         announce(said)
         self.list_box.SetFocus()
 
@@ -7384,6 +7692,13 @@ class HistoryDialog(wx.Dialog):
         key = event.GetKeyCode()
         if key == wx.WXK_ESCAPE:
             self.EndModal(wx.ID_CANCEL)
+            return
+        if key == ord("V") and event.ShiftDown() and event.CmdDown():
+            self._filter_sessions()
+            return
+        if key == ord("F") and event.CmdDown():
+            self.filter_box.SetFocus()
+            self.filter_box.SelectAll()
             return
         if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and self._shown:
             # CHAR_HOOK fires before the focused control sees the key, so this
@@ -8113,6 +8428,7 @@ class SessionPanel(wx.Panel):
         self._limit_hold: Optional[dict] = None
 
         self._turns: List[Turn] = []
+        self._last_activity = time.time()
         # The agent's own task list, as its task tools last left it.
         self.task_list = TaskList()
         # Each question and permission request this conversation put to the
@@ -9196,7 +9512,8 @@ class SessionPanel(wx.Panel):
         tasks = getattr(self, "task_list", None)
         if tasks is not None and tasks.progress():
             said += f" {tasks.progress()}"
-        self._announce(said)
+        status = claude_session.waiting_status(self)
+        self._announce(f"{said} {status}" if status else said)
 
     def _on_tasks(self, source: object, *call: object) -> None:
         """One task-list update from the worker: apply it, say what got done."""
@@ -9326,6 +9643,7 @@ class SessionPanel(wx.Panel):
                 if backend == BACKEND_CLAUDE
                 else []
             ),
+            *([status] if (status := claude_session.waiting_status(self)) else []),
             f"Your messages: {sum(row.kind == 'you' for row in rows) or len(self._turns)}",
             f"Responses: {self._response_count}",
             f"Tool steps: {sum(row.kind == 'tool' for row in rows)}",
@@ -9389,12 +9707,19 @@ class SessionPanel(wx.Panel):
                 self._remote_error = error
                 self._announce(f"Could not turn on Remote Control: {error}")
             return
+        if not getattr(self, "remote_control", True):
+            return
         bridge = str(data.get("bridge_session_id") or "")
         first = bool(bridge) and bridge != self.remote_bridge
         self.remote_bridge = bridge or self.remote_bridge
         self.remote_url = str(data.get("session_url") or "") or self.remote_url
         if self._session_id:
-            _remember_remote(self._session_id, self.remote_bridge, self.remote_url)
+            _remember_remote(
+                self._session_id,
+                self.remote_bridge,
+                self.remote_url,
+                getattr(self, "_remote_between_turns", False),
+            )
         if first:
             self._announce(
                 "This session is on Remote Control. Remote Control in Conversation, "
@@ -9577,7 +9902,8 @@ class SessionPanel(wx.Panel):
         if not self.remote_control:
             answer = wx.MessageBox(
                 "Turn on Remote Control for this session? From your next message, the "
-                "conversation is copied to claude.ai and stays there, and while a turn runs "
+                "conversation is copied to claude.ai and stays there. On a subscription, "
+                f"it can stay online for {SETTINGS.remote_hours} hours after each reply. While online, "
                 "anyone signed in to your Claude account can type into it or answer its "
                 "questions from claude.ai or the Claude app.",
                 "Remote Control",
@@ -9587,6 +9913,8 @@ class SessionPanel(wx.Panel):
             if answer != wx.YES:
                 return
             self.remote_control = True
+            self._remote_between_turns = True
+            self._disconnect_after_turn = False
             self._announce("Remote Control turns on with your next message.")
             return
         choices = (["Copy its claude.ai address"] if self.remote_url else []) + [
@@ -9605,7 +9933,18 @@ class SessionPanel(wx.Panel):
         self.remote_control = False
         if self._session_id:
             _forget_remote(self._session_id)
-        self._announce("Remote Control turns off with your next message.")
+        if self._run_in_progress():
+            self._disconnect_after_turn = True
+            self._announce("Remote Control disconnects when this turn ends.")
+        else:
+            self._disconnect_claude()
+
+    def _disconnect_claude(self) -> None:
+        self._claude_generation += 1
+        self._late_turn_waiting = None
+        backend_pool.pool().drop_async(backend_pool.pool_key(BACKEND_CLAUDE, self))
+        self.stop_btn.Disable()
+        self._announce("Claude disconnected. Local checks stopped.")
 
     def list_agents_results(self) -> list[str]:
         """Each ListAgents result in this conversation, oldest first."""
@@ -12259,6 +12598,7 @@ class SessionPanel(wx.Panel):
     def _launch_turn(self, send_text: Optional[str], selected_backend: str, extra: dict) -> None:
         """Start the worker for one turn. `send_text` is None for a late turn,
         which has nothing to send and only reads what has already arrived."""
+        self._last_activity = time.time()
         self._active_send_text = send_text or ""
         self._turn_started_at: Optional[float] = time.monotonic()
         self._turn_attached = False
@@ -12343,7 +12683,10 @@ class SessionPanel(wx.Panel):
 
         remote = {
             "enabled": getattr(self, "remote_control", False),
-            "name": getattr(self, "tab_title", "") or _tab_label("", getattr(self, "cwd", "")),
+            "hours": SETTINGS.remote_hours if getattr(self, "_remote_between_turns", False) else 0,
+            "limit": SETTINGS.claude_wait_limit,
+            "name": (getattr(self, "tab_title", "") or _tab_label("", getattr(self, "cwd", "")))
+            + " (BlindPilot)",
             "reattach": getattr(self, "remote_bridge", ""),
         }
         charged = ""
@@ -12400,7 +12743,7 @@ class SessionPanel(wx.Panel):
         self._streamed_assistant = ""
         self._stopping = False
         self._turns.append(Turn(prompt="", response_number=self._response_count + 1))
-        self._announce("A background agent has reported. Receiving response")
+        self._announce(f"{getattr(self, 'tab_title', 'Claude')}: receiving a background response.")
         self.send_btn.Disable()
         self._earcons.start_progress()
         self._show_working()
@@ -12480,6 +12823,9 @@ class SessionPanel(wx.Panel):
                 "Queued messages paused. Use /queue resume to send them or /queue clear to remove them"
             )
         if worker is None or not worker.is_alive():
+            if claude_session.waiting_status(self):
+                self._disconnect_claude()
+                return
             self._announce("Error: Nothing is running to stop")
             return
         self.stop_btn.Disable()
@@ -12732,6 +13078,8 @@ class SessionPanel(wx.Panel):
         self._museai_main_loading = False
         self._museai_pending_send = False
         self._session_id = entry.session_id
+        self._last_activity = getattr(entry, "modified", 0)
+        self._new_reply = False
         self._museai_main_required = False
         self._pending_messages = []
         self._steering_context = ""
@@ -12761,6 +13109,7 @@ class SessionPanel(wx.Panel):
             _remote_sessions().get(entry.session_id) if entry.backend == BACKEND_CLAUDE else None
         )
         self.remote_control = remote is not None
+        self._remote_between_turns = (remote or {}).get("between_turns") is True
         self.remote_bridge = str((remote or {}).get("bridge") or "")
         self.remote_url = str((remote or {}).get("url") or "")
         self.decisions = []
@@ -13029,6 +13378,20 @@ class SessionPanel(wx.Panel):
         the exception: its rows are the transcript, not live activity, and
         without them a reopened conversation would show nothing at all.
         """
+        if kind == "peer":
+            self._flush_live_answer()
+            self._rows.append(
+                Row(
+                    kind="peer",
+                    label=" ".join(text.split()),
+                    payload=text,
+                    response_number=self._stream_response or self._response_count + 1,
+                )
+            )
+            if refresh:
+                self._refresh_list()
+            self._announce(f"{self.tab_title}: {text}")
+            return
         if kind == "auto_route":
             SessionPanel._set_auto_route(self, text)
             return
@@ -13317,6 +13680,12 @@ class SessionPanel(wx.Panel):
             self._turns[-1].response = ""
             self._stream_response = None
             return
+        if isinstance(self, SessionPanel):
+            book = self.GetParent()
+            self._new_reply = (
+                isinstance(book, wx.BookCtrlBase) and book.GetCurrentPage() is not self
+            )
+            self._last_activity = time.time()
         self._narrate_completed_response(text)
         self._speak_response_if_enabled(text)
         if self._turns:
@@ -13463,12 +13832,18 @@ class SessionPanel(wx.Panel):
         elif not getattr(self, "_turn_failed", False):
             _notify_if_away(self, "The turn finished")
         self._turn_failed = False
+        if getattr(self, "_disconnect_after_turn", False):
+            self._disconnect_after_turn = False
+            self._disconnect_claude()
         if self.send_btn:
             self.send_btn.Enable()
         if self.steer_btn:
             self.steer_btn.Disable()
         if self.stop_btn:
-            self.stop_btn.Disable()
+            if claude_session.waiting_status(self):
+                self.stop_btn.Enable()
+            else:
+                self.stop_btn.Disable()
         if self._focus_is_on_bottom_row():
             # The run is over and focus is on a control that only mattered
             # while it ran; the prompt is where the next message starts.
@@ -16276,6 +16651,27 @@ class PreferencesDialog(wx.Dialog):
         )
         refresh_row.Add(self._model_refresh, 0)
         root.Add(refresh_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        waits = wx.BoxSizer(wx.HORIZONTAL)
+        for label, low, high, value in (
+            (
+                "Claude tabs kept open for checks or Remote Control",
+                1,
+                20,
+                SETTINGS.claude_wait_limit,
+            ),
+            ("Remote Control hours after a reply", 0, 24, SETTINGS.remote_hours),
+        ):
+            waits.Add(
+                wx.StaticText(panel, label=label), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
+            )
+            number = wx.SpinCtrl(panel, min=low, max=high, initial=value)
+            name_number_box(number, label)
+            waits.Add(number, 0, wx.RIGHT, pad)
+            if low:
+                self.wait_limit_box = number
+            else:
+                self.remote_hours_box = number
+        root.Add(waits, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
         self._updates = wx.CheckBox(panel, label="Check for updates at startup")
@@ -17957,6 +18353,9 @@ class MainFrame(wx.Frame):
         SETTINGS.send_with_ctrl_enter = dialog.send_with_ctrl_enter
         SETTINGS.claude_chrome = dialog.claude_chrome
         SETTINGS.codex_browser = dialog.codex_browser
+        if hasattr(dialog, "remote_hours_box"):
+            SETTINGS.remote_hours = dialog.remote_hours_box.GetValue()
+            SETTINGS.claude_wait_limit = dialog.wait_limit_box.GetValue()
         SETTINGS.prompt_suggestions = dialog.prompt_suggestions
         SETTINGS.auto_continue_at_limit = dialog.auto_continue_at_limit
         SETTINGS.spend_codex_resets = dialog.spend_codex_resets
@@ -20941,6 +21340,21 @@ class MainFrame(wx.Frame):
         )
         return path
 
+    def _confirm_disconnect(self, panels) -> bool:
+        waiting = [p.tab_title or "Claude" for p in panels if claude_session.waiting_status(p)]
+        if not waiting:
+            return True
+        names = ", ".join(waiting)
+        return (
+            wx.MessageBox(
+                f"Closing disconnects Remote Control and ends local checks for {names}. Close anyway?",
+                "Claude sessions waiting",
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+                self,
+            )
+            == wx.YES
+        )
+
     def _close_current_session(self) -> None:
         if self.notebook.GetPageCount() <= 1:
             self._set_status_text("Cannot close the last session")
@@ -20950,6 +21364,8 @@ class MainFrame(wx.Frame):
             return
         page = self.notebook.GetPage(sel)
         if isinstance(page, SessionPanel):
+            if not MainFrame._confirm_disconnect(self, [page]):
+                return
             # Not waited on: this is a menu handler, and the panel is about to
             # be destroyed, so there is nothing its worker can still tell us.
             page.cancel_worker(wait=False)
@@ -20970,6 +21386,7 @@ class MainFrame(wx.Frame):
         page = self.notebook.GetCurrentPage()
         if not isinstance(page, SessionPanel) or sel == wx.NOT_FOUND:
             return
+        page._new_reply = False
         self._set_status_text(page.last_status)
         # Before the early return below: arrowing the tab strip is exactly
         # when the tab changes, and the mode and backend belong to the tab.
@@ -21313,6 +21730,11 @@ class MainFrame(wx.Frame):
                 refresh()
 
     def _on_close(self, event: wx.CloseEvent) -> None:
+        if getattr(event, "CanVeto", lambda: False)() and not MainFrame._confirm_disconnect(
+            self, self._session_panels()
+        ):
+            event.Veto()
+            return
         project_launcher.shutdown(self)
         voice_assistant.shutdown(self)
         self._agent_files_serial = getattr(self, "_agent_files_serial", 0) + 1
@@ -21454,8 +21876,8 @@ F6, Shift+F6: move between the tab strip, the responses and the prompt, and read
 Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
-Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+0 again goes back.
-Ctrl+Shift+H: Recent Conversations. In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
+Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
+Ctrl+Shift+H: Recent Conversations (Ctrl+Shift+V filters sessions, Ctrl+F selects the search text). In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
 Ctrl+Shift+T: turn status. Ctrl+Shift+J: task list. Ctrl+Shift+D: changed files.
