@@ -465,7 +465,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.74.0"
+APP_VERSION = "0.74.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -15063,7 +15063,11 @@ class SetupWizard(wx.Dialog):
         """Update every wizard page for the backend chosen on Welcome."""
         info = BACKENDS[self.backend]
         label = info.label
-        login = " ".join((info.executable, *info.login_args))
+        login = (
+            info.executable
+            if self._claude_linux_login()
+            else " ".join((info.executable, *info.login_args))
+        )
         # A backend is chosen afresh here, so a plan Account that left the
         # sign-in buttons disabled on the previous one must not carry over.
         self._signin_btn.Enable(True)
@@ -15076,9 +15080,7 @@ class SetupWizard(wx.Dialog):
         # reopen, so it is not offered.
         # Gemini CLI and agy open the browser themselves from their terminal,
         # so there is no address here to reopen and no button to tab past.
-        self._open_page_btn.Show(
-            self.backend != BACKEND_OPENCODE and not info.login_watch_until_signed_in
-        )
+        self._open_page_btn.Show(self.backend != BACKEND_OPENCODE and not self._login_watched())
         self._welcome_text.SetLabel(
             "Welcome to BlindPilot.\n\n"
             "Choose a backend. This wizard checks that it is installed and signed "
@@ -15093,6 +15095,17 @@ class SetupWizard(wx.Dialog):
                 "Choose Connect a Provider to pick one and give it an API key, or to "
                 "sign in through your browser. If you have already connected one, or "
                 f"already ran '{login}' in a terminal, choose Already Signed In."
+            )
+        elif self._claude_linux_login():
+            self._signin_intro.SetLabel(
+                f"Sign in to {label}.\n\n"
+                f"If you have already signed in to {label} in a terminal, choose "
+                "Already Signed In. Otherwise choose Sign In: Claude Code opens "
+                "in a terminal window. In the terminal press Enter, then press 1 "
+                "and Enter, then press 1 again. Your browser then asks you to "
+                "approve or deny the sign-in; approve it, and the wizard moves "
+                "on by itself once you are signed in. You can then close the "
+                "terminal window. There is no code to paste."
             )
         elif info.login_watch_until_signed_in:
             self._signin_intro.SetLabel(
@@ -15259,6 +15272,29 @@ class SetupWizard(wx.Dialog):
         self._update_check_generation = getattr(self, "_update_check_generation", 0) + 1
         self._stop_login()
         event.Skip()
+
+    def _claude_linux_login(self) -> bool:
+        """Claude on Linux signs in interactively, not by pasting a code.
+
+        `claude auth login` asks for a code typed back at it, and on Linux
+        that prompt never reaches a field the wizard can offer, so the
+        sign-in stalls with nowhere to type. Plain `claude` in a real
+        terminal instead opens the browser flow that only asks the user to
+        approve or deny, and completes on its own.
+        """
+        return self.backend == BACKEND_CLAUDE and platform.system() == "Linux"
+
+    def _login_needs_terminal(self) -> bool:
+        return BACKENDS[self.backend].login_needs_terminal or self._claude_linux_login()
+
+    def _login_watched(self) -> bool:
+        """Whether a terminal sign-in is watched for landing, not for closing."""
+        return BACKENDS[self.backend].login_watch_until_signed_in or self._claude_linux_login()
+
+    def _terminal_login_args(self) -> list[str]:
+        if self._claude_linux_login():
+            return []
+        return list(BACKENDS[self.backend].login_args)
 
     def _watch_for_sign_in(self, backend: str, step: int) -> None:
         """Wait, off the GUI thread, for a terminal sign-in to land.
@@ -15964,7 +16000,7 @@ class SetupWizard(wx.Dialog):
             muse_popen = through_native
         self._login = (
             None
-            if BACKENDS[self.backend].login_needs_terminal
+            if self._login_needs_terminal()
             else BackendLogin(self.backend, self._backend_path, popen=muse_popen)
         )
         self._signin_status.SetLabel(
@@ -15976,7 +16012,7 @@ class SetupWizard(wx.Dialog):
         threading.Thread(target=self._run_login, daemon=True).start()
 
     def _run_login(self) -> None:
-        if BACKENDS[self.backend].login_needs_terminal:
+        if self._login_needs_terminal():
             # An interactive setup cannot run hidden with no stdin: it dies
             # immediately and the wizard would report a failed sign-in for a
             # backend that is simply waiting to be asked.
@@ -15990,8 +16026,8 @@ class SetupWizard(wx.Dialog):
                 return
             # Its questions are the user's to answer, so give it a real
             # console and let them read it.
-            self._launch_login_terminal([binary, *BACKENDS[self.backend].login_args])
-            if BACKENDS[self.backend].login_watch_until_signed_in:
+            self._launch_login_terminal([binary, *self._terminal_login_args()])
+            if self._login_watched():
                 self._watch_for_sign_in(self.backend, self._step)
             return
         login = self._login
@@ -16080,11 +16116,18 @@ class SetupWizard(wx.Dialog):
         self._signin_btn.Enable()
         self._already_btn.Enable()
         self._next_btn.Enable()
-        if opened and BACKENDS[self.backend].login_watch_until_signed_in:
+        if opened and self._login_watched():
             self._signin_status.SetLabel(
                 f"{backend_label(self.backend)} has opened in a terminal window. "
-                "Finish the Google sign-in in your browser; the wizard moves on by "
-                "itself once you are signed in."
+                + (
+                    "In the terminal press Enter, then press 1 and Enter, then "
+                    "press 1 again. Your browser then asks you to approve or deny "
+                    "the sign-in; approve it and the wizard moves on by itself "
+                    "once you are signed in."
+                    if self._claude_linux_login()
+                    else "Finish the Google sign-in in your browser; the wizard "
+                    "moves on by itself once you are signed in."
+                )
             )
         elif opened:
             self._signin_status.SetLabel(

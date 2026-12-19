@@ -21,6 +21,7 @@ import blindpilot_app as app
 import installers
 import portable_node
 from agent_backends import (
+    BACKEND_CLAUDE,
     BACKEND_CODEX,
     BACKEND_COMMANDCODE,
     BACKEND_HERMES,
@@ -99,6 +100,18 @@ class _Wizard:
 
     def _selected_install_argv(self):
         return app.SetupWizard._selected_install_argv(self)
+
+    def _claude_linux_login(self):
+        return app.SetupWizard._claude_linux_login(self)
+
+    def _login_needs_terminal(self):
+        return app.SetupWizard._login_needs_terminal(self)
+
+    def _login_watched(self):
+        return app.SetupWizard._login_watched(self)
+
+    def _terminal_login_args(self):
+        return app.SetupWizard._terminal_login_args(self)
 
     def _run_login(self):
         return app.SetupWizard._run_login(self)
@@ -267,6 +280,50 @@ def test_command_code_sign_in_copy_is_about_an_account(monkeypatch, wx_app):
     assert "terminal window" not in text
     assert "browser" in text
     assert "command-code login" in text
+
+
+def test_claude_on_linux_signs_in_from_a_terminal_without_a_code(monkeypatch, wx_app):
+    """Linux regression: `claude auth login` demands a pasted code the wizard
+    has nowhere to accept. Plain `claude` in a terminal runs the browser
+    approve/deny flow instead, and the wizard watches for it to land."""
+    launched: list[list[str]] = []
+    watched: list[str] = []
+    monkeypatch.setattr(app.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(app, "_clear_stale_login", lambda *_a: None)
+    monkeypatch.setattr(app.threading, "Thread", _InlineThread)
+    monkeypatch.setattr(app, "announce", lambda *a, **k: None)
+
+    wizard = _Wizard(BACKEND_CLAUDE)
+    wizard._backend_path = "/usr/bin/claude"
+    wizard._launch_login_terminal = lambda args: launched.append(args)
+    wizard._watch_for_sign_in = lambda backend, _step: watched.append(backend)
+
+    app.SetupWizard._do_login(wizard)
+
+    assert launched == [["/usr/bin/claude"]]
+    assert watched == [BACKEND_CLAUDE]
+    assert wizard._login is None
+
+
+def test_claude_on_linux_sign_in_copy_names_the_terminal_keys(monkeypatch, wx_app):
+    wizard = _Wizard(BACKEND_CLAUDE)
+    monkeypatch.setattr(app.platform, "system", lambda: "Linux")
+
+    app.SetupWizard._refresh_backend_copy(wizard)
+
+    text = wizard._signin_intro.text
+    assert "press Enter, then press 1" in text
+    assert "approve or deny" in text
+    assert "no code to paste" in text
+    assert not wizard._open_page_btn.shown
+
+
+def test_claude_off_linux_still_uses_the_code_login(monkeypatch, wx_app):
+    wizard = _Wizard(BACKEND_CLAUDE)
+    monkeypatch.setattr(app.platform, "system", lambda: "Windows")
+
+    assert not app.SetupWizard._claude_linux_login(wizard)
+    assert app.SetupWizard._terminal_login_args(wizard) == ["auth", "login"]
 
 
 def test_hermes_sign_in_copy_still_names_its_provider_picker(monkeypatch, wx_app):

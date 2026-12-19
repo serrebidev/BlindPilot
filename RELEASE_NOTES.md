@@ -1,3 +1,7 @@
+# BlindPilot 0.74.1
+
+**Claude sign-in on Linux works without a code.** Choosing Sign In for Claude Code now opens Claude in a terminal window. Press Enter, then press 1 and Enter, then press 1 again. Your browser asks you to approve or deny the sign-in; approve it and the wizard moves on by itself once you are signed in, with no code to paste. Windows and macOS sign-in is unchanged.
+
 # BlindPilot 0.74.0
 
 **Find the conversations you want.** In Recent Conversations, Ctrl+Shift+V combines backend, type, group, Remote Control and visibility. Space checks an item. Tab to Count to hear how many match. Alt+X opens Export shown for just those results.
