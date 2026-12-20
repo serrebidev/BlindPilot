@@ -54,6 +54,7 @@ from owned_process import _WindowsJob, owned_popen
 import opencode2
 import questions
 import process_utils
+import store_copy
 
 from markdown_rows import complete_sentences as _complete_sentences  # noqa: F401 - compatibility alias
 
@@ -3562,6 +3563,8 @@ def plan_token_command(account_id: int) -> tuple[str, ...]:
     entry point by absolute path rather than relying on a working directory.
     """
     tail = (plan_token.FLAG, str(int(account_id)))
+    if store_copy.store_app_id():
+        return (store_copy.alias_path(), *tail)
     if getattr(sys, "frozen", False):
         return (sys.executable, *tail)
     entry = Path(__file__).resolve().with_name("blind_pilot.py")

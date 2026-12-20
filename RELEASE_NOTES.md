@@ -1,3 +1,7 @@
+# BlindPilot 0.74.2
+
+**The Microsoft Store copy works like the download.** The agents BlindPilot installs can now find their files, Codex can use a ChatGPT plan account, and Create Desktop Shortcut makes a shortcut that opens BlindPilot. Check for Updates opens the Store's updates page, because the Store updates that copy. Copies from the website are unchanged.
+
 # BlindPilot 0.74.1
 
 **Claude sign-in on Linux works without a code.** Choosing Sign In for Claude Code now opens Claude in a terminal window. Press Enter, then press 1 and Enter, then press 1 again. Your browser asks you to approve or deny the sign-in; approve it and the wizard moves on by itself once you are signed in, with no code to paste. Windows and macOS sign-in is unchanged.

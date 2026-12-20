@@ -104,6 +104,7 @@ from question_dialog import QuestionDialog
 from conversation_list import make_conversation_list
 from conversation_items import ConversationItem, ConversationItemsDialog, collect_items
 import remote_sessions
+import store_copy
 from task_list import TaskList
 from app_updater import (
     GITHUB_REPOSITORY,
@@ -465,7 +466,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.74.1"
+APP_VERSION = "0.74.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2719,8 +2720,14 @@ def create_desktop_shortcut() -> str:
     if platform.system() != "Windows":
         raise OSError("Desktop shortcuts are created on Windows and macOS only.")
     target = Path(sys.executable).resolve()
+    arguments = ""
     if not getattr(sys, "frozen", False):
         raise OSError("A shortcut can only point at a packaged BlindPilot.")
+    app_id = store_copy.store_app_id()
+    if app_id:
+        # Explorer cannot start a Store app by its executable, only by its app id.
+        target = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+        arguments = f"shell:AppsFolder\\{app_id}"
     desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
     if not desktop.is_dir():
         raise OSError("The desktop folder could not be found.")
@@ -2729,6 +2736,7 @@ def create_desktop_shortcut() -> str:
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut("
         f"'{str(link).replace(chr(39), chr(39) * 2)}'); "
         f"$s.TargetPath = '{str(target).replace(chr(39), chr(39) * 2)}'; "
+        f"$s.Arguments = '{arguments}'; "
         f"$s.WorkingDirectory = '{str(target.parent).replace(chr(39), chr(39) * 2)}'; "
         f"$s.Description = '{APP_NAME}'; $s.Save()"
     )
@@ -17309,6 +17317,7 @@ class MainFrame(wx.Frame):
             "Quietly check at startup and report only when a new version is available",
         )
         self._automatic_updates_item.Check(bool(cfg.get("check_for_updates_at_startup", True)))
+        self._automatic_updates_item.Enable(not store_copy.store_app_id())
         help_menu.AppendSeparator()
         self._menu_item(
             help_menu,
@@ -18484,7 +18493,7 @@ class MainFrame(wx.Frame):
         Help, Check for Updates is `_show_update_dialog`, which does its own
         checking and installing.
         """
-        if self._update_checking:
+        if self._update_checking or store_copy.store_app_id():
             return
         self._update_checking = True
 
@@ -18514,6 +18523,10 @@ class MainFrame(wx.Frame):
         self._announce_setting(claim if saved else _SAVE_FAILED)
 
     def _show_update_dialog(self) -> None:
+        if store_copy.store_app_id():
+            announce("The Microsoft Store updates this copy. Opening it.")
+            os.startfile(store_copy.STORE_UPDATES_URL)
+            return
         from update_dialog import UpdateDialog
 
         dialog = UpdateDialog(
@@ -22047,6 +22060,9 @@ def main() -> int:
         return 0
     chat_gui_startup_smoke = "--startup-chat-gui-smoke" in sys.argv
     gui_startup_smoke = "--startup-gui-smoke" in sys.argv or chat_gui_startup_smoke
+    # Before anything writes there: Node, the command-line tools and agents run from these.
+    store_copy.share_data_folder(blindpilot_config_dir())
+    store_copy.share_data_folder(blindpilot_data_dir())
     # First, so that anything below which goes wrong leaves a trace behind.
     # The packaged build is windowed and has no stderr to fall back on.
     diagnostics.start_logging()

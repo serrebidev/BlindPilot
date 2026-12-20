@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.74.2 - 2026-12-19
+
+Microsoft Store copy: the config and data folders are created outside the package, so Node and the agents BlindPilot installs can see their files. Codex on a ChatGPT plan gets its token through an execution alias, because other programs cannot start a Store app by path. The desktop shortcut uses the app id. Check for Updates opens the Store's updates page and the startup check is off, because the Store updates that copy.
+
 ## v0.74.1 - 2026-12-19
 
 On Linux, Claude Code sign-in no longer runs `claude auth login` hidden, whose "paste code here" prompt never reached a field the wizard could offer, leaving nowhere to type the code. The wizard now opens plain `claude` in a terminal (Enter, then 1 and Enter, then 1 again), which runs the browser approve/deny flow, and watches `claude auth status` until the sign-in lands. Other platforms keep the code flow.
