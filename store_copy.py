@@ -36,7 +36,7 @@ def alias_path() -> str:
     return str(Path(local) / "Microsoft" / "WindowsApps" / ALIAS)
 
 
-def share_data_folder(folder) -> None:
+def share_data_folder(folder: Path) -> None:
     """Create ``folder``, under AppData, so that programs this app starts can see it too.
 
     Windows hides an AppData folder that a Store copy creates from every other program. One that
