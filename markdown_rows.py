@@ -123,18 +123,13 @@ class Row:
     item_start: bool = False
 
 
-def _is_noise(cp: int) -> bool:
-    return any(lo <= cp <= hi for lo, hi in _NOISE_RANGES)
+_NOISE = re.compile("[" + "".join(f"{chr(lo)}-{chr(hi)}" for lo, hi in _NOISE_RANGES) + "]")
 
 
 def _strip_noise(text: str) -> str:
     """Remove emoji / decorative symbols. Does not touch whitespace, so it is
     safe to run over the whole response including code."""
-    if not text:
-        return text
-    if not any(_is_noise(ord(ch)) for ch in text):
-        return text
-    return "".join(ch for ch in text if not _is_noise(ord(ch)))
+    return _NOISE.sub("", text) if text else text
 
 
 # Public name for the same thing: `session_history` titles past conversations

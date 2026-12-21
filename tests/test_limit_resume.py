@@ -173,3 +173,170 @@ def test_the_settings_carry_the_two_choices():
     settings = blindpilot_app.SETTINGS
     assert isinstance(settings.auto_continue_at_limit, bool)
     assert isinstance(settings.spend_codex_resets, bool)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Command Code has insufficient credits for this request.",
+        "Your credit balance is too low",
+        "subscription_sharing_usage_limit_exceeded",
+        "credits_required",
+        "You've hit your usage limit",
+        "HTTP 402 Payment Required",
+    ],
+)
+def test_exhausted_credits(message):
+    assert limit_resume.credit_exhausted(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "429 rate limit reached",
+        "context length exceeded",
+        "Invalid API key",
+        "Stopped at the $5 per-message limit for API credits.",
+        "server unavailable",
+    ],
+)
+def test_other_failures_do_not_share_messages(message):
+    assert not limit_resume.credit_exhausted(message)
+
+
+@pytest.fixture
+def interrupted(monkeypatch, tmp_path):
+    import blindpilot_app as app
+    from test_window_activation_focus import _frame, _running_app
+    from test_send_race import _DeadWorker
+
+    with _running_app() as gui:
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            gui.ProcessPendingEvents()
+            tab = frame.notebook.GetCurrentPage()
+            tab.set_backend(app.BACKEND_COMMANDCODE)
+            tab._session_backend = app.BACKEND_COMMANDCODE
+            tab._session_id = "old"
+            tab._active_send_text = "finish it"
+            tab._turns = [
+                app.Turn("old", "z" * 100000),
+                app.Turn("what changed?", "added tests"),
+                app.Turn("finish it", attachments=("request.txt",)),
+            ]
+            tab._streamed_assistant = "already edited"
+            tab._worker = _DeadWorker()
+            tab.prompt.SetValue("draft")
+            tab._attachments = ["draft.txt"]
+            calls = []
+            probes = []
+
+            def launch(text, backend, extra):
+                calls.append((backend, text, tab._session_id))
+                tab._worker = _DeadWorker()
+
+            monkeypatch.setattr(tab, "_launch_turn", launch)
+            monkeypatch.setattr(tab, "_announce", lambda *args, **kwargs: None)
+            monkeypatch.setattr(app.SETTINGS, "switch_on_credit", True)
+            monkeypatch.setattr(app.SETTINGS, "auto_continue_at_limit", False)
+            monkeypatch.setattr(
+                app, "_fallback_signed_in", lambda backend, api: backend == app.BACKEND_CODEX
+            )
+            monkeypatch.setattr(
+                app.TaskSlot, "start", lambda self, work, done: probes.append((work, done))
+            )
+            yield tab, probes, calls
+        finally:
+            frame.Destroy()
+
+
+def test_switch_waits_for_done_and_preserves_the_draft(interrupted):
+    tab, probes, calls = interrupted
+    tab._on_failed("Out of credits")
+    assert not probes
+    tab._on_worker_finished()
+    work, done = probes.pop()
+    done(work(), "")
+    ((backend, text, session),) = calls
+    assert backend == "codex" and session is None
+    assert "added tests" in text and "already edited" in text and len(text) < 10000
+    assert "finish it" in text and "request.txt" in text and "draft" not in text
+    assert tab.prompt.GetValue() == "draft" and tab._attachments == ["draft.txt"]
+    tab._on_failed("Out of credits")
+    tab._on_worker_finished()
+    assert not probes and len(calls) == 1
+
+
+@pytest.mark.parametrize("action", ["stop", "changed", "off", "none"])
+def test_stale_or_unavailable_fallback_never_sends(interrupted, action, monkeypatch):
+    import blindpilot_app as app
+
+    tab, probes, calls = interrupted
+    tab._on_failed("insufficient credits")
+    tab._on_worker_finished()
+    work, done = probes.pop()
+    if action == "stop":
+        tab._on_stop()
+    elif action == "changed":
+        tab._session_id = "changed"
+    elif action == "off":
+        monkeypatch.setattr(app.SETTINGS, "switch_on_credit", False)
+    else:
+        monkeypatch.setattr(app, "_fallback_signed_in", lambda backend, api: False)
+    done(work(), "")
+    assert not calls and tab._limit_hold is None
+    assert tab.selected_backend() == app.BACKEND_COMMANDCODE
+
+
+def test_switch_disabled_skips_probes(interrupted, monkeypatch):
+    import blindpilot_app as app
+
+    tab, probes, calls = interrupted
+    monkeypatch.setattr(app.SETTINGS, "switch_on_credit", False)
+    tab._on_failed("out of credits")
+    tab._on_worker_finished()
+    assert not probes and not calls
+
+
+def test_partial_answer_is_kept_and_sent_once(interrupted):
+    tab, probes, calls = interrupted
+    tab._turns[-1].response = "finished the first part"
+    tab._worker.partial_error = "credit balance is too low"
+    tab._on_worker_finished()
+    work, done = probes.pop()
+    done(work(), "")
+    assert calls[0][1].count("finished the first part") == 1
+    assert tab._turns[-2].response == "finished the first part"
+
+
+def test_switch_preference_defaults_on_and_saves_off(monkeypatch):
+    import blindpilot_app as app
+
+    saved = {}
+    monkeypatch.setattr(app, "_load_config", lambda: saved.copy())
+    monkeypatch.setattr(app, "_save_config", lambda cfg: saved.update(cfg) or True)
+    settings = app._Settings()
+    assert settings.switch_on_credit
+    settings.switch_on_credit = False
+    assert settings.save()
+    assert not app._Settings().switch_on_credit
+
+
+def test_no_signed_in_alternative_keeps_the_reset_path(interrupted, monkeypatch):
+    import blindpilot_app as app
+
+    tab, probes, calls = interrupted
+    tab.set_backend(app.BACKEND_CODEX)
+    tab._session_backend = app.BACKEND_CODEX
+    tab._worker._limit_reset_at = time.time()
+    monkeypatch.setattr(app.SETTINGS, "auto_continue_at_limit", True)
+    monkeypatch.setattr(app.SETTINGS, "spend_codex_resets", False)
+    monkeypatch.setattr(app, "_fallback_signed_in", lambda backend, api: False)
+    monkeypatch.setattr(limit_resume, "wait_seconds", lambda reset: 0)
+    tab._on_failed("You've hit your usage limit")
+    tab._on_worker_finished()
+    work, done = probes.pop()
+    done(work(), "")
+    ((backend, text, session),) = calls
+    assert backend == "codex" and session == "old"
+    assert "finish it" in text and "draft" not in text

@@ -83,6 +83,25 @@ def _add_tab_stop(window: wx.Window) -> None:
     user32.SetWindowLongW(hwnd, _GWL_STYLE, user32.GetWindowLongW(hwnd, _GWL_STYLE) | _WS_TABSTOP)
 
 
+class _WrapMetrics:
+    """wxMSW measures UTF-16 units. wordwrap indexes Python characters."""
+
+    def __init__(self, dc: wx.DC):
+        self.dc = dc
+        self.GetTextExtent = dc.GetTextExtent
+
+    def GetPartialTextExtents(self, line: str) -> list[int]:
+        widths = self.dc.GetPartialTextExtents(line)
+        if len(widths) == len(line):
+            return widths
+        end = 0
+        result = []
+        for char in line:
+            end += 2 if ord(char) > 0xFFFF else 1
+            result.append(widths[end - 1])
+        return result
+
+
 class ConversationList(wx.VListBox):
     """Rows that wrap to the width of the control and are drawn by kind."""
 
@@ -200,7 +219,14 @@ class ConversationList(wx.VListBox):
         row = self._rows[n]
         style = style_for(row.kind)
         dc.SetFont(self._font_for(style))
-        return wordwrap(row.label, self._text_width(style), dc) if row.label else ""
+        # Native measurement truncates at NUL and can fail on very long lines.
+        label = row.label.replace("\0", "\ufffd")
+        width = self._text_width(style)
+        metrics = _WrapMetrics(dc)
+        return "\n".join(
+            wordwrap(label[start : start + 4096], width, metrics)
+            for start in range(0, len(label), 4096)
+        )
 
     def OnMeasureItem(self, n: int) -> int:
         key = (n, self._measure_width())
@@ -308,7 +334,7 @@ class RowsAccessible(wx.Accessible):
     def GetName(self, childId):
         if childId == 0:
             return (wx.ACC_OK, self._ctrl.GetName())
-        rows = self._ctrl.GetRows()
+        rows = self._ctrl._rows
         if not 1 <= childId <= len(rows):
             return (wx.ACC_INVALID_ARG, "")
         return (wx.ACC_OK, rows[childId - 1].label)

@@ -711,3 +711,15 @@ def test_a_stopped_turn_ends_at_its_deadline_however_long_the_cli_keeps_talking(
     assert proc.killed, "the process that would not stop talking was left running"
     assert not failures, f"a cancelled turn is not a failure, but it said: {failures}"
     assert not completed, completed
+
+
+def test_credit_error_after_partial_work_reaches_recovery():
+    note = "Credit balance is too low"
+    proc = _FakeProc(
+        iter([_line(ANSWER), _line({"type": "result", "is_error": True, "result": note})])
+    )
+    workers = []
+    _, completed, failures, raised, finished = _drive(proc, on_worker=workers.append)
+    assert finished and not raised and not failures
+    assert completed == ["the answer"]
+    assert workers[0].partial_error == note

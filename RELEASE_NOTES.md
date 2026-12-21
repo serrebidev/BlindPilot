@@ -1,3 +1,9 @@
+# BlindPilot 0.75.0
+
+**Coding sessions can continue when credits run out.** BlindPilot tries another signed-in backend once in the same tab. It shares the request, its attachments, recent conversation excerpts and available partial work. The new provider may charge you. To opt out, clear **Switch to another signed-in backend when credits run out** in Preferences. Press Stop during the check to cancel.
+
+**Long conversations on Windows.** Fixed an error wrapping text with emoji and other Unicode characters. Reading a row with a screen reader no longer copies the entire list. A resumed request leaves your draft and its attachments alone.
+
 # BlindPilot 0.74.2
 
 **The Microsoft Store copy works like the download.** The agents BlindPilot installs can now find their files, Codex can use a ChatGPT plan account, and Create Desktop Shortcut makes a shortcut that opens BlindPilot. Check for Updates opens the Store's updates page, because the Store updates that copy. Copies from the website are unchanged.

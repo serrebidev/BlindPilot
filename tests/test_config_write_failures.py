@@ -312,6 +312,7 @@ def test_applying_preferences_that_cannot_be_saved_says_so(
         claude_chrome = True
         codex_browser = True
         prompt_suggestions = False
+        switch_on_credit = True
         auto_continue_at_limit = True
         spend_codex_resets = False
         debug_focus = False

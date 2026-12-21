@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.75.0 - 2026-12-21
+
+Coding sessions can switch once to another signed-in backend on credit exhaustion. Preferences controls automatic sharing of the request, attachments and recent context. Stop cancels the check. Limit recovery preserves drafts and partial Claude replies. Windows handles supplementary Unicode characters in long rows, and screen reader navigation avoids copying the transcript. Command Code quick routing drops the retired Muse Spark contributor model.
+
 ## v0.74.2 - 2026-12-19
 
 Microsoft Store copy: the config and data folders are created outside the package, so Node and the agents BlindPilot installs can see their files. Codex on a ChatGPT plan gets its token through an execution alias, because other programs cannot start a Store app by path. The desktop shortcut uses the app id. Check for Updates opens the Store's updates page and the startup check is off, because the Store updates that copy.

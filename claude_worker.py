@@ -1170,6 +1170,7 @@ class ClaudeWorker(threading.Thread):
                     if text_parts:
                         # The turn answered before it ended badly. Saying how it
                         # ended instead of the answer threw away work.
+                        self.partial_error = note
                         self._on_activity("notice", note)
                         break
                     self._fail(note)

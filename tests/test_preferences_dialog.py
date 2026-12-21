@@ -215,6 +215,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         claude_chrome = False
         codex_browser = False
         prompt_suggestions = True
+        switch_on_credit = False
         auto_continue_at_limit = False
         spend_codex_resets = True
         debug_focus = True
@@ -240,6 +241,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
     assert app.SETTINGS.claude_chrome is False
     assert app.SETTINGS.codex_browser is False
     assert app.SETTINGS.prompt_suggestions is True
+    assert app.SETTINGS.switch_on_credit is False
     assert app.SETTINGS.auto_continue_at_limit is False
     assert app.SETTINGS.spend_codex_resets is True
     assert app.SETTINGS.debug_focus is True
@@ -345,6 +347,7 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         claude_chrome = app.SETTINGS.claude_chrome
         codex_browser = app.SETTINGS.codex_browser
         prompt_suggestions = app.SETTINGS.prompt_suggestions
+        switch_on_credit = app.SETTINGS.switch_on_credit
         auto_continue_at_limit = app.SETTINGS.auto_continue_at_limit
         spend_codex_resets = app.SETTINGS.spend_codex_resets
         debug_focus = app.SETTINGS.debug_focus

@@ -59,6 +59,45 @@ def is_usage_limit_failure(message: str) -> bool:
     return False
 
 
+def credit_exhausted(message: str) -> bool:
+    """A billing or plan rejection, not a transient rate or context limit."""
+    text = message.lower().replace("_", " ").replace("\u2019", "'")
+    return any(
+        phrase in text
+        for phrase in (
+            "insufficient credits",
+            "insufficient quota",
+            "credits required",
+            "credit balance is too low",
+            "out of credits",
+            "no credits left",
+            "credits exhausted",
+            "credits depleted",
+            "exceeded your current quota",
+            "quota exhausted",
+            "you have no quota",
+            "daily quota exceeded",
+            "monthly quota exceeded",
+            "not enough credits",
+            "insufficient balance",
+            "reached your weekly limit",
+            "reached your daily limit",
+            "hit your weekly limit",
+            "hit your daily limit",
+            "usage limit reached",
+            "hit your usage limit",
+            "reached your usage limit",
+            "exceeded your usage limit",
+            "usage limit exceeded",
+            "you've hit your limit",
+            "you have hit your limit",
+            "payment required",
+            "billing hard limit reached",
+            "usagelimitexceeded",
+        )
+    )
+
+
 def wait_seconds(resets_at: Optional[float], now: Optional[float] = None) -> Optional[float]:
     """Seconds from ``now`` until ``resets_at``, plus the grace stretch.
 

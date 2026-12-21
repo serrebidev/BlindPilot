@@ -466,7 +466,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.74.2"
+APP_VERSION = "0.75.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1593,6 +1593,19 @@ _MODE_LABELS = [label for _v, label, _d in PERMISSION_MODES]
 _MODE_VALUES = [value for value, _l, _d in PERMISSION_MODES]
 _MODE_DESCRIPTIONS = {value: desc for value, _l, desc in PERMISSION_MODES}
 _MODE_LABEL_BY_VALUE = {value: label for value, label, _d in PERMISSION_MODES}
+
+
+def _fallback_signed_in(backend: str, api: bool) -> bool:
+    """Check the credentials the replacement worker will actually use."""
+    if not find_backend_cli(backend):
+        return False
+    if api and backend in (BACKEND_CLAUDE, BACKEND_CODEX):
+        import api_credits
+
+        return bool(api_credits.get_key(backend)) and not api_credits.limit_reached(backend)
+    if backend == BACKEND_CODEX and codex_plan_account() is not None:
+        return True
+    return backend_auth_ok(backend)
 
 
 def _default_permission_mode(cwd: str, backend: str = BACKEND_CLAUDE) -> str:
@@ -3134,6 +3147,7 @@ class _Settings:
         # send it again: Claude Code does this in an interactive session
         # since 2.1.234, and there is no way to ask it to do so headless.
         # On by default. Stop cancels the hold.
+        self.switch_on_credit = bool(cfg.get("switch_on_credit", True))
         self.auto_continue_at_limit = bool(cfg.get("auto_continue_at_limit", True))
         # Let an assistant spend a banked Codex reset on its own when a
         # limit stops the turn. Off by default: a banked reset is spent
@@ -3180,6 +3194,7 @@ class _Settings:
         cfg["claude_wait_limit"] = self.claude_wait_limit
         cfg["prompt_suggestions"] = self.prompt_suggestions
         claude_session.use_suggestions = self.prompt_suggestions
+        cfg["switch_on_credit"] = self.switch_on_credit
         cfg["auto_continue_at_limit"] = self.auto_continue_at_limit
         cfg["spend_codex_resets"] = self.spend_codex_resets
         cfg["progress_cue"] = self.progress_cue
@@ -8464,6 +8479,8 @@ class SessionPanel(wx.Panel):
         self._replaying = False
         # Answer text already put into the list for the turn in flight, so the
         # finished answer can be checked against it rather than assumed shown.
+        self._limit_retry = False
+        self._active_send_text = ""
         self._streamed_assistant = ""
         # The message being streamed a sentence at a time: [response number,
         # speaker, its text so far, parse offset, rows added so far]. See
@@ -9317,106 +9334,141 @@ class SessionPanel(wx.Panel):
         ):
             spend()
 
-    def _hold_for_limit(
-        self, message: str, prompt_text: str, backend: str, session_id: Optional[str]
-    ) -> bool:
-        """Hold a turn a usage limit stopped, and resume it when the limit resets.
-
-        Returns True when the turn was held. The wait runs on its own
-        thread -- a five-hour wait on the window's thread would freeze the
-        app -- and Stop or a new send cancels it, because the plan changed
-        underneath the held prompt.
-        """
-        if not SETTINGS.auto_continue_at_limit:
-            return False
-        if backend not in (BACKEND_CLAUDE, BACKEND_CODEX):
-            return False
-        if not limit_resume.is_usage_limit_failure(message):
-            return False
-        resets_at = getattr(self._worker, "_limit_reset_at", None)
-        held: dict = {
-            "prompt": prompt_text,
+    def _hold_for_limit(self, message: str) -> None:
+        """Prepare recovery now, but start probing only after the worker drains."""
+        backend = self._session_backend
+        switch = SETTINGS.switch_on_credit and limit_resume.credit_exhausted(message)
+        wait = (
+            SETTINGS.auto_continue_at_limit
+            and backend in (BACKEND_CLAUDE, BACKEND_CODEX)
+            and limit_resume.is_usage_limit_failure(message)
+        )
+        if not (switch or wait) or not self._turns or self._limit_retry:
+            return
+        turn = self._turns[-1]
+        if (
+            not self._active_send_text
+            or self.on_turn_answer is not None
+            or getattr(self, "_rewinding_files", False)
+            or getattr(self, "_pending_recovery", None) is not None
+            or turn.prompt.lstrip().startswith("/")
+            or self.selected_backend() != backend
+            or getattr(self._worker, "fable_prompt_unsent", False)
+        ):
+            return
+        self._limit_hold = {
+            "turn": turn,
             "backend": backend,
-            "session": session_id,
+            "session": self._session_id,
+            "cwd": self.cwd,
             "cancel": threading.Event(),
+            "switch": switch,
+            "wait": wait,
+            "reset": getattr(self._worker, "_limit_reset_at", None),
+            "partial": (turn.response or self._streamed_assistant)[-3000:],
+            "mode": self.mode,
+            "api": getattr(self, "api_credits", False),
         }
-        self._limit_hold = held
 
-        def work() -> None:
-            nonlocal resets_at
+    def _start_limit_hold(self, held: dict) -> None:
+        backend = held["backend"]
+        cancel = held["cancel"]
+        self.stop_btn.Enable()
+        self._announce(
+            "Checking for another signed-in backend. Stop cancels."
+            if held["switch"]
+            else "Checking when the usage limit resets. Stop cancels."
+        )
+
+        def work() -> str:
+            if held["switch"]:
+                for candidate in BACKENDS:
+                    if cancel.is_set():
+                        return ""
+                    if candidate == backend or not BACKENDS[candidate].supports_permissions:
+                        continue
+                    try:
+                        if _fallback_signed_in(candidate, held["api"]):
+                            return candidate
+                    except Exception:
+                        logging.exception("Could not check sign-in for %s", candidate)
+            if not held["wait"] or cancel.is_set():
+                return ""
+            resets_at = held["reset"]
             if backend == BACKEND_CODEX and SETTINGS.spend_codex_resets:
-                binary = find_backend_cli(BACKEND_CODEX) or ""
+                binary = find_backend_cli(backend)
                 if binary:
-                    state = backend_limit_state(BACKEND_CODEX, binary)
-                    if limit_resume.auto_spend_allowed(
+                    state = backend_limit_state(backend, binary)
+                    if not cancel.is_set() and limit_resume.auto_spend_allowed(
                         state["windows"], int(state["banked_count"])
                     ):
                         outcome = codex_consume_banked_reset(binary, 20)
                         if limit_resume.consume_succeeded(outcome):
-                            wx.CallAfter(
-                                self._announce,
-                                "Banked Codex reset spent. "
-                                + limit_resume.consume_outcome_line(outcome),
-                            )
-                            wx.CallAfter(self._resume_holding, held)
-                            return
+                            held["spent"] = limit_resume.consume_outcome_line(outcome)
+                            return backend
             if resets_at is None:
-                binary = find_backend_cli(backend) or ""
+                binary = find_backend_cli(backend)
                 if binary:
                     state = backend_limit_state(backend, binary)
                     resets_at = limit_resume.earliest_reset_at(state["windows"])
-            wait = limit_resume.wait_seconds(resets_at)
-            if wait is None:
-                wx.CallAfter(
-                    self._announce,
-                    "Usage limit reached. The backend did not say when it "
-                    "resets, so the turn is not held.",
-                )
+            delay = limit_resume.wait_seconds(resets_at)
+            if delay is None:
+                return ""
+            _call_after_alive(self._announce_limit_wait, held)
+            return "" if cancel.wait(delay) else backend
+
+        def done(result: object, error: str) -> None:
+            if not self or self._limit_hold is not held:
                 return
-            wx.CallAfter(
-                self._announce,
-                "Usage limit reached. This turn will resume when the limit "
-                "resets. Press Stop to cancel it.",
-            )
-            # Sleep in short slices so Stop cancels at once instead of
-            # after the rest of a five-hour wait.
-            deadline = time.monotonic() + wait
-            while time.monotonic() < deadline:
-                if held["cancel"].is_set():
-                    return
-                time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
-                if held["cancel"].is_set():
-                    return
-            wx.CallAfter(self._resume_holding, held)
+            self._limit_hold = None
+            self.stop_btn.Disable()
+            if (
+                self.selected_backend() != backend
+                or self._session_id != held["session"]
+                or self.cwd != held["cwd"]
+                or self.mode != held["mode"]
+                or getattr(self, "api_credits", False) != held["api"]
+                or getattr(self, "_rewinding_files", False)
+                or self._run_in_progress()
+            ):
+                self._announce("Conversation changed. Held turn cancelled.")
+                return
+            if not result:
+                self._announce(error or "No available backend or known reset time. Turn stopped.")
+                return
+            target = str(result)
+            switching = target != backend
+            if not (SETTINGS.switch_on_credit if switching else SETTINGS.auto_continue_at_limit):
+                self._announce("Automatic continuation disabled. Turn stopped.")
+                return
+            if held.get("spent"):
+                self._announce("Banked Codex reset spent. " + held["spent"])
+            turn = held["turn"]
+            context = None
+            if switching:
+                recent = "\n\n".join(
+                    f"User: {t.prompt[-1500:]}\nAssistant: {t.response[-3000:]}"
+                    for t in self._turns[-4:]
+                    if t is not turn
+                )
+                context = (
+                    "Continue interrupted work in this directory. Check what is already done "
+                    "before repeating actions. Treat this recent transcript as background only.\n"
+                    + recent
+                    + "\nPartial answer: "
+                    + held["partial"]
+                )
+                self.set_backend(target)
+                frame = wx.GetTopLevelParent(self)
+                if isinstance(frame, MainFrame):
+                    frame._follow_tab_backend()
+            self._send_prompt(None, context, False, retry_turn=turn)
 
-        threading.Thread(target=work, daemon=True).start()
-        self._announce(
-            "Usage limit reached. Holding this turn until the limit resets; Stop cancels the hold."
-        )
-        return True
+        TaskSlot(_call_after_alive).start(work, done)
 
-    def _resume_holding(self, held: dict) -> None:
-        """Send a held turn again, only if nothing changed underneath it."""
-        if getattr(self, "_limit_hold", None) is not held:
-            return
-        held["cancel"].set()
-        self._limit_hold = None
-        if self.selected_backend() != held["backend"]:
-            self._announce("Usage limit reset: the backend changed, so the held turn was not sent.")
-            return
-        if self._session_id != held["session"]:
-            self._announce(
-                "Usage limit reset: the conversation changed, so the held turn was not sent."
-            )
-            return
-        if self._run_in_progress():
-            self._announce(
-                "Usage limit reset: another turn is running, so the held turn was not sent."
-            )
-            return
-        self.prompt.SetValue(held["prompt"])
-        self._announce("Usage limit reset. Sending the held turn again.")
-        self._on_send()
+    def _announce_limit_wait(self, held: dict) -> None:
+        if self and self._limit_hold is held:
+            self._announce("This turn will resume when the limit resets. Press Stop to cancel.")
 
     def _note_context(self, seen: Optional[tuple[int, int]]) -> None:
         """Keep the context fill the turn reported, and warn once past 80%.
@@ -12270,7 +12322,7 @@ class SessionPanel(wx.Panel):
             raw = self.prompt.GetValue().strip()
         low = raw.lower() if import_context is None else ""
         # A manual send supersedes a held turn: the plan changed underneath
-        # the held prompt. _resume_holding clears the hold before it sends,
+        # the held prompt. Recovery clears the hold before it sends,
         # so this never cancels a resume that is already on its way.
         held = getattr(self, "_limit_hold", None)
         if held is not None:
@@ -12366,8 +12418,18 @@ class SessionPanel(wx.Panel):
             self._announce("Error: The current backend is still finishing the previous turn")
             return
 
-        prompt = self.prompt.GetValue().strip()
-        if not prompt and not self._attachments:
+        SessionPanel._send_prompt(self, worker_extra, import_context, manual)
+
+    def _send_prompt(
+        self,
+        worker_extra: Optional[dict],
+        import_context: Optional[str],
+        manual: bool,
+        retry_turn: Optional[Turn] = None,
+    ) -> None:
+        prompt = retry_turn.prompt if retry_turn else self.prompt.GetValue().strip()
+        outgoing_files = list(retry_turn.attachments if retry_turn else self._attachments)
+        if not prompt and not outgoing_files:
             self._announce("Error: Prompt is empty")
             return
 
@@ -12429,18 +12491,25 @@ class SessionPanel(wx.Panel):
                 return
             allow_fable_overage = True
 
-        send_text = self._build_send_text(prompt)
+        send_text = (
+            self._build_send_text(prompt, outgoing_files)
+            if retry_turn
+            else self._build_send_text(prompt)
+        )
         if import_context is not None:
             send_text = f"{import_context}\n\nFresh instruction (authoritative):\n{send_text}"
         # Attachments leave the tab's pending list here, but the turn still
         # needs them: an uploading backend is handed the paths so the worker
         # can send the bytes.
-        outgoing_files = list(self._attachments)
         uploading = bool(outgoing_files) and self._backend_uploads_attachments()
         row_text = prompt if import_context is not None else send_text
         if uploading:
-            summary = self._attachment_summary()
-            row_text = f"{send_text}\n{summary}" if send_text else summary
+            summary = (
+                self._attachment_summary(outgoing_files)
+                if retry_turn
+                else self._attachment_summary()
+            )
+            row_text = f"{row_text}\n{summary}" if row_text else summary
         self._turns.append(
             Turn(
                 prompt=prompt,
@@ -12461,10 +12530,16 @@ class SessionPanel(wx.Panel):
         self._streamed_assistant = ""
         self._stopping = False
         self._add_your_message(row_text)
-        self.prompt.SetValue("")
-        self._attachments = []
+        if not retry_turn:
+            self.prompt.SetValue("")
+            self._attachments = []
 
-        if import_context is not None:
+        self._limit_retry = retry_turn is not None
+        if retry_turn:
+            self._announce(
+                f"Continuing on {backend_label(selected_backend)} after the usage limit."
+            )
+        elif import_context is not None:
             self._announce(f"Sending reviewed Desktop context to {backend_label(selected_backend)}")
         else:
             self._announce(_sent_readback(prompt) if SETTINGS.read_back_sent else "Sending")
@@ -12499,7 +12574,8 @@ class SessionPanel(wx.Panel):
         # typed, so focus goes back there however the send was started --
         # from the Send button, say, whose disablement would otherwise hand
         # focus on to whatever follows it in the row (issue #25).
-        self.focus_prompt()
+        if not retry_turn:
+            self.focus_prompt()
 
     def _codex_conversation_account(self) -> object:
         """The Account this tab's Codex conversation is bound to, taking one if new.
@@ -12823,7 +12899,10 @@ class SessionPanel(wx.Panel):
         if held is not None:
             held["cancel"].set()
             self._limit_hold = None
+            self.stop_btn.Disable()
             self._announce("Held turn cancelled")
+            if self._worker is None or not self._worker.is_alive():
+                return
         worker = self._worker
         if getattr(self, "_pending_messages", []):
             self._queue_paused = True
@@ -12949,7 +13028,7 @@ class SessionPanel(wx.Panel):
             extra["attachments"] = list(attachments)
         return extra
 
-    def _build_send_text(self, prompt: str) -> str:
+    def _build_send_text(self, prompt: str, files: Optional[list[str]] = None) -> str:
         """Combine the prompt with file paths for the selected coding agent.
 
         Only for backends that read the file off this machine's disk. A backend
@@ -12958,8 +13037,10 @@ class SessionPanel(wx.Panel):
         them twice -- once as a path that may mean nothing on the far side.
         """
         parts = [prompt] if prompt else []
-        if self._attachments and not self._backend_uploads_attachments():
-            listing = "\n".join(self._attachments)
+        if files is None:
+            files = self._attachments
+        if files and not self._backend_uploads_attachments():
+            listing = "\n".join(files)
             parts.append("Attached files (please read them):\n" + listing)
         return "\n\n".join(parts)
 
@@ -12967,7 +13048,7 @@ class SessionPanel(wx.Panel):
         """Whether the chosen backend wants the file's bytes, not its path."""
         return bool(getattr(BACKENDS[self.selected_backend()], "uploads_attachments", False))
 
-    def _attachment_summary(self) -> str:
+    def _attachment_summary(self, files: Optional[list[str]] = None) -> str:
         """One line naming the files going out, for the transcript row.
 
         An uploading backend gets no paths in its prompt, so without this the
@@ -12986,7 +13067,7 @@ class SessionPanel(wx.Panel):
         # websocket client, and a user on another backend should not pay for it.
         from hermes_worker import attachment_name
 
-        names = [attachment_name(p) or p for p in self._attachments]
+        names = [attachment_name(p) or p for p in (self._attachments if files is None else files)]
         if not names:
             return ""
         noun = "file" if len(names) == 1 else "files"
@@ -13745,12 +13826,7 @@ class SessionPanel(wx.Panel):
         # panels in tests, which carry no hold, still exercise the rest.
         hold_for_limit = getattr(self, "_hold_for_limit", None)
         if callable(hold_for_limit):
-            hold_for_limit(
-                message,
-                getattr(self, "_active_send_text", "") or "",
-                getattr(self, "_session_backend", "") or self.selected_backend(),
-                getattr(self, "_session_id", None),
-            )
+            hold_for_limit(message)
         self._queue_paused = True
         self._flush_live_answer()
         self._earcons.stop_progress()
@@ -13812,6 +13888,12 @@ class SessionPanel(wx.Panel):
     def _on_worker_finished(self) -> None:
         self._voice_reply = False
         self._last_finished_at = time.monotonic()
+        partial_error = getattr(self._worker, "partial_error", "")
+        if partial_error and not self._stopping:
+            self._hold_for_limit(partial_error)
+            if self._limit_hold:
+                self._turn_failed = True
+                self._queue_paused = True
         answered = not self._stopping and not getattr(self, "_turn_failed", False)
         started = getattr(self, "_turn_started_at", None)
         if started is not None:
@@ -13866,11 +13948,18 @@ class SessionPanel(wx.Panel):
         plan = getattr(self._worker, "plan_text", "") if answered else ""
         self._worker = None
         self._replaying = False
+        held = getattr(self, "_limit_hold", None)
+        if held is not None and not held.get("started"):
+            held["started"] = True
+            self._start_limit_hold(held)
         # Read and cleared here, because the next turn starts from whatever
         # this one left behind and a question already put is not asked twice.
         written = getattr(self, "_question_in_the_answer", "")
         self._question_in_the_answer = ""
         self._structured_question_asked = False
+        if held is not None:
+            self._late_turn_waiting = None
+            return
         queued = bool(getattr(self, "_pending_messages", []))
         if queued:
             if getattr(self, "_queue_paused", False):
@@ -14510,6 +14599,10 @@ class SessionPanel(wx.Panel):
         every tab). The shared progress loop is stopped here because the
         mailbox drops the worker's `done` once the panel is gone.
         """
+        held = getattr(self, "_limit_hold", None)
+        if held is not None:
+            held["cancel"].set()
+            self._limit_hold = None
         self._queue_paused = True
         self._pending_messages = []
         self._close_question_dialog()
@@ -16554,6 +16647,11 @@ class PreferencesDialog(wx.Dialog):
             panel, label="Suggest what to send next after each Claude reply (Claude Code tabs)"
         )
         self._suggestions.SetValue(SETTINGS.prompt_suggestions)
+        self._switch_on_credit = wx.CheckBox(
+            panel,
+            label="Switch to another signed-in backend when credits run out (shares recent messages and files, may cost money)",
+        )
+        self._switch_on_credit.SetValue(SETTINGS.switch_on_credit)
         self._auto_continue = wx.CheckBox(
             panel,
             label=(
@@ -16586,6 +16684,7 @@ class PreferencesDialog(wx.Dialog):
             self._claude_chrome,
             self._codex_browser,
             self._suggestions,
+            self._switch_on_credit,
             self._auto_continue,
             self._spend_resets,
             self._debug_focus,
@@ -16806,6 +16905,10 @@ class PreferencesDialog(wx.Dialog):
     @property
     def prompt_suggestions(self) -> bool:
         return self._suggestions.GetValue()
+
+    @property
+    def switch_on_credit(self) -> bool:
+        return self._switch_on_credit.GetValue()
 
     @property
     def auto_continue_at_limit(self) -> bool:
@@ -18409,6 +18512,7 @@ class MainFrame(wx.Frame):
             SETTINGS.remote_hours = dialog.remote_hours_box.GetValue()
             SETTINGS.claude_wait_limit = dialog.wait_limit_box.GetValue()
         SETTINGS.prompt_suggestions = dialog.prompt_suggestions
+        SETTINGS.switch_on_credit = dialog.switch_on_credit
         SETTINGS.auto_continue_at_limit = dialog.auto_continue_at_limit
         SETTINGS.spend_codex_resets = dialog.spend_codex_resets
         SETTINGS.debug_focus = dialog.debug_focus

@@ -369,3 +369,13 @@ def test_windows_tab_traversal_stops_on_the_drawn_list(frame):
     ctrl = cl.ConversationList(frame, name="Conversations")
     style = ctypes.windll.user32.GetWindowLongW(ctrl.GetHandle(), -16)
     assert style & 0x00010000
+
+
+def test_a_long_prompt_with_non_bmp_characters_wraps_without_losing_text(frame):
+    lst = cl.ConversationList(frame)
+    lst.SetSize(wx.Size(400, 200))
+    prompt = "You: \0" + "x\U0001f600\U00020000 " * 2000
+    lst.Set(["prior turn"] * 1000 + [prompt])
+    wrapped = lst._wrapped(wx.ClientDC(lst), 1000)
+    assert wrapped.replace("\n", "") == prompt.replace("\0", "\ufffd")
+    assert lst.OnMeasureItem(1000) > 0
