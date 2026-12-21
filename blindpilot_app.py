@@ -466,7 +466,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.75.0"
+APP_VERSION = "0.75.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -9392,25 +9392,29 @@ class SessionPanel(wx.Panel):
                             return candidate
                     except Exception:
                         logging.exception("Could not check sign-in for %s", candidate)
-            if not held["wait"] or cancel.is_set():
+            if not held["wait"] or not SETTINGS.auto_continue_at_limit or cancel.is_set():
                 return ""
             resets_at = held["reset"]
-            if backend == BACKEND_CODEX and SETTINGS.spend_codex_resets:
+            spend = backend == BACKEND_CODEX and SETTINGS.spend_codex_resets
+            if resets_at is None or spend:
                 binary = find_backend_cli(backend)
                 if binary:
                     state = backend_limit_state(backend, binary)
-                    if not cancel.is_set() and limit_resume.auto_spend_allowed(
-                        state["windows"], int(state["banked_count"])
+                    if cancel.is_set() or not SETTINGS.auto_continue_at_limit:
+                        return ""
+                    if (
+                        spend
+                        and SETTINGS.spend_codex_resets
+                        and limit_resume.auto_spend_allowed(
+                            state["windows"], int(state["banked_count"])
+                        )
                     ):
                         outcome = codex_consume_banked_reset(binary, 20)
                         if limit_resume.consume_succeeded(outcome):
                             held["spent"] = limit_resume.consume_outcome_line(outcome)
                             return backend
-            if resets_at is None:
-                binary = find_backend_cli(backend)
-                if binary:
-                    state = backend_limit_state(backend, binary)
-                    resets_at = limit_resume.earliest_reset_at(state["windows"])
+                    if resets_at is None:
+                        resets_at = limit_resume.earliest_reset_at(state["windows"])
             delay = limit_resume.wait_seconds(resets_at)
             if delay is None:
                 return ""
@@ -9442,7 +9446,7 @@ class SessionPanel(wx.Panel):
                 self._announce("Automatic continuation disabled. Turn stopped.")
                 return
             if held.get("spent"):
-                self._announce("Banked Codex reset spent. " + held["spent"])
+                self._announce(held["spent"])
             turn = held["turn"]
             context = None
             if switching:

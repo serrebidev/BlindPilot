@@ -1,3 +1,9 @@
+# BlindPilot 0.75.1
+
+**Resuming after a usage limit.** BlindPilot recognizes more usage-limit errors. When your weekly allowance runs out but your five-hour allowance still has room, BlindPilot waits for the weekly reset.
+
+**Banked Codex resets.** A model-specific limit alone can no longer trigger automatic spending. Turning off automatic continuation or reset spending during the usage check prevents a spend. BlindPilot reports the outcome once, including when a reset was already redeemed.
+
 # BlindPilot 0.75.0
 
 **Coding sessions can continue when credits run out.** BlindPilot tries another signed-in backend once in the same tab. It shares the request, its attachments, recent conversation excerpts and available partial work. The new provider may charge you. To opt out, clear **Switch to another signed-in backend when credits run out** in Preferences. Press Stop during the check to cancel.

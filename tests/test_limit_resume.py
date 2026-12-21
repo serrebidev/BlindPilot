@@ -122,6 +122,9 @@ def test_backend_limit_state_only_claude_and_codex(monkeypatch):
 
 
 def test_a_limit_failure_is_recognised_and_a_plain_error_is_not():
+    assert limit_resume.is_usage_limit_failure("usageLimitExceeded")
+    assert limit_resume.is_usage_limit_failure("usage_limit_exceeded")
+    assert limit_resume.is_usage_limit_failure("You\u2019ve hit your limit")
     assert limit_resume.is_usage_limit_failure("You've hit your usage limit. Try again at 8 PM")
     assert limit_resume.is_usage_limit_failure("rate limit reached")
     assert limit_resume.is_usage_limit_failure("Rate limit reached. Upgrade to Pro")
@@ -144,6 +147,8 @@ def test_earliest_reset_is_the_next_one():
         agent_backends.UsageWindow("Past", 0.0, now - 10, 300.0),
     ]
     assert limit_resume.earliest_reset_at(windows, now) == pytest.approx(now + 3600)
+    windows[0] = agent_backends.UsageWindow("Five-hour", 5.0, now + 3600)
+    assert limit_resume.earliest_reset_at(windows, now) == pytest.approx(now + 86400)
 
 
 def test_auto_spend_needs_a_credit_and_an_allowance_at_ten_percent():
@@ -156,6 +161,8 @@ def test_auto_spend_needs_a_credit_and_an_allowance_at_ten_percent():
     assert not limit_resume.auto_spend_allowed([grazed], 1)
     assert not limit_resume.auto_spend_allowed([full], 0)
     assert not limit_resume.auto_spend_allowed([balance], 1)
+    scoped = agent_backends.UsageWindow("Other model", 100.0, scoped=True)
+    assert not limit_resume.auto_spend_allowed([grazed, scoped], 1)
 
 
 def test_consume_outcomes_are_said_plainly():
@@ -340,3 +347,37 @@ def test_no_signed_in_alternative_keeps_the_reset_path(interrupted, monkeypatch)
     ((backend, text, session),) = calls
     assert backend == "codex" and session == "old"
     assert "finish it" in text and "draft" not in text
+
+
+@pytest.mark.parametrize("setting", ["auto_continue_at_limit", "spend_codex_resets"])
+def test_disabling_recovery_during_lookup_prevents_spending(interrupted, monkeypatch, setting):
+    from unittest.mock import Mock, patch
+
+    import blindpilot_app as app
+
+    tab, probes, calls = interrupted
+    tab.set_backend(app.BACKEND_CODEX)
+    tab._session_backend = app.BACKEND_CODEX
+
+    def lookup(*args):
+        monkeypatch.setattr(app.SETTINGS, setting, False)
+        return {"windows": [agent_backends.UsageWindow("Weekly", 100)], "banked_count": 1}
+
+    monkeypatch.setattr(app.SETTINGS, "auto_continue_at_limit", True)
+    monkeypatch.setattr(app.SETTINGS, "spend_codex_resets", True)
+    monkeypatch.setattr(app.SETTINGS, "switch_on_credit", False)
+    tab._on_failed("usageLimitExceeded")
+    tab._on_worker_finished()
+    work, done = probes.pop()
+    state = Mock(side_effect=lookup)
+    consume = Mock()
+    with patch.multiple(
+        app,
+        find_backend_cli=Mock(return_value="codex"),
+        backend_limit_state=state,
+        codex_consume_banked_reset=consume,
+    ):
+        done(work(), "")
+    state.assert_called_once_with(app.BACKEND_CODEX, "codex")
+    consume.assert_not_called()
+    assert not calls

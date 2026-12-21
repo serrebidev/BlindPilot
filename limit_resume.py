@@ -49,8 +49,8 @@ def is_usage_limit_failure(message: str) -> bool:
     this matches the ideas rather than any one sentence. A generic backend
     error that merely contains the word "limit" is not a usage limit.
     """
-    text = message.lower()
-    if "usage limit" in text:
+    text = message.lower().replace("_", " ").replace("\u2019", "'")
+    if "usage limit" in text or "usagelimitexceeded" in text:
         return True
     if "rate limit" in text and ("hit" in text or "reached" in text):
         return True
@@ -113,16 +113,17 @@ def wait_seconds(resets_at: Optional[float], now: Optional[float] = None) -> Opt
 
 
 def earliest_reset_at(windows: list, now: Optional[float] = None) -> Optional[float]:
-    """The soonest future reset among the windows, or None if none resets.
+    """Prefer exhausted windows, falling back to reported times if usage lags.
 
     The shortest wait wins: resuming when the five-hour window opens is
     the point; a weekly window that ends later is the same tab's next
     problem, not this one's.
     """
     current = time.time() if now is None else now
+    exhausted = [window for window in windows if remaining_percent(window) == 0]
     resets = [
         window.resets_at
-        for window in windows
+        for window in exhausted or windows
         if getattr(window, "resets_at", None) is not None and window.resets_at > current
     ]
     return min(resets) if resets else None
@@ -149,7 +150,8 @@ def auto_spend_allowed(windows: list, credit_count: int) -> bool:
     if credit_count < 1:
         return False
     return any(
-        (remaining := remaining_percent(window)) is not None
+        not getattr(window, "scoped", False)
+        and (remaining := remaining_percent(window)) is not None
         and remaining <= AUTO_SPEND_REMAINING_MAX
         for window in windows
     )

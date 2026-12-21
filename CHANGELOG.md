@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.75.1 - 2026-12-21
+
+Limit recovery recognizes more backend error formats and prefers exhausted allowances when scheduling a retry. Codex checks the current preferences after fetching usage, ignores model-specific limits for automatic spending, and reports the reset outcome once.
+
 ## v0.75.0 - 2026-12-21
 
 Coding sessions can switch once to another signed-in backend on credit exhaustion. Preferences controls automatic sharing of the request, attachments and recent context. Stop cancels the check. Limit recovery preserves drafts and partial Claude replies. Windows handles supplementary Unicode characters in long rows, and screen reader navigation avoids copying the transcript. Command Code quick routing drops the retired Muse Spark contributor model.
