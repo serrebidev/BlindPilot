@@ -2865,6 +2865,13 @@ _ROW_JUMPS: dict[int, tuple[str, Callable[[Row], bool]]] = {
 }
 
 
+def _newest_message(rows: List[Row]) -> Optional[Row]:
+    """The row the newest message starts on."""
+    return next(
+        (row for row in reversed(rows) if row.message_start or row.kind in ("you", "peer")), None
+    )
+
+
 def _search_key(row: Row) -> tuple[str, str]:
     """The row's lowercased payload and label, lowered once per content.
 
@@ -8491,6 +8498,9 @@ class SessionPanel(wx.Panel):
         # Start offset of each displayed row's line in the text view, kept in
         # step with _displayed so a caret position can be mapped to a row.
         self._row_starts: List[int] = []
+        # The newest message when the user was last in the responses; False
+        # until the first visit, because None means there was no message.
+        self._seen_message: Row | bool | None = False
         self._search_term = ""
         self._response_count = 0
         # Response number of the turn currently streaming in (None between turns).
@@ -8827,13 +8837,20 @@ class SessionPanel(wx.Panel):
         if control is None or not (control.IsShown() and control.IsEnabled()):
             self.prompt.SetFocus()
             return
+        # Only a message they have not been here for moves them; otherwise the
+        # row they left is the row they come back to. Chosen before the focus,
+        # so the reader does not speak the old row first.
+        newest = _newest_message(self._rows)
+        if self._selected_row() == wx.NOT_FOUND or newest is not self._seen_message:
+            shown = _newest_message(self._displayed)
+            self._select_row(
+                next(
+                    (i for i, row in enumerate(self._displayed) if row is shown),
+                    len(self._displayed) - 1,
+                )
+            )
+        self._seen_message = newest
         control.SetFocus()
-        if (
-            control is self.responses
-            and control.GetCount()
-            and control.GetSelection() == wx.NOT_FOUND
-        ):
-            control.SetSelection(0)
 
     def focus_above_responses(self) -> None:
         """Shift+Tab out of the conversation: the subagents, or the tab strip."""
@@ -8904,6 +8921,7 @@ class SessionPanel(wx.Panel):
         if self._row_count() == 0:
             return
         self._select_row(index)
+        self._seen_message = _newest_message(self._rows)
         self._responses_ctrl().SetFocus()
 
     def _on_text_view_focus(self, event: wx.FocusEvent) -> None:
@@ -14293,6 +14311,7 @@ class SessionPanel(wx.Panel):
     def _on_list_key(self, event: wx.KeyEvent) -> None:
         """Row keys for both responses controls — the list box and the
         read-only edit field, where a line is a row."""
+        self._seen_message = _newest_message(getattr(self, "_rows", []))
         key = event.GetKeyCode()
 
         if (
@@ -18079,11 +18098,14 @@ class MainFrame(wx.Frame):
 
         responses = page._responses_ctrl()
         if self._focus_is_within(focus, responses):
+            page._seen_message = _newest_message(page._rows)
             move = page.focus_above_responses if shift else page.focus_prompt
             return self._moved_focus(focus, move)
 
         if shift and page._row_count() == 0 and self._focus_is_within(focus, page.prompt):
             return self._moved_focus(focus, page.focus_above_responses)
+        if shift and self._focus_is_within(focus, page.prompt):
+            return self._moved_focus(focus, lambda: page.focus_first_control(past_subagents=True))
         if not shift and self._focus_is_within(focus, page.prompt):
             # NVDA schedules a formatting query 50 ms after receiving Tab in
             # an edit field. Keep the Prompt alive and focused until that query
@@ -21921,6 +21943,8 @@ class MainFrame(wx.Frame):
             current = 0
         elif within(page._responses_ctrl()) or within(page.subagents):
             current = 1
+            if within(page._responses_ctrl()):
+                page._seen_message = _newest_message(page._rows)
         elif within(page.prompt):
             current = 2
         else:

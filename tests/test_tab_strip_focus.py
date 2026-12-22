@@ -158,7 +158,7 @@ def test_the_first_control_falls_through_to_the_prompt_when_responses_cannot_tak
         frame = _frame(monkeypatch, tmp_path)
         try:
             page = frame.notebook.GetCurrentPage()
-            page._displayed.append("a row")
+            page._displayed.append(blindpilot_app.Row("prose", "a row", "a row", 1))
             asked: list[str] = []
             page.prompt.SetFocus = lambda: asked.append("prompt")
             responses = page._responses_ctrl()

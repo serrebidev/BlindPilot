@@ -135,3 +135,35 @@ def test_the_empty_conversation_row_is_left_alone(tmp_path):
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_the_place_is_kept_until_a_new_message_joins(tmp_path):
+    app = _app()
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, tmp_path)
+        _conversation(panel)
+        history = panel.history_list
+        panel.on_history_focus(_focus_event(panel))
+        history.SetSelection(0)
+
+        # Another window in front, then back: still in the list, even if a
+        # message arrived meanwhile.
+        panel._append_history_entry(Message(role="user", content="third question"))
+        panel.on_history_focus(_focus_event(panel))
+        assert history.GetSelection() == 0
+
+        # Out to the message box and back with nothing new.
+        panel._on_child_focus(wx.ChildFocusEvent(panel.message_input))
+        panel.on_history_focus(_focus_event(panel))
+        assert history.GetSelection() == 0
+
+        # Out, and a new message before coming back.
+        panel._on_child_focus(wx.ChildFocusEvent(panel.message_input))
+        panel._append_history_entry(Message(role="user", content="fourth question"))
+        panel._append_history_entry(Message(role="assistant", content="fourth answer"))
+        panel.on_history_focus(_focus_event(panel))
+        assert history.GetSelection() == 5
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()

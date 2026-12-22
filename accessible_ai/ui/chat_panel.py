@@ -170,6 +170,10 @@ class ChatPanel(wx.Panel):
         self.history_entries: list[Message] = []
         self._history_view_index = 0
         self._keep_history_selection_on_focus = False
+        # In the list until another control here takes focus, so another window
+        # or a dialog in front does not count as leaving it.
+        self._in_history = False
+        self._history_seen: tuple[int | None, int] | None = None
         self._visible_indices: list[int] = []
         self.history_view = "list"
         self._pending_transcript: list[str] = []
@@ -339,6 +343,7 @@ class ChatPanel(wx.Panel):
         self.profile_choice.Bind(wx.EVT_CHOICE, self.on_profile_changed)
         self.transcript.Bind(wx.EVT_SET_FOCUS, self.on_history_focus)
         self.history_list.Bind(wx.EVT_SET_FOCUS, self.on_history_focus)
+        self.Bind(wx.EVT_CHILD_FOCUS, self._on_child_focus)
         self.history_list.Bind(wx.EVT_CONTEXT_MENU, self.on_history_context_menu)
         self.history_list.Bind(wx.EVT_KEY_DOWN, self.on_history_list_key_down)
         self.history_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_read_history_item)
@@ -407,7 +412,7 @@ class ChatPanel(wx.Panel):
         previous_id = None
         if 0 <= previous_index < len(self.history_entries):
             previous_id = self.history_entries[previous_index].id
-        reviewing_list = self.history_list.HasFocus()
+        reviewing_list = self._in_history or self.history_list.HasFocus()
         self.history_entries = list(entries)
         self.history_list.Set([self._history_list_label(entry) for entry in self.history_entries])
         self._history_placeholder = False
@@ -451,7 +456,7 @@ class ChatPanel(wx.Panel):
         self._drop_history_placeholder()
         self._visible_indices.append(len(self.history_entries) - 1)
         self.history_list.Append(self._history_list_label(entry))
-        if not self.history_list.HasFocus():
+        if not (self._in_history or self.history_list.HasFocus()):
             self.history_list.SetSelection(len(self._visible_indices) - 1)
 
     def _record_history_status(self, text: str) -> None:
@@ -1858,9 +1863,21 @@ class ChatPanel(wx.Panel):
                 # to it (the read view, an edit) set this; landing elsewhere
                 # would lose the place it chose.
                 self._keep_history_selection_on_focus = False
-            else:
+            elif not self._in_history and self._history_seen != self._history_mark():
                 self._land_on_latest_sent_message()
+            self._in_history = True
         event.Skip()
+
+    def _on_child_focus(self, event: wx.ChildFocusEvent) -> None:
+        if self._in_history and event.GetWindow() is not self.history_list:
+            self._in_history = False
+            self._history_seen = self._history_mark()
+        event.Skip()
+
+    def _history_mark(self) -> tuple[int | None, int]:
+        """Changes when a message joins the conversation, or another one opens."""
+        messages = sum(entry.role in ("user", "assistant") for entry in self.history_entries)
+        return self.current_conversation_id, messages
 
     def _land_on_latest_sent_message(self) -> None:
         """Put the list cursor on Brandon's latest sent message.
@@ -1872,6 +1889,7 @@ class ChatPanel(wx.Panel):
         so the cursor belongs on the newest message of his own. A group
         that shows none of his messages (Responses, Thinking) lands on its
         last row instead, and the empty-conversation row is left alone.
+        Coming back with no new message keeps the place that was left.
         """
         if self._history_placeholder or not self._visible_indices:
             return
