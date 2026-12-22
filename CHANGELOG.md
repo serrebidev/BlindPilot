@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.2 - 2026-12-22
+
+BlindPilot remote is the new name for the remote-sessions menu and windows (the service behind it is still a Brynify account). Registration, sign-in persistence, and the remote conversation window now work against a real Brynify account: registering a computer sends the device id the server requires and reads its nested reply, a successful sign-in actually saves its token, and the remote window opens laid out at its intended size instead of as a blank frame. The devices dialog opens at its intended size with the Register button visible, a failed remote send puts the typed message back for a retry, and forgetting your own device no longer makes the server resurrect it as an empty stub.
+
 ## v0.78.1 - 2026-12-22
 
 Brynify remote sessions: sign in, register this computer, listen, and drive its conversations from other computers and the Android app (watch, send, stop, answer prompts; View sharing is watch-only). System Speech gains 32-bit SAPI voices on Windows through a helper process and Prism voices on all platforms.
