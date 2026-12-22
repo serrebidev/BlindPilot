@@ -10,10 +10,9 @@ Google ships two terminal agents, and BlindPilot drives both headlessly:
   Measured at 0.62.0.
 
 * Antigravity CLI (``agy``), Google's successor terminal agent, a single Go
-  binary installed by Google's own script. Its print mode reads NDJSON prompts
-  on stdin (``--input-format stream-json``), writes ``init``,
-  ``step_update`` and ``result`` events (``--output-format stream-json``), and
-  resumes with ``--conversation <id>``. Measured at 1.2.17.
+  binary installed by Google's own script. BlindPilot drives it over ACP
+  (``agy acp``): a session streams ``session/update`` notifications back and
+  resumes with ``session/resume``. Measured at 1.6.1.
 
 Agent mode signs in to both with a Google account, through each CLI's own
 sign-in: the window opens the CLI in a terminal, the CLI opens the browser,

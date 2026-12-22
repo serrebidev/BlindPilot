@@ -1,3 +1,7 @@
+# BlindPilot 0.77.0
+
+**Antigravity over ACP.** Antigravity turns now run over the Agent Client Protocol instead of print mode, so permission questions arrive while the turn is running. Bypass mode allows for the session, accept-edits allows once, plan refuses, and the other modes ask you, with Allow, Allow always and Deny answers like other agent tools. Streamed answers, tool steps and subagents are reported as before. A conversation Antigravity no longer knows opens a fresh one instead of failing the turn.
+
 # BlindPilot 0.76.1
 
 **Faster message review.** Long messages now give a preview of up to 1,024 characters. Press Enter to read the whole message and Escape to return. Left and Right switch message groups in both lists. Streaming skips repeated work on old messages and on the hidden Chat transcript.

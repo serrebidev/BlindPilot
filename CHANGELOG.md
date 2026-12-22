@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.77.0 - 2026-12-22
+
+Antigravity runs over ACP (agy acp) instead of print mode. Permission questions are answered mid-turn: bypass allows for the session, accept-edits allows once, plan refuses, and other modes ask the person. Sessions resume over ACP, and an unknown stored session opens fresh instead of failing.
+
 ## v0.76.1 - 2026-12-21
 
 Long conversations now append streamed rows without rescanning history. Message lists use bounded previews and Enter opens full text. Chat gains message groups, pinned and renamed conversations, paste and drop attachments, response speech choices, optional automatic compaction, and four built-in providers. Antigravity reports quota windows. Worktree creation handles application shutdown safely.

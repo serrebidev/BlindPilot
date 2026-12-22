@@ -2,8 +2,8 @@
 """Gemini CLI and Antigravity CLI: commands, streams, keys and settings.
 
 The stream shapes below are the ones the real CLIs wrote (Gemini CLI 0.62.0,
-agy 1.2.17), copied from runs against them, so a test here fails when this
-adapter stops reading what the CLIs actually say.
+agy's ACP at 1.6.1), copied from runs against them, so a test here fails when
+this adapter stops reading what the CLIs actually say.
 """
 
 from __future__ import annotations
@@ -39,8 +39,16 @@ class Recorder:
         self.completed: list[str] = []
         self.failed: list[str] = []
         self.subagents: list[tuple] = []
+        self.permission_answers: list[dict] = []
+        self.permission_asks: list[tuple] = []
         self.started = 0
         self.done = 0
+
+    def _permission(self, tool, payload, suggestions):
+        self.permission_asks.append((tool, payload, suggestions))
+        if self.permission_answers:
+            return self.permission_answers.pop(0)
+        return {"behavior": "deny", "message": "No answer queued."}
 
     def callbacks(self) -> dict:
         return {
@@ -50,6 +58,7 @@ class Recorder:
             "on_complete": self.completed.append,
             "on_failed": self.failed.append,
             "on_done": self._done,
+            "on_permission": self._permission,
             "on_subagent": lambda *report: self.subagents.append(report),
         }
 
@@ -138,52 +147,19 @@ def test_gemini_command_carries_model_and_session():
     assert worker._stdin_text() == "Fix the bug\n"
 
 
-@pytest.mark.parametrize(
-    ("mode", "flags"),
-    [
-        ("bypassPermissions", ["--dangerously-skip-permissions"]),
-        ("acceptEdits", ["--mode", "accept-edits"]),
-        ("plan", ["--mode", "plan"]),
-        ("default", []),
-    ],
-)
-def test_antigravity_command_maps_the_permission_mode(mode, flags):
-    command = _worker(AntigravityWorker, Recorder(), mode=mode)._command("agy")
-    base = [
-        "agy",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--disable-slash-commands",
-    ]
-    assert command == base + flags
-
-
-def test_antigravity_command_carries_model_effort_session_and_folders():
+def test_antigravity_command_is_the_acp_server():
+    # Model, effort, session and mode travel over ACP after startup, never
+    # as argv: the process is the protocol server and nothing else.
     worker = _worker(
         AntigravityWorker,
         Recorder(),
-        mode="default",
+        mode="plan",
         session="conv-1",
         model="gemini-3.8-flash-high",
         effort="xhigh",
         additional_dirs=("/other",),
     )
-    assert worker._command("agy")[6:] == [
-        "--model",
-        "gemini-3.8-flash-high",
-        "--effort",
-        "xhigh",
-        "--conversation",
-        "conv-1",
-        "--add-dir",
-        "/other",
-    ]
-    assert json.loads(worker._stdin_text()) == {
-        "event": "user",
-        "message": {"content": "Fix the bug"},
-    }
+    assert worker._command("agy") == ["agy", "acp"]
 
 
 # -- Gemini CLI stream ---------------------------------------------------------
@@ -273,104 +249,56 @@ def test_readable_error_takes_the_sentence_from_each_shape_it_is_given():
 # -- Antigravity stream --------------------------------------------------------
 
 
+def _acp_update(kind, **fields):
+    update = {"sessionUpdate": kind, **fields}
+    return {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": "conv-1", "update": update},
+    }
+
+
 def test_antigravity_stream_becomes_a_spoken_turn():
     recorder = Recorder()
     worker = _worker(AntigravityWorker, recorder)
-    conv = "1b4f806e"
     frames = [
-        {"event": "init", "conversation_id": conv, "init": {"permission_mode": "always-proceed"}},
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 0,
-                "state": "DONE",
-                "step_type": "user_input",
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 1,
-                "state": "ACTIVE",
-                "step_type": "agent_response",
-                "text_delta": "Looking. ",
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 2,
-                "state": "ACTIVE",
-                "step_type": "tool",
-                "tool_name": "view_file",
-                "tool_info": {
-                    "name": "view_file",
-                    "parameters": {"AbsolutePath": "/project/main.go"},
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 2,
-                "state": "DONE",
-                "step_type": "tool",
-                "tool_name": "view_file",
-                "tool_info": {
-                    "name": "view_file",
-                    "parameters": {"AbsolutePath": "/project/main.go"},
-                    "output": "package main",
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 3,
-                "state": "ACTIVE",
-                "step_type": "tool",
-                "tool_info": {
-                    "name": "run_command",
-                    "parameters": {"CommandLine": "go test ./..."},
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 3,
-                "state": "DONE",
-                "step_type": "tool",
-                "tool_info": {
-                    "name": "run_command",
-                    "error": {"type": "x", "message": "exit status 1"},
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "conversation_id": conv,
-                "step_index": 4,
-                "state": "ACTIVE",
-                "step_type": "agent_response",
-                "text_delta": "Done.",
-            },
-        },
-        {
-            "event": "result",
-            "result": {"conversation_id": conv, "status": "SUCCESS", "response": "Done."},
-        },
+        _acp_update(
+            "agent_message_chunk",
+            content={"type": "text", "text": "Looking. "},
+        ),
+        _acp_update(
+            "tool_call",
+            toolCallId="t1",
+            name="view_file",
+            rawInput={"AbsolutePath": "/project/main.go"},
+        ),
+        _acp_update(
+            "tool_call_update",
+            toolCallId="t1",
+            status="completed",
+            content=[{"type": "content", "content": {"type": "text", "text": "package main"}}],
+        ),
+        _acp_update(
+            "tool_call",
+            toolCallId="t2",
+            name="run_command",
+            rawInput={"CommandLine": "go test ./..."},
+        ),
+        _acp_update(
+            "tool_call_update",
+            toolCallId="t2",
+            status="failed",
+            content={"type": "text", "text": "exit status 1"},
+        ),
+        _acp_update(
+            "agent_message_chunk",
+            content={"type": "text", "text": "Done."},
+        ),
     ]
     for frame in frames:
-        worker._handle_frame(frame)
-    assert recorder.sessions == [conv]
+        worker._dispatch(frame)
+    outcome, _detail = worker._prompt_outcome({"id": 9, "result": {"stopReason": "end_turn"}})
+    assert outcome == "done"
     tools = [text for kind, text in recorder.activity if kind == "tool"]
     assert tools == [
         "Reading main.go",
@@ -381,49 +309,151 @@ def test_antigravity_stream_becomes_a_spoken_turn():
     assert recorder.completed == ["Looking. \n\nDone."]
 
 
-def test_antigravity_reply_without_deltas_comes_from_the_result():
+def test_antigravity_end_turn_without_words_says_so():
     recorder = Recorder()
     worker = _worker(AntigravityWorker, recorder)
-    worker._handle_frame({"event": "init", "conversation_id": "c"})
-    worker._handle_frame(
-        {
-            "event": "result",
-            "result": {"conversation_id": "c", "status": "SUCCESS", "response": "All good."},
-        }
-    )
-    assert recorder.completed == ["All good."]
+    outcome, _detail = worker._prompt_outcome({"id": 1, "result": {"stopReason": "end_turn"}})
+    assert outcome == "done"
+    assert recorder.completed == ["Finished with nothing to say."]
 
 
 def test_antigravity_failures_are_readable():
     recorder = Recorder()
     worker = _worker(AntigravityWorker, recorder)
-    # Copied from agy 1.2.17 run with an invalid key.
+    # Copied shape from an agy run with an invalid key.
     error = (
         "agent executor error: generating and executing: Error 400, Message: API key not valid. "
         "Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [map[@type:"
         "type.googleapis.com/google.rpc.LocalizedMessage locale:en-US message:API key not valid. "
         "Please pass a valid API key.]]"
     )
-    worker._handle_frame(
-        {"event": "result", "result": {"conversation_id": "c", "status": "ERROR", "error": error}}
-    )
-    assert recorder.failed == ["Antigravity CLI: API key not valid. Please pass a valid API key."]
+    outcome, detail = worker._prompt_outcome({"id": 1, "error": {"message": error}})
+    assert outcome == "error"
+    assert detail == "Antigravity CLI: API key not valid. Please pass a valid API key."
 
 
 def test_antigravity_signed_out_says_how_to_sign_in():
     recorder = Recorder()
     worker = _worker(AntigravityWorker, recorder)
-    worker._handle_frame(
-        {
-            "event": "result",
-            "result": {
-                "conversation_id": "",
-                "status": "ERROR",
-                "error": "authentication failed or timed out",
-            },
-        }
+    _outcome, detail = worker._prompt_outcome(
+        {"id": 1, "error": {"message": "authentication failed or timed out"}}
     )
-    assert recorder.failed and "Sign in with your Google account" in recorder.failed[0]
+    assert "Sign in with your Google account" in detail
+
+
+# -- Antigravity permission questions ------------------------------------------
+
+
+class _SentStdin:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        pass
+
+    def answer(self) -> dict:
+        return json.loads(self.lines[-1])
+
+
+class _SentProc:
+    def __init__(self) -> None:
+        self.stdin = _SentStdin()
+
+
+def _permission_frame() -> dict:
+    return {
+        "id": 42,
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": "conv-1",
+            "toolCall": {
+                "toolCallId": "t1",
+                "name": "run_command",
+                "rawInput": {"CommandLine": "go test ./..."},
+            },
+            "options": [
+                {"optionId": "once", "kind": "allow_once"},
+                {"optionId": "always", "kind": "allow_always"},
+                {"optionId": "no", "kind": "reject_once"},
+            ],
+        },
+    }
+
+
+def _permission_worker(recorder: Recorder, mode: str, **kwargs):
+    # _worker merges the recorder's callbacks last, so an on_permission
+    # override goes on the worker afterwards instead of through it.
+    on_permission = kwargs.pop("on_permission", recorder._permission)
+    worker = _worker(AntigravityWorker, recorder, mode=mode, **kwargs)
+    worker._on_permission = on_permission
+    proc = _SentProc()
+    worker._proc = proc  # type: ignore[assignment]
+    return worker, proc
+
+
+def _chosen(proc: _SentProc) -> str:
+    answer = proc.stdin.answer()
+    assert answer["id"] == 42
+    return answer["result"]["outcome"].get("optionId", "")
+
+
+def test_antigravity_permission_asks_the_person_in_default_mode():
+    recorder = Recorder()
+    recorder.permission_answers = [{"behavior": "allow"}]
+    worker, proc = _permission_worker(recorder, "default")
+    worker._answer_permission(_permission_frame())
+    assert _chosen(proc) == "once"
+    tool, payload, _suggestions = recorder.permission_asks[0]
+    assert tool == "Running: go test ./..."
+    assert payload["CommandLine"] == "go test ./..."
+
+
+def test_antigravity_permission_allow_always_selects_always():
+    recorder = Recorder()
+    recorder.permission_answers = [
+        {"behavior": "allow", "updatedPermissions": [{"type": "addRules"}]}
+    ]
+    worker, proc = _permission_worker(recorder, "default")
+    worker._answer_permission(_permission_frame())
+    assert _chosen(proc) == "always"
+
+
+def test_antigravity_permission_deny_rejects_once():
+    recorder = Recorder()
+    recorder.permission_answers = [{"behavior": "deny", "message": "No."}]
+    worker, proc = _permission_worker(recorder, "default")
+    worker._answer_permission(_permission_frame())
+    assert _chosen(proc) == "no"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("bypassPermissions", "always"),
+        ("acceptEdits", "once"),
+        ("plan", "no"),
+    ],
+)
+def test_antigravity_permission_mode_answers_without_asking(mode, expected):
+    recorder = Recorder()
+
+    def refuse(_tool, _payload, _suggestions):
+        raise AssertionError("the mode decides; nobody should be asked")
+
+    worker, proc = _permission_worker(recorder, mode, on_permission=refuse)
+    worker._answer_permission(_permission_frame())
+    assert _chosen(proc) == expected
+    assert recorder.permission_asks == []
+
+
+def test_antigravity_permission_without_anybody_to_ask_is_rejected():
+    recorder = Recorder()
+    worker, proc = _permission_worker(recorder, "default", on_permission=None)
+    worker._answer_permission(_permission_frame())
+    assert _chosen(proc) == "no"
 
 
 # -- whole turns against stand-in CLIs ----------------------------------------
@@ -549,38 +579,122 @@ def test_a_cancelled_turn_still_joins_the_stderr_reader():
     assert recorder.completed == ["Stopped"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in CLI is a shebang script")
-def test_a_whole_antigravity_turn_sends_the_prompt_as_ndjson(monkeypatch, tmp_path, home):
-    cli = _fake_cli(
-        tmp_path,
-        "agy",
-        [
-            {"event": "init", "conversation_id": "c-1"},
-            {
-                "event": "step_update",
-                "step_update": {
-                    "step_index": 1,
-                    "state": "ACTIVE",
-                    "step_type": "agent_response",
-                    "text_delta": "Hi.",
+def _fake_acp_cli(tmp_path: Path) -> str:
+    """A stand-in ``agy acp``: resume fails, a fresh session streams one
+    answer behind a mid-turn permission question, then it ends."""
+    script = tmp_path / "agy"
+    body = (
+        textwrap.dedent(
+            """\
+        #!__EXE__
+        import json, sys
+        from pathlib import Path
+        record = Path(__TMP__) / "agy.stdin"
+        (Path(__TMP__) / "agy.args").write_text(json.dumps(sys.argv[1:]))
+
+        def send(frame):
+            print(json.dumps(frame), flush=True)
+
+        def take():
+            line = sys.stdin.readline()
+            if not line:
+                sys.exit(0)
+            frame = json.loads(line)
+            with record.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+            return frame
+
+        def reply(frame_id, result=None, error=None):
+            frame = {"jsonrpc": "2.0", "id": frame_id}
+            if error is not None:
+                frame["error"] = error
+            else:
+                frame["result"] = result or {}
+            send(frame)
+
+        def chunk(sid, text):
+            send({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": text},
+                    },
                 },
-            },
-            {
-                "event": "result",
-                "result": {"conversation_id": "c-1", "status": "SUCCESS", "response": "Hi."},
-            },
-        ],
+            })
+
+        while True:
+            frame = take()
+            method = frame.get("method")
+            if method == "initialize":
+                reply(frame["id"], {"protocolVersion": 1})
+            elif method == "session/resume":
+                reply(frame["id"], error={"code": -32000, "message": "unknown session"})
+            elif method == "session/new":
+                reply(frame["id"], {"sessionId": "c-1", "configOptions": []})
+            elif method == "session/prompt":
+                sid = frame["params"]["sessionId"]
+                chunk(sid, "Hi.")
+                send({
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": sid,
+                        "toolCall": {
+                            "toolCallId": "t1",
+                            "name": "run_command",
+                            "rawInput": {"CommandLine": "go test"},
+                        },
+                        "options": [
+                            {"optionId": "once", "kind": "allow_once"},
+                            {"optionId": "no", "kind": "reject_once"},
+                        ],
+                    },
+                })
+                take()
+                chunk(sid, " Done.")
+                reply(frame["id"], {"stopReason": "end_turn"})
+                sys.exit(0)
+        """
+        )
+        .replace("__EXE__", sys.executable)
+        .replace("__TMP__", repr(str(tmp_path)))
     )
+    script.write_text(body, encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in CLI is a shebang script")
+def test_a_whole_antigravity_turn_runs_over_acp(monkeypatch, tmp_path, home):
+    cli = _fake_acp_cli(tmp_path)
     monkeypatch.setattr(google_worker, "find_backend_cli", lambda _backend: cli)
     recorder = Recorder()
-    worker = AntigravityWorker("Say hi", "c-0", str(tmp_path), "plan", **recorder.callbacks())
+    recorder.permission_answers = [{"behavior": "allow"}]
+    worker = AntigravityWorker("Say hi", "c-0", str(tmp_path), "default", **recorder.callbacks())
     worker.start()
     worker.join(timeout=30)
-    assert recorder.completed == ["Hi."]
-    stdin = json.loads((tmp_path / "agy.stdin").read_text())
-    assert stdin == {"event": "user", "message": {"content": "Say hi"}}
+    assert recorder.completed == ["Hi. Done."]
+    # The stored session c-0 was refused, so the fresh c-1 replaced it.
+    assert recorder.sessions == ["c-1"]
+    sent = [
+        json.loads(line)
+        for line in (tmp_path / "agy.stdin").read_text(encoding="utf-8").splitlines()
+    ]
+    methods = [frame.get("method") for frame in sent if "method" in frame]
+    assert methods[:3] == ["initialize", "session/resume", "session/new"]
+    prompt = next(frame for frame in sent if frame.get("method") == "session/prompt")
+    assert prompt["params"]["sessionId"] == "c-1"
+    assert prompt["params"]["prompt"] == [{"type": "text", "text": "Say hi"}]
+    # The mid-turn question was answered with the person's allow-once.
+    reply = next(frame for frame in sent if frame.get("id") == 99)
+    assert reply["result"]["outcome"] == {"outcome": "selected", "optionId": "once"}
+    assert recorder.permission_asks[0][0] == "Running: go test"
     args = json.loads((tmp_path / "agy.args").read_text())
-    assert args[-4:] == ["--mode", "plan", "--conversation", "c-0"]
+    assert args == ["acp"]
 
 
 def test_a_missing_cli_says_how_to_install_it(monkeypatch):

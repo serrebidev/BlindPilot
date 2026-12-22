@@ -16,22 +16,29 @@ Gemini CLI (measured at 0.62.0)::
     {"type":"error","severity":"error","message":"..."}
     {"type":"result","status":"success"|"error","error":{...},"stats":{...}}
 
-Antigravity CLI (measured at 1.2.17, rechecked live at 1.3.0)::
+Antigravity CLI over ACP (measured at 1.6.1)::
 
-    agy --input-format stream-json --output-format stream-json
-        --disable-slash-commands [--dangerously-skip-permissions | --mode m]
-        [--model m] [--effort e] [--conversation <id>]
-    stdin: {"event":"user","message":{"content":"<prompt>"}}
+    agy acp        (the Agent Client Protocol's JSON-RPC stdio server)
 
-    {"event":"init","conversation_id":"...","init":{...}}
-    {"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE",
-        "step_type":"agent_response","text_delta":"..."}}
-    {"event":"result","result":{"conversation_id":"...","status":"SUCCESS",
-        "response":"...","error":"..."}}
+    -> {"id":1,"method":"initialize",...}
+    -> {"id":2,"method":"session/new"|"session/resume",...}
+    -> {"id":3,"method":"session/prompt","params":{"sessionId":"...",
+        "prompt":[{"type":"text","text":"..."}]}}
+    <- {"method":"session/update","params":{"update":{
+        "sessionUpdate":"agent_message_chunk","content":{...}}}}
+    <- {"id":9,"method":"session/request_permission",...}   (mid-turn)
+    <- {"id":3,"result":{"stopReason":"end_turn"}}
 
-The prompt travels on stdin for both. agy's plain ``-p "<prompt>"`` waits for a
-sign-in that a windowed run cannot give it, where the stream-json input fails
-at once with a result naming the problem, so that is the form used.
+ACP replaced agy's print mode (the 1.2.17 shape) because a permission
+question can only be answered while the turn is running: BlindPilot puts
+``session/request_permission`` in front of the person the way it answers
+Claude Code's permission requests, and lets the permission mode answer on
+its own where the mode already decides. Print mode's one-shot process
+could only be told the answer in advance.
+
+The prompt travels on stdin for Gemini; over ACP it is the session/prompt
+request. agy's plain ``-p "<prompt>"`` waits for a sign-in that a windowed
+run cannot give it, failing at once with a result naming the problem.
 
 An event this file does not know is ignored rather than spoken: both CLIs add
 bookkeeping events between releases, and the answer and the tool steps are
@@ -47,8 +54,10 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import threading
+import time
 from typing import Optional
 
 from owned_process import owned_popen
@@ -84,8 +93,10 @@ _GEMINI_APPROVAL = {
     "dontAsk": "default",
 }
 
-# And in Antigravity's: bypass is its own flag, the rest a --mode.
-_ANTIGRAVITY_MODE = {
+# The ACP session modes Antigravity offers for the modes BlindPilot has a
+# name for. Set only when the session actually offers the value, so a CLI
+# that renamed its modes keeps working with permission questions asked.
+_ANTIGRAVITY_ACP_MODE = {
     "acceptEdits": "accept-edits",
     "auto": "accept-edits",
     "plan": "plan",
@@ -188,6 +199,22 @@ def _signed_out(reason: str) -> bool:
         words in lowered
         for words in ("authentication", "authorization", "not logged in", "log in", "sign in")
     )
+
+
+def _chunk_text(content: object) -> str:
+    """The text of an ACP content block or list of blocks, or "".
+
+    A block is ``{"type": "text", "text": ...}``; a tool result carries a
+    list whose items wrap one block each as ``{"type": "content",
+    "content": {...}}``. Anything else is not spoken here.
+    """
+    if isinstance(content, dict):
+        if isinstance(content.get("text"), str):
+            return content["text"]
+        return _chunk_text(content.get("content"))
+    if isinstance(content, list):
+        return "".join(_chunk_text(item) for item in content)
+    return ""
 
 
 def _output_text(value: object) -> str:
@@ -565,8 +592,19 @@ class GeminiWorker(_GoogleTurnWorker):
         self._fail(f"Gemini CLI: {reason}"[:600])
 
 
+class _AcpFailed(Exception):
+    """An ACP exchange ended without an answer worth reporting as a turn."""
+
+
 class AntigravityWorker(_GoogleTurnWorker):
-    """Run one Antigravity CLI turn, reporting it through BlindPilot's callbacks."""
+    """Run one Antigravity turn over ACP, reporting it through the callbacks.
+
+    One ``agy acp`` process serves the turn: initialize, open the session
+    (resume the stored one, or a fresh one when agy no longer knows it),
+    apply the model, effort and mode the session offers, then one
+    ``session/prompt`` whose updates stream the answer and whose
+    ``session/request_permission`` questions are answered mid-turn.
+    """
 
     _backend = BACKEND_ANTIGRAVITY
     _install_hint = (
@@ -574,126 +612,441 @@ class AntigravityWorker(_GoogleTurnWorker):
         "https://antigravity.google/docs/cli/install/ and try again."
     )
 
+    _HANDSHAKE_TIMEOUT = 60
+
     def _setup(self) -> None:
         super()._setup()
-        # The step indexes already announced, so an ACTIVE update that repeats
-        # is not read twice.
-        self._announced: set[int] = set()
-        self._reported: set[int] = set()
-        self._text_step: Optional[int] = None
+        # ACP is bidirectional on one pair of pipes: a reader thread queues
+        # agy's frames while this thread sends requests and waits on answers.
+        # None on the queue is agy's stdout reaching EOF.
+        self._frames: queue.Queue = queue.Queue()
+        self._write_lock = threading.Lock()
+        # The send helper is _acp_request, not _request: _TurnWorker stores
+        # the Codex request tuple as self._request, which would shadow it.
+        self._next_id = 0
+        self._acp_session = ""
+        self._tools: dict[str, str] = {}
+        self._announced_tools: set[str] = set()
+        self._in_text = False
 
     def _command(self, binary: str) -> list[str]:
-        command = [
-            binary,
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            # A message that begins with "/" is the user's text, not one of
-            # agy's commands; in this mode an unexpanded command ends the run.
-            "--disable-slash-commands",
-        ]
-        if self._permission_mode == _BYPASS_MODE:
-            command.append("--dangerously-skip-permissions")
-        elif self._permission_mode in _ANTIGRAVITY_MODE:
-            command += ["--mode", _ANTIGRAVITY_MODE[self._permission_mode]]
-        if self._model:
-            command += ["--model", self._model]
-        if self._effort:
-            command += ["--effort", self._effort]
-        if self._session_id:
-            command += ["--conversation", self._session_id]
-        for directory in self._additional_dirs:
-            command += ["--add-dir", directory]
-        return command
+        return [binary, "acp"]
 
-    def _stdin_text(self) -> str:
-        message = {"event": "user", "message": {"content": self._prompt}}
-        return json.dumps(message, ensure_ascii=False) + "\n"
+    # -- what the window drives ---------------------------------------------
 
-    def _handle_frame(self, frame: dict) -> None:
-        kind = str(frame.get("event") or "")
-        if kind == "init":
-            self._remember_session(str(frame.get("conversation_id") or ""))
-            self._notify_started()
-        elif kind == "step_update":
-            update = frame.get("step_update")
-            if isinstance(update, dict):
-                self._step(update)
-        elif kind == "result":
-            result = frame.get("result")
-            if isinstance(result, dict):
-                self._result(result)
+    def cancel(self) -> None:
+        self._cancelled = True
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            if self._acp_session:
+                try:
+                    self._send_frame(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/cancel",
+                            "params": {"sessionId": self._acp_session},
+                        }
+                    )
+                except _AcpFailed:
+                    pass
+            end_process_group(proc)
 
-    def _step(self, update: dict) -> None:
-        self._remember_session(str(update.get("conversation_id") or ""))
-        self._notify_started()
-        step_type = str(update.get("step_type") or "")
-        index = update.get("step_index")
-        index = index if isinstance(index, int) else -1
-        if step_type == "agent_response":
-            if self._text_step is not None and self._text_step != index:
-                self._end_paragraph()
-            self._text_step = index
-            self._add_text(str(update.get("text_delta") or ""))
+    # -- the turn -------------------------------------------------------------
+
+    def _do_run(self) -> None:
+        if self._cancelled:
             return
-        if step_type == "tool":
-            if self._text_step is not None:
-                self._end_paragraph()
-                self._text_step = None
-            info = update.get("tool_info")
-            info = info if isinstance(info, dict) else {}
-            name = str(info.get("name") or update.get("tool_name") or "tool")
-            if index not in self._announced:
-                self._announced.add(index)
-                self._on_activity("tool", tool_label(name, info.get("parameters")))
-            if str(update.get("state") or "") == "DONE" and index not in self._reported:
-                self._reported.add(index)
-                error = info.get("error")
-                if isinstance(error, dict) and error.get("message"):
-                    first = str(error["message"]).strip().splitlines()[0][:200]
-                    self._on_activity("tool", f"Failed: {name}: {first}")
-                else:
-                    output = _output_text(info.get("output")).strip()
-                    if output:
-                        self._on_activity("result", output)
+        binary = find_backend_cli(self._backend)
+        if not binary:
+            self._fail(self._install_hint)
             return
-        if step_type == "subagent":
-            info = update.get("subagent_info")
-            agents = info.get("subagents") if isinstance(info, dict) else None
-            done = str(update.get("state") or "") == "DONE"
-            for agent in agents if isinstance(agents, list) else []:
-                if not isinstance(agent, dict):
-                    continue
-                agent_id = str(agent.get("conversation_id") or agent.get("role") or "")
-                if not agent_id:
-                    continue
-                name = str(agent.get("role") or agent.get("type_name") or "agent")[:80]
-                self._on_subagent(
-                    agent_id,
-                    name,
-                    SUBAGENT_COMPLETED if done else SUBAGENT_RUNNING,
-                    "Finished" if done else "",
-                )
+        try:
+            proc = owned_popen(  # noqa: S603 - fixed argv, no shell
+                self._command(binary),
+                cwd=self._cwd or None,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                encoding="utf-8",
+                errors="replace",
+                env=self._env(binary),
+                **own_group_kwargs(),
+                **no_window_kwargs(),
+            )
+        except (OSError, ValueError) as exc:
+            self._fail(f"Could not start {self._label()}: {exc}")
+            return
+        self._proc = proc
+        if self._cancelled:
+            end_process_group(proc)
+            return
+        self._stderr_thread = threading.Thread(target=self._read_stderr, args=(proc,), daemon=True)
+        self._stderr_thread.start()
+        threading.Thread(target=self._read_frames, args=(proc,), daemon=True).start()
+        try:
+            outcome, detail = self._serve()
+        except _AcpFailed as exc:
+            outcome, detail = "error", str(exc)
+        if outcome == "error":
+            self._release_all()
+            self._fail(detail[:600])
+        # "eof" keeps _finish's stderr reading: agy died mid-turn, and its
+        # last stderr lines are the only account of why.
+        self._finish(proc)
 
-    def _result(self, result: dict) -> None:
-        self._remember_session(str(result.get("conversation_id") or ""))
-        status = str(result.get("status") or "").upper()
-        if status == "SUCCESS":
-            # "response" is this turn's whole answer; it covers a reply that
-            # arrived without deltas.
-            response = str(result.get("response") or "")
-            self._complete("" if "".join(self._parts).strip() else response)
-            return
-        if status in ("CANCELED", "INTERRUPTED") and self._cancelled:
-            return
-        from google_backend import readable_error
-
-        reason = (
-            readable_error(result.get("error"))
-            or f"the turn ended with status {status or 'unknown'}"
+    def _serve(self) -> tuple[str, str]:
+        self._call(
+            "initialize",
+            {
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": {"readTextFile": False, "writeTextFile": False},
+                    "terminal": False,
+                },
+                "clientInfo": {"name": "BlindPilot", "version": ""},
+            },
         )
-        if _signed_out(reason):
-            reason += _SIGN_IN_HINT.format(label="Antigravity CLI")
-        self._release_all()
-        self._fail(f"Antigravity CLI: {reason}"[:600])
+        opened = self._open_session()
+        self._acp_session = str(opened.get("sessionId") or "")
+        if not self._acp_session:
+            return "error", "Antigravity did not return a session ID."
+        self._remember_session(self._acp_session)
+        self._apply_options(opened)
+        request_id = self._acp_request(
+            "session/prompt",
+            {
+                "sessionId": self._acp_session,
+                "prompt": [{"type": "text", "text": self._prompt}],
+            },
+        )
+        while True:
+            frame = self._next_frame()
+            if frame is None:
+                return "eof", ""
+            if frame.get("id") == request_id and "method" not in frame:
+                return self._prompt_outcome(frame)
+            self._dispatch(frame)
+
+    def _prompt_outcome(self, frame: dict) -> tuple[str, str]:
+        error = frame.get("error")
+        if isinstance(error, dict):
+            from google_backend import readable_error
+
+            reason = readable_error(error.get("message")) or "Antigravity reported an error."
+            if _signed_out(reason):
+                reason += _SIGN_IN_HINT.format(label="Antigravity CLI")
+            return "error", f"Antigravity CLI: {reason}"
+        result = frame.get("result")
+        stop = str(result.get("stopReason") or "") if isinstance(result, dict) else ""
+        if stop == "end_turn":
+            self._complete("")
+            return "done", ""
+        if stop == "cancelled" and self._cancelled:
+            return "eof", ""
+        return "error", f"Antigravity CLI: the turn ended with stop reason {stop or 'unknown'}."
+
+    def _open_session(self) -> dict:
+        params: dict = {
+            "cwd": self._cwd or os.getcwd(),
+            "mcpServers": [],
+        }
+        if self._session_id:
+            try:
+                return self._call("session/resume", {"sessionId": self._session_id, **params})
+            except _AcpFailed:
+                # A stored id agy no longer knows (print mode's conversation
+                # ids included) opens fresh rather than failing the turn;
+                # the new session id replaces it through _remember_session.
+                pass
+        return self._call("session/new", params)
+
+    def _apply_options(self, opened: dict) -> None:
+        """Set the model, effort and mode, but only what the session offers."""
+        configs = opened.get("configOptions")
+        by_id: dict[str, dict] = {}
+        if isinstance(configs, list):
+            for config in configs:
+                if isinstance(config, dict) and isinstance(config.get("id"), str):
+                    by_id[config["id"]] = config
+
+        def offered(config_id: str) -> list[str]:
+            values: list[str] = []
+            options = by_id.get(config_id, {}).get("options")
+            if isinstance(options, list):
+                for option in options:
+                    if isinstance(option, dict) and isinstance(option.get("value"), str):
+                        values.append(option["value"])
+            return values
+
+        def set_option(config_id: str, value: str) -> None:
+            current = by_id.get(config_id, {}).get("currentValue")
+            if value not in offered(config_id) or current == value:
+                return
+            try:
+                self._call(
+                    "session/set_config_option",
+                    {
+                        "sessionId": self._acp_session,
+                        "configId": config_id,
+                        "value": value,
+                    },
+                )
+            except _AcpFailed:
+                pass
+
+        if self._model:
+            set_option("model", self._model)
+        if self._effort:
+            effort = self._effort
+            if effort == "max" and "max" not in offered("thought_level"):
+                effort = "xhigh"
+            set_option("thought_level", effort)
+        desired_mode = _ANTIGRAVITY_ACP_MODE.get(self._permission_mode, "")
+        if desired_mode:
+            set_option("mode", desired_mode)
+            modes = opened.get("modes")
+            available = modes.get("availableModes") if isinstance(modes, dict) else None
+            mode_ids = (
+                [
+                    str(mode.get("id"))
+                    for mode in available
+                    if isinstance(mode, dict) and isinstance(mode.get("id"), str)
+                ]
+                if isinstance(available, list)
+                else []
+            )
+            current_mode = str(modes.get("currentModeId") or "") if isinstance(modes, dict) else ""
+            if desired_mode in mode_ids and current_mode != desired_mode:
+                try:
+                    self._call(
+                        "session/set_mode",
+                        {"sessionId": self._acp_session, "modeId": desired_mode},
+                    )
+                except _AcpFailed:
+                    pass
+
+    # -- transport ------------------------------------------------------------
+
+    def _read_frames(self, proc: subprocess.Popen) -> None:
+        stdout = proc.stdout
+        try:
+            if stdout is not None:
+                for raw in stdout:
+                    line = raw.strip()
+                    if not line.startswith("{"):
+                        continue
+                    try:
+                        frame = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(frame, dict):
+                        self._frames.put(frame)
+        finally:
+            self._frames.put(None)
+
+    def _next_frame(self, deadline: Optional[float] = None) -> Optional[dict]:
+        while True:
+            wait = 1.0
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _AcpFailed("Antigravity did not answer in time.")
+                wait = min(wait, remaining)
+            try:
+                return self._frames.get(timeout=wait)
+            except queue.Empty:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise _AcpFailed("Antigravity did not answer in time.") from None
+
+    def _send_frame(self, frame: dict) -> None:
+        proc = self._proc
+        stdin = proc.stdin if proc is not None else None
+        if stdin is None:
+            raise _AcpFailed("Antigravity stopped before the turn completed.")
+        try:
+            with self._write_lock:
+                stdin.write(json.dumps(frame, ensure_ascii=False) + "\n")
+                stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise _AcpFailed("Could not send to Antigravity.") from exc
+
+    def _acp_request(self, method: str, params: dict) -> int:
+        self._next_id += 1
+        self._send_frame(
+            {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params}
+        )
+        return self._next_id
+
+    def _call(self, method: str, params: dict) -> dict:
+        """One request/response exchange, answering agy's questions meanwhile."""
+        request_id = self._acp_request(method, params)
+        deadline = time.monotonic() + self._HANDSHAKE_TIMEOUT
+        while True:
+            frame = self._next_frame(deadline)
+            if frame is None:
+                raise _AcpFailed("Antigravity stopped before answering.")
+            if frame.get("id") == request_id and "method" not in frame:
+                error = frame.get("error")
+                if isinstance(error, dict):
+                    from google_backend import readable_error
+
+                    reason = readable_error(error.get("message")) or str(error)
+                    raise _AcpFailed(f"Antigravity CLI: {reason}")
+                result = frame.get("result")
+                return result if isinstance(result, dict) else {}
+            self._dispatch(frame)
+
+    def _dispatch(self, frame: dict) -> None:
+        method = str(frame.get("method") or "")
+        if "id" in frame and method:
+            # A request from agy to BlindPilot.
+            if method == "session/request_permission":
+                self._answer_permission(frame)
+            else:
+                # Client capabilities were declined at initialize, so this
+                # should not arrive; refuse it the way FastChat does.
+                self._send_frame(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": frame["id"],
+                        "error": {"code": -32601, "message": "Unsupported request"},
+                    }
+                )
+            return
+        if method == "session/update":
+            params = frame.get("params")
+            update = params.get("update") if isinstance(params, dict) else None
+            if isinstance(update, dict):
+                self._update(update)
+
+    # -- streamed updates -------------------------------------------------------
+
+    def _update(self, update: dict) -> None:
+        kind = str(update.get("sessionUpdate") or "")
+        if kind == "agent_message_chunk":
+            self._notify_started()
+            self._in_text = True
+            self._add_text(_chunk_text(update.get("content")))
+        elif kind == "tool_call":
+            self._tool_started(update)
+        elif kind == "tool_call_update":
+            self._tool_finished(update)
+        # agent_thought_chunk, plan, usage and the rest are progress nobody
+        # needs read aloud here, the way print mode's other step types were.
+
+    def _tool_payload(self, update: dict) -> dict:
+        for key in ("rawInput", "args"):
+            value = update.get(key)
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    def _tool_started(self, update: dict) -> None:
+        self._notify_started()
+        if self._in_text:
+            self._in_text = False
+            self._end_paragraph()
+        tool_id = str(update.get("toolCallId") or "")
+        name = str(update.get("name") or "tool")
+        if tool_id:
+            self._tools[tool_id] = name
+            if tool_id in self._announced_tools:
+                return
+            self._announced_tools.add(tool_id)
+        if tool_id and name in ("invoke_subagent", "browser_subagent"):
+            title = str(update.get("title") or name)[:80]
+            self._on_subagent(tool_id, title, SUBAGENT_RUNNING, "")
+        self._on_activity("tool", tool_label(name, self._tool_payload(update)))
+
+    def _tool_finished(self, update: dict) -> None:
+        status = str(update.get("status") or "")
+        if status not in ("completed", "failed"):
+            return
+        tool_id = str(update.get("toolCallId") or "")
+        name = self._tools.pop(tool_id, str(update.get("name") or "tool"))
+        if tool_id and name in ("invoke_subagent", "browser_subagent"):
+            self._on_subagent(
+                tool_id,
+                "",
+                SUBAGENT_COMPLETED,
+                "Finished" if status == "completed" else "Failed",
+            )
+        output = _chunk_text(update.get("content")) or _output_text(update.get("rawOutput"))
+        if status == "failed":
+            first = output.strip().splitlines()
+            self._on_activity(
+                "tool", f"Failed: {name}: {first[0][:200]}" if first else f"Failed: {name}"
+            )
+        elif output.strip():
+            self._on_activity("result", output.strip())
+
+    # -- permission questions ---------------------------------------------------
+
+    def _answer_permission(self, frame: dict) -> None:
+        """Answer one mid-turn ``session/request_permission`` from agy.
+
+        The permission mode decides on its own where it already did in print
+        mode: bypass allows for the session, accept-edits allows this once,
+        plan refuses. Anything else is put in front of the person through
+        the same callback Claude Code's worker uses, and denied when nobody
+        is there to ask.
+        """
+        params = frame.get("params")
+        params = params if isinstance(params, dict) else {}
+        by_kind: dict[str, str] = {}
+        options = params.get("options")
+        if isinstance(options, list):
+            for option in options:
+                if not isinstance(option, dict):
+                    continue
+                kind = str(option.get("kind") or "")
+                option_id = str(option.get("optionId") or "")
+                if kind and option_id and kind not in by_kind:
+                    by_kind[kind] = option_id
+
+        def pick(*kinds: str) -> str:
+            for kind in kinds:
+                if by_kind.get(kind):
+                    return by_kind[kind]
+            return ""
+
+        chosen = ""
+        if not self._cancelled:
+            mode = self._permission_mode
+            if mode == _BYPASS_MODE:
+                chosen = pick("allow_always", "allow_once")
+            elif mode in ("acceptEdits", "auto"):
+                chosen = pick("allow_once", "allow_always")
+            elif mode == "plan":
+                chosen = pick("reject_once", "reject_always")
+            elif self._on_permission is not None:
+                tool_call = params.get("toolCall")
+                tool_call = tool_call if isinstance(tool_call, dict) else {}
+                name = str(tool_call.get("name") or "tool")
+                payload = self._tool_payload(tool_call)
+                answer = self._on_permission(
+                    tool_label(name, payload), {**payload, "_reason": ""}, []
+                )
+                if answer.get("behavior") == "allow":
+                    always = answer.get("updatedPermissions") or answer.get("always")
+                    chosen = (
+                        pick("allow_always", "allow_once")
+                        if always
+                        else pick("allow_once", "allow_always")
+                    )
+                else:
+                    chosen = pick("reject_once", "reject_always")
+            else:
+                chosen = pick("reject_once", "reject_always")
+        outcome = (
+            {"outcome": "selected", "optionId": chosen} if chosen else {"outcome": "cancelled"}
+        )
+        self._send_frame(
+            {
+                "jsonrpc": "2.0",
+                "id": frame["id"],
+                "result": {"outcome": outcome},
+            }
+        )
