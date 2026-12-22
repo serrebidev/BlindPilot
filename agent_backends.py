@@ -7463,9 +7463,9 @@ def _commandcode_usage_lines(timeout: int) -> list[str]:
 
 
 def _antigravity_usage_lines(binary: str, timeout: int) -> list[str]:
-    from google_backend import antigravity_balance_lines
+    from google_backend import antigravity_balance_lines, antigravity_quota_lines
 
-    return antigravity_balance_lines(binary, timeout)
+    return antigravity_quota_lines(binary, timeout) + antigravity_balance_lines(binary, timeout)
 
 
 def _copilot_usage_lines(binary: str, timeout: int) -> list[str]:

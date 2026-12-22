@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.76.0 - 2026-12-21
+
+Long conversations now append streamed rows without rescanning history. Message lists use bounded previews and Enter opens full text. Chat gains message groups, pinned and renamed conversations, paste and drop attachments, response speech choices, optional automatic compaction, and four built-in providers. Antigravity reports quota windows.
+
 ## v0.75.1 - 2026-12-21
 
 Limit recovery recognizes more backend error formats and prefers exhausted allowances when scheduling a retry. Codex checks the current preferences after fetching usage, ignores model-specific limits for automatic spending, and reports the reset outcome once.

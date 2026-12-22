@@ -12,6 +12,10 @@ PROVIDER_GEMINI = "gemini"
 PROVIDER_Z_AI = "z_ai"
 PROVIDER_MOONSHOT = "moonshot"
 PROVIDER_KIMI = "kimi"
+PROVIDER_GROQ = "groq"
+PROVIDER_MISTRAL = "mistral"
+PROVIDER_XAI = "xai"
+PROVIDER_OLLAMA_CLOUD = "ollama_cloud"
 PROVIDER_DEEPSEEK = "deepseek"
 PROVIDER_DEMON_ROUTE = "demon_route"
 PROVIDER_VENICE = "venice"
@@ -29,6 +33,10 @@ PROVIDER_LABELS = {
     PROVIDER_Z_AI: "Z.AI",
     PROVIDER_MOONSHOT: "Moonshot AI",
     PROVIDER_KIMI: "Kimi",
+    PROVIDER_GROQ: "Groq",
+    PROVIDER_MISTRAL: "Mistral",
+    PROVIDER_XAI: "xAI",
+    PROVIDER_OLLAMA_CLOUD: "Ollama Cloud",
     PROVIDER_DEEPSEEK: "DeepSeek",
     PROVIDER_DEMON_ROUTE: "Demon Route",
     PROVIDER_VENICE: "Venice AI",
@@ -114,6 +122,7 @@ class ConversationSummary:
     profile_name: str = ""
     account_name: str = ""
     model: str = ""
+    pinned: bool = False
 
 
 @dataclass(slots=True)

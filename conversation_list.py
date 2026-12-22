@@ -110,7 +110,7 @@ class ConversationList(wx.VListBox):
         self.SetName(name)
         self._rows: list[Row] = []
         # (row index, client width) -> height. Cleared when either changes.
-        self._measured: dict[tuple[int, int], int] = {}
+        self._measured: dict[tuple[int, int], tuple[int, str]] = {}
         # The width measurements are taken at, held across a resize. On GTK
         # SetSize reaches the window through the event loop, so measuring
         # during that gap asks the control for its client size and gets first
@@ -161,8 +161,7 @@ class ConversationList(wx.VListBox):
             return
         last = len(self._rows) - 1
         self._rows[last] = as_rows([item])[0]
-        for key in [k for k in self._measured if k[0] == last]:
-            del self._measured[key]
+        self._measured.pop((last, self._measure_width()), None)
         self.RefreshRow(last)
 
     def SetSelection(self, index: int) -> None:  # type: ignore[override]
@@ -232,11 +231,11 @@ class ConversationList(wx.VListBox):
         key = (n, self._measure_width())
         cached = self._measured.get(key)
         if cached is not None:
-            return cached
+            return cached[0]
         dc = wx.ClientDC(self)
         text = self._wrapped(dc, n) or " "
         height = dc.GetMultiLineTextExtent(text).height + 2 * self._pad()
-        self._measured[key] = height
+        self._measured[key] = (height, text)
         return height
 
     def OnDrawBackground(
@@ -255,7 +254,12 @@ class ConversationList(wx.VListBox):
 
     def OnDrawItem(self, dc: wx.DC, rect: wx.Rect | tuple[int, int, int, int], n: int) -> None:
         style = style_for(self._rows[n].kind)
-        text = self._wrapped(dc, n)
+        cached = self._measured.get((n, self._measure_width()))
+        if cached is None:
+            text = self._wrapped(dc, n)
+        else:
+            dc.SetFont(self._font_for(style))
+            text = cached[1]
         if self.IsSelected(n):
             colour = wx.SYS_COLOUR_HIGHLIGHTTEXT
         elif style.muted:

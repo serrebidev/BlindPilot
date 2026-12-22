@@ -202,6 +202,22 @@ def antigravity_account_lines() -> list[str]:
     return ["Signed in: no"] + ([complaint] if complaint else [])
 
 
+def antigravity_quota_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> list[str]:
+    code, text = _probe(binary, ["usage", "--json"], timeout)
+    if code != 0:
+        return []
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return []
+    if not isinstance(payload, dict) or payload.get("status") != "SUCCESS":
+        return []
+    response = payload.get("response")
+    if not isinstance(response, str):
+        return []
+    return ["Quota: " + " ".join(line.split()) for line in response.splitlines() if "%" in line]
+
+
 def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> list[str]:
     """The Google AI credits ``agy -p /credits`` reports.
 

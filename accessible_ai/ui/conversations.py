@@ -17,6 +17,8 @@ from typing import Callable
 
 import wx
 
+from dialog_tasks import TaskSlot
+
 from accessible_ai.models import ConversationSummary
 from accessible_ai.storage.database import Database
 
@@ -65,6 +67,8 @@ class ConversationsDialog(wx.Dialog):
         )
         self.SetSize(self.FromDIP(LIST_DIALOG_SIZE))
         self.db = db
+        self._changes = TaskSlot(wx.CallAfter)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self.conversations: list[ConversationSummary] = []
         self.shown: list[ConversationSummary] = []
         # What the caller opens once this closes with OK.
@@ -102,9 +106,17 @@ class ConversationsDialog(wx.Dialog):
 
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.open_button = wx.Button(panel, wx.ID_OK, "&Open")
+        self.rename_button = wx.Button(panel, label="&Rename…")
+        self.pin_button = wx.Button(panel, label="&Pin")
         self.delete_button = wx.Button(panel, label="&Delete")
         self.clear_all_button = wx.Button(panel, label="Clear &All…")
-        for button in (self.open_button, self.delete_button, self.clear_all_button):
+        for button in (
+            self.open_button,
+            self.rename_button,
+            self.pin_button,
+            self.delete_button,
+            self.clear_all_button,
+        ):
             row.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         row.AddStretchSpacer()
         self.close_button = wx.Button(panel, wx.ID_CLOSE, "Close")
@@ -119,6 +131,9 @@ class ConversationsDialog(wx.Dialog):
         self.listbox.Bind(wx.EVT_LISTBOX, lambda _event: self._sync_buttons())
         self.listbox.Bind(wx.EVT_LISTBOX_DCLICK, self.on_open)
         self.open_button.Bind(wx.EVT_BUTTON, self.on_open)
+        self.rename_button.Bind(wx.EVT_BUTTON, self.on_rename)
+        self.pin_button.Bind(wx.EVT_BUTTON, self.on_pin)
+        self.listbox.Bind(wx.EVT_KEY_DOWN, self._on_key)
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
         self.clear_all_button.Bind(wx.EVT_BUTTON, self.on_clear_all)
         self.close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -140,6 +155,8 @@ class ConversationsDialog(wx.Dialog):
         things that separate two conversations opening with the same words.
         """
         parts = [" ".join(conversation.title.split()) or "Untitled"]
+        if conversation.pinned:
+            parts.insert(0, "Pinned")
         parts.append(_plural(conversation.message_count, "message"))
         if conversation.profile_name:
             parts.append(f"{conversation.profile_name} profile")
@@ -191,11 +208,79 @@ class ConversationsDialog(wx.Dialog):
     def _sync_buttons(self) -> None:
         has_one = self.selected() is not None
         self.open_button.Enable(has_one)
+        self.rename_button.Enable(has_one)
+        self.pin_button.Enable(has_one)
+        selected = self.selected()
+        self.pin_button.SetLabel("&Unpin" if selected and selected.pinned else "&Pin")
         self.delete_button.Enable(has_one)
         # Every conversation, filtered out or not: the filter only narrows the list.
         self.clear_all_button.Enable(bool(self.conversations))
 
     # ----- What the buttons do -----
+
+    def _on_destroy(self, event: wx.WindowDestroyEvent) -> None:
+        if event.GetEventObject() is self:
+            self._changes.close()
+        event.Skip()
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_F2:
+            self.on_rename(event)
+        elif event.GetKeyCode() == ord("P") and event.CmdDown():
+            self.on_pin(event)
+        elif event.GetKeyCode() == wx.WXK_DELETE:
+            self.on_delete(event)
+        else:
+            event.Skip()
+
+    def _change(
+        self, conversation: ConversationSummary, action: Callable[[], None], status: str
+    ) -> None:
+        def work():
+            action()
+            return self.db.list_conversations()
+
+        def done(result, error):
+            if not self:
+                return
+            self.listbox.Enable()
+            if error:
+                wx.MessageBox(error, "Could not update conversation", wx.OK | wx.ICON_ERROR, self)
+            else:
+                self.conversations = result
+                self._refresh(conversation.id)
+                if self._speak:
+                    self._speak(status)
+            self.listbox.SetFocus()
+
+        self.listbox.Disable()
+        self._changes.start(work, done)
+
+    def on_rename(self, event: wx.Event) -> None:
+        selected = self.selected()
+        if selected is None or not self.listbox.IsEnabled():
+            return
+        with wx.TextEntryDialog(
+            self, "Conversation name", "Rename conversation", selected.title
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            title = dialog.GetValue().strip()
+        if title and title != selected.title:
+            self._change(
+                selected, lambda: self.db.rename_conversation(selected.id, title), "Renamed."
+            )
+
+    def on_pin(self, event: wx.Event) -> None:
+        selected = self.selected()
+        if selected is None or not self.listbox.IsEnabled():
+            return
+        pinned = not selected.pinned
+        self._change(
+            selected,
+            lambda: self.db.pin_conversation(selected.id, pinned),
+            "Pinned." if pinned else "Unpinned.",
+        )
 
     def on_open(self, event: wx.CommandEvent) -> None:
         conversation = self.selected()

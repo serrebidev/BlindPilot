@@ -1,3 +1,13 @@
+# BlindPilot 0.76.0
+
+**Faster message review.** Long messages now give a preview of up to 1,024 characters. Press Enter to read the whole message and Escape to return. Left and Right switch message groups in both lists. Streaming skips repeated work on old messages and on the hidden Chat transcript.
+
+**Chat controls.** F2 renames and Ctrl+P pins a saved chat. Ctrl+Shift+F attaches files. You can also paste files or images and drop files onto the prompt. Alt+N focuses attachments and Delete removes the selection. Ctrl+Shift+C copies the latest reply. Ctrl+I reports chat information.
+
+**Response speech and context.** In the History context menu, choose live speech, speech on completion or silence. Optional automatic compaction after 100 entries uses the saved account and may cost credits. The original stays in Recent Conversations. Ctrl+K compacts manually.
+
+**Accounts.** Added built-in Groq, Mistral, xAI and Ollama Cloud accounts. Antigravity Session Status includes quota windows when the CLI reports them.
+
 # BlindPilot 0.75.1
 
 **Resuming after a usage limit.** BlindPilot recognizes more usage-limit errors. When your weekly allowance runs out but your five-hour allowance still has room, BlindPilot waits for the weekly reset.

@@ -204,6 +204,7 @@ from muse_backend import (
 from markdown_rows import (
     Row,
     _MD,
+    message_preview,
     _strip_noise,
     parse_response,
     spoken_text,
@@ -466,7 +467,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.75.1"
+APP_VERSION = "0.76.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2784,6 +2785,11 @@ def _flatten(text: str) -> str:
     return "".join(character.casefold() for character in text if character.isalnum())
 
 
+def _list_row(row: Row) -> Row:
+    label = message_preview(row.label)
+    return row if label is row.label else replace(row, label=label)
+
+
 def _one_line(label: str) -> str:
     """Fold a row's label onto one logical line, so `_row_starts` stays in
     step with the text even though rows now wrap to several visual lines.
@@ -2835,6 +2841,18 @@ def _last_block_start(text: str) -> int:
 
 _SYSTEM_ROWS = {"tool", "result", "error", "step", "notice"}
 _MESSAGE_ROWS = _SYSTEM_ROWS | {"you", "thinking"}
+_ANSWER_KINDS = {"prose", "heading", "list", "quote", "code"}
+_ROW_VIEWS = (
+    ("All", None),
+    ("Conversation", _ANSWER_KINDS | {"you", "peer"}),
+    ("Responses", _ANSWER_KINDS),
+    ("Yours", {"you"}),
+    ("Thinking", {"thinking"}),
+    ("Tools", {"tool", "result", "step"}),
+    ("Commands", {"tool"}),
+    ("Errors and notes", {"error", "notice"}),
+    ("Full history", None),
+)
 _ROW_JUMPS: dict[int, tuple[str, Callable[[Row], bool]]] = {
     ord("H"): ("message", lambda row: row.message_start or row.kind in _MESSAGE_ROWS),
     ord("2"): ("reply or thought", lambda row: row.message_start or row.kind == "thinking"),
@@ -8466,6 +8484,7 @@ class SessionPanel(wx.Panel):
         # one) while this tab is in an agent conversation.
         self.on_turn_answer: Optional[Callable[["SessionPanel", Optional[str]], None]] = None
         self._rows: List[Row] = []  # every row across every response, in order
+        self._row_view = 0
         self._displayed: List[Row] = []  # rows currently shown (after search)
         # Start offset of each displayed row's line in the text view, kept in
         # step with _displayed so a caret position can be mapped to a row.
@@ -8611,6 +8630,8 @@ class SessionPanel(wx.Panel):
             style=wx.TE_MULTILINE | wx.TE_PROCESS_ENTER | wx.TE_RICH2,
         )
         self.prompt.SetName("Prompt")
+        self.prompt.DragAcceptFiles(True)
+        self.prompt.Bind(wx.EVT_DROP_FILES, lambda event: self._add_attachments(event.GetFiles()))
         self.prompt.SetHint(
             "Type your prompt. Ctrl+Enter to send, Enter for newline, Ctrl+Up to enter "
             "responses; Tab returns here from responses."
@@ -11038,7 +11059,7 @@ class SessionPanel(wx.Panel):
                 # Make preceding streamed rows visible before a status or
                 # terminal event that logically follows them.
                 if rows_changed:
-                    self._refresh_list()
+                    self._refresh_list(append_only=True)
                     rows_changed = False
                 if name == "session":
                     self._on_session_started(str(args[0]))
@@ -11065,7 +11086,7 @@ class SessionPanel(wx.Panel):
             handled += 1
 
         if rows_changed:
-            self._refresh_list()
+            self._refresh_list(append_only=True)
 
         with self._worker_event_lock:
             pending = bool(self._worker_events)
@@ -13483,7 +13504,7 @@ class SessionPanel(wx.Panel):
             )
             if refresh:
                 self._refresh_list()
-            self._announce(f"{self.tab_title}: {text}")
+            self._announce(message_preview(f"{self.tab_title}: {text}", "More in Responses."))
             return
         if kind == "auto_route":
             SessionPanel._set_auto_route(self, text)
@@ -13615,13 +13636,19 @@ class SessionPanel(wx.Panel):
         if live is None or live[0] != n or live[1] != speaker:
             self._flush_live_answer()
             live = self._live_answer = [n, speaker, "", 0, 0]
+            self._next_block_check = 0
         if live[2] and not live[2].endswith("\n") and not text[:1].isspace():
             # A chunk that arrived trimmed. A line break keeps a list item or
             # heading that starts it a block of its own, and is otherwise just
             # a space inside the paragraph.
             live[2] += "\n"
         live[2] += text
-        self._add_live_answer_rows(final=False)
+        # A single open paragraph or fence can span thousands of chunks.
+        # Double the check interval for large blocks. Flush always parses the tail.
+        if len(live[2]) >= self._next_block_check:
+            self._add_live_answer_rows(final=False)
+            pending = len(live[2]) - live[3]
+            self._next_block_check = len(live[2]) + (pending if pending >= 2048 else 0)
 
     def _add_live_answer_rows(self, final: bool) -> None:
         """Add the blocks of the streamed answer that have finished.
@@ -13638,6 +13665,8 @@ class SessionPanel(wx.Panel):
             return
         n, speaker, text, offset, done = live
         split = len(text) - offset if final else _last_block_start(text[offset:])
+        if not split:
+            return
         prefix = text[offset : offset + split]
         if offset and prefix[:1].isspace():
             prefix = "<!-- -->\n\n" + prefix
@@ -13684,7 +13713,7 @@ class SessionPanel(wx.Panel):
         book = self.GetParent()
         if isinstance(book, wx.BookCtrlBase) and book.GetCurrentPage() is not self:
             return False
-        announce(text)
+        announce(message_preview(text, "More in Responses."))
         return True
 
     def _speak_response_if_enabled(self, text: str) -> None:
@@ -14019,7 +14048,7 @@ class SessionPanel(wx.Panel):
                         min(was_at, self.responses_text.GetLastPosition())
                     )
             else:
-                self.responses.ReplaceLast(row)
+                self.responses.ReplaceLast(_list_row(row))
             return
         # Anything said since the last update sits above it now; the old
         # status row is dropped at the end of the turn.
@@ -14032,12 +14061,11 @@ class SessionPanel(wx.Panel):
             self._rows = [row for row in self._rows if row.kind != "step"]
             self._refresh_list()
 
-    def _refresh_list(self) -> None:
+    def _refresh_list(self, *, append_only: bool = False) -> None:
         # Rebuilding a control loses the selection, and putting it back is
         # what speaks (a list selection or a caret move is what NVDA reads).
         # Output is only ever appended, so the usual case appends too, and
         # nothing speaks.
-        previous = [row.label for row in self._displayed]
         # `previous` records what the model last displayed, not what the
         # control shows. clear_conversation empties both lists while the
         # control still holds the old transcript, and apply_view_mode shows a
@@ -14047,22 +14075,44 @@ class SessionPanel(wx.Panel):
             shown = len(self._row_starts) if self.responses_text.GetLastPosition() else 0
         else:
             shown = self.responses.GetCount()
-        trustworthy = shown == len(previous)
-        keep = self._selected_row()
+        trustworthy = shown == len(self._displayed)
         term = self._search_term.lower()
-        labels: List[str] = []
-        self._displayed = []
+        view = getattr(self, "_row_view", 0)
+        name, kinds = _ROW_VIEWS[view]
+        filters = (term, SETTINGS.tool_detail, SETTINGS.text_view, view)
+        start = getattr(self, "_processed_rows", 0)
+        self._processed_rows = len(self._rows)
+        same_filters = getattr(self, "_row_filters", None) == filters
+        self._row_filters = filters
+        incremental = append_only and trustworthy and same_filters and start <= len(self._rows)
+        candidates = self._rows[start:] if incremental else self._rows
+        visible = []
         hidden = TOOL_DETAIL[SETTINGS.tool_detail][1]
-        for row in self._rows:
-            if not term and row.kind in hidden:
+        for row in candidates:
+            if kinds is not None and row.kind not in kinds:
+                continue
+            if name == "Commands" and not row.label.lower().startswith(
+                ("bash", "shell", "command", "run ", "powershell", "exec")
+            ):
                 continue
             if term:
                 payload, label = _search_key(row)
                 if term not in payload and term not in label:
                     continue
-            labels.append(row.label)
-            self._displayed.append(row)
+            elif not view and row.kind in hidden:
+                continue
+            visible.append(row)
 
+        if incremental:
+            if visible:
+                self._displayed.extend(visible)
+                self._append_rows(visible)
+            return
+
+        previous = [row.label for row in self._displayed]
+        keep = self._selected_row()
+        self._displayed = visible
+        labels = [row.label for row in visible]
         if trustworthy and labels[: len(previous)] == previous:
             added_rows = self._displayed[len(previous) :]
             if added_rows:
@@ -14077,14 +14127,14 @@ class SessionPanel(wx.Panel):
             self._row_starts = _starts_of(lines)
             self.responses_text.ChangeValue("\n".join(lines))
         else:
-            self.responses.Set(self._displayed)
+            self.responses.Set([_list_row(row) for row in self._displayed])
         if keep != wx.NOT_FOUND and labels:
             self._select_row(keep)
 
     def _append_rows(self, rows: List[Row]) -> None:
         """Add rows to the end, leaving the reader exactly where they are."""
         if not SETTINGS.text_view:
-            self.responses.AppendItems(rows)
+            self.responses.AppendItems([_list_row(row) for row in rows])
             return
         lines = [_one_line(row.label) for row in rows]
         last = self.responses_text.GetLastPosition()
@@ -14161,11 +14211,36 @@ class SessionPanel(wx.Panel):
                 return
         self._announce(f"'{getattr(self, '_find_term', '')}' not found")
 
+    def _switch_row_view(self, step: int) -> None:
+        selected = self._selected_row()
+        current = self._displayed[selected] if 0 <= selected < len(self._displayed) else None
+        self._row_view = (self._row_view + step) % len(_ROW_VIEWS)
+        self._refresh_list()
+        name = _ROW_VIEWS[self._row_view][0]
+        self.responses.SetName("Responses" if not self._row_view else f"Responses, {name}")
+        if self._displayed:
+            index = next((i for i, row in enumerate(self._displayed) if row is current), None)
+            if index is None:
+                number = current.response_number if current else self._response_count
+                index = next(
+                    (i for i, row in enumerate(self._displayed) if row.response_number >= number),
+                    len(self._displayed) - 1,
+                )
+            self._select_row(index)
+        self._announce(f"{name}, {len(self._displayed)} rows")
+
     def _on_list_key(self, event: wx.KeyEvent) -> None:
         """Row keys for both responses controls — the list box and the
         read-only edit field, where a line is a row."""
         key = event.GetKeyCode()
 
+        if (
+            key in (wx.WXK_LEFT, wx.WXK_RIGHT)
+            and not SETTINGS.text_view
+            and not event.GetModifiers()
+        ):
+            self._switch_row_view(1 if key == wx.WXK_RIGHT else -1)
+            return
         if key == wx.WXK_TAB and event.ShiftDown():
             self.focus_above_responses()
             return
@@ -14244,7 +14319,7 @@ class SessionPanel(wx.Panel):
                 row = self._displayed[index]
                 if matches(row):
                     self._focus_row(index)
-                    self._announce(row.label)
+                    self._announce(message_preview(row.label))
                     return
             self._announce(f"No {'previous' if backwards else 'next'} {name}")
             return
@@ -14275,6 +14350,8 @@ class SessionPanel(wx.Panel):
             return
         row = self._displayed[sel]
         title = row.label if row.kind != "header" else f"Response {row.response_number}"
+        if len(title) > 120:
+            title = title[:117] + "…"
         dlg = ReadView(self, row.payload, title, monospace=row.kind == "code")
         try:
             dlg.ShowModal()
@@ -17705,6 +17782,7 @@ class MainFrame(wx.Frame):
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("["), id_prev_tab),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("M"), id_cycle_mode),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("A"), id_attach),
+            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("F"), id_attach),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("0"), id_express),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_ESCAPE, id_stop),
@@ -19209,7 +19287,7 @@ class MainFrame(wx.Frame):
         self._menu_item(
             history_menu,
             "&Import Conversation…",
-            "Import a Basilisk (.bskc) or BlindPilot interchange (.json) conversation",
+            "Import a Basilisk (.bskc), VoLlama or BlindPilot interchange (.json) conversation",
             lambda: self._import_history_active(),
         )
         self._menu_item(
@@ -22081,6 +22159,9 @@ K: choose a link in this response.
 In Claude, Conversation, Find and Browse, Conversation Copies, Rewind Before Here can restore files, retry in a new tab, or both.
 Enter: read the row in full. Shift+Enter: read the response as a formatted page.
 Applications key: the row's actions.
+Left and Right in a list: switch message groups. Enter reads the full message.
+Ctrl+Shift+F: attach files. In Chat, Alt+N focuses attachments and Delete removes selected files.
+In Chat Recent Conversations, F2 renames and Ctrl+P pins or unpins.
 C: copy the row. Shift+C: copy the whole response. Ctrl+Shift+C: copy its last code block.
 Ctrl+F: search. F3, Shift+F3: next and previous match.
 Ctrl+R: latest response, then back through the earlier ones.

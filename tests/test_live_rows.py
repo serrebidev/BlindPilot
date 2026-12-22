@@ -607,7 +607,7 @@ def test_worker_activity_uses_bounded_gui_batches(monkeypatch):
     panel._on_activity = lambda kind, text, refresh=True: panel.processed.append(
         (kind, text, refresh)
     )
-    panel._refresh_list = lambda: setattr(panel, "refreshes", panel.refreshes + 1)
+    panel._refresh_list = lambda **kwargs: setattr(panel, "refreshes", panel.refreshes + 1)
     panel._drain_worker_events = lambda: app.SessionPanel._drain_worker_events(panel)
 
     total = app._WORKER_EVENT_BATCH_SIZE + 5

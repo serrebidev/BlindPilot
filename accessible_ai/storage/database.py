@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation_id);
+
 CREATE TABLE IF NOT EXISTS message_attachments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -98,6 +100,7 @@ class Database:
             "openrouter_json": "TEXT NOT NULL DEFAULT '{}'",
             "is_default": "INTEGER NOT NULL DEFAULT 0",
         },
+        "conversations": {"pinned": "INTEGER NOT NULL DEFAULT 0"},
         "accounts": {"is_default": "INTEGER NOT NULL DEFAULT 0"},
         # A pre-existing cached model has an unknown introduction date.  Zero
         # deliberately leaves it behind models first discovered after this
@@ -409,14 +412,14 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT c.id, c.title, c.updated_at, c.model,
+                SELECT c.id, c.title, c.updated_at, c.model, c.pinned,
                        p.name AS profile_name, a.name AS account_name,
                        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id)
                            AS message_count
                 FROM conversations c
                 LEFT JOIN profiles p ON p.id = c.profile_id
                 LEFT JOIN accounts a ON a.id = c.account_id
-                ORDER BY c.updated_at DESC, c.id DESC
+                ORDER BY c.pinned DESC, c.updated_at DESC, c.id DESC
                 LIMIT 500
                 """
             ).fetchall()
@@ -425,6 +428,7 @@ class Database:
                 id=int(row["id"]),
                 title=row["title"] or "",
                 updated_at=row["updated_at"] or "",
+                pinned=bool(row["pinned"]),
                 message_count=int(row["message_count"] or 0),
                 profile_name=row["profile_name"] or "",
                 account_name=row["account_name"] or "",
@@ -432,6 +436,20 @@ class Database:
             )
             for row in rows
         ]
+
+    def rename_conversation(self, conversation_id: int, title: str) -> None:
+        if not title.strip():
+            raise ValueError("Enter a conversation name.")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE conversations SET title = ? WHERE id = ?", (title.strip(), conversation_id)
+            )
+
+    def pin_conversation(self, conversation_id: int, pinned: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE conversations SET pinned = ? WHERE id = ?", (pinned, conversation_id)
+            )
 
     def get_conversation(self, conversation_id: int) -> Conversation | None:
         with self.connect() as conn:

@@ -9,6 +9,10 @@ from accessible_ai.models import (
     PROVIDER_CHATGPT,
     PROVIDER_CLAUDE,
     PROVIDER_COMMAND_CODE,
+    PROVIDER_GROQ,
+    PROVIDER_MISTRAL,
+    PROVIDER_XAI,
+    PROVIDER_OLLAMA_CLOUD,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
     PROVIDER_VENICE,
@@ -56,6 +60,10 @@ _BUILTIN_PROVIDERS: dict[str, tuple[str, str]] = {
     # Kimi is Moonshot's mainland China service.  It is a separate account with
     # a separate API key, which is why it is a separate provider here.
     PROVIDER_KIMI: ("https://api.moonshot.cn/v1", API_MODE_CHAT),
+    PROVIDER_GROQ: ("https://api.groq.com/openai/v1", API_MODE_CHAT),
+    PROVIDER_MISTRAL: ("https://api.mistral.ai/v1", API_MODE_CHAT),
+    PROVIDER_XAI: ("https://api.x.ai/v1", API_MODE_CHAT),
+    PROVIDER_OLLAMA_CLOUD: ("https://ollama.com/v1", API_MODE_CHAT),
     PROVIDER_DEEPSEEK: ("https://api.deepseek.com/v1", API_MODE_CHAT),
     # Demon Route: one prepaid key routing to open-weight models over an
     # OpenAI-compatible surface. Text only; it has no server-side tools.

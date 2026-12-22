@@ -98,6 +98,16 @@ _LANG_NAMES = {
 }
 
 
+PREVIEW_LIMIT = 1024
+
+
+def message_preview(text: str, hint: str = "Press Enter for full text.") -> str:
+    """Keep a single focus event from handing a whole document to speech."""
+    if len(text) <= PREVIEW_LIMIT:
+        return text
+    return f"{text[:PREVIEW_LIMIT].rstrip()}… {hint}"
+
+
 @dataclass
 class Row:
     """One navigable row in the conversation list.
@@ -553,7 +563,7 @@ class SentenceStreamer:
         # unless it opens with the whitespace a trailing stop was waiting
         # for. Scanning the whole unreleased tail on every other delta is
         # what made a long unpunctuated paragraph cost its square again.
-        opens_a_gap = delta[:1].isspace()
+        opens_a_gap = delta[0].isspace() and self._pending.endswith(tuple(_SENTENCE_MARKS))
         self._pending += delta
         if not opens_a_gap and not any(mark in delta for mark in _SENTENCE_MARKS):
             return

@@ -19,6 +19,10 @@ from accessible_ai.models import (
     PROVIDER_CHATGPT,
     PROVIDER_CLAUDE,
     PROVIDER_COMMAND_CODE,
+    PROVIDER_GROQ,
+    PROVIDER_MISTRAL,
+    PROVIDER_XAI,
+    PROVIDER_OLLAMA_CLOUD,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
     PROVIDER_VENICE,
@@ -85,6 +89,10 @@ PROVIDER_ORDER = [
     PROVIDER_Z_AI,
     PROVIDER_MOONSHOT,
     PROVIDER_KIMI,
+    PROVIDER_GROQ,
+    PROVIDER_MISTRAL,
+    PROVIDER_XAI,
+    PROVIDER_OLLAMA_CLOUD,
     PROVIDER_DEEPSEEK,
     PROVIDER_DEMON_ROUTE,
     PROVIDER_VENICE,
@@ -135,6 +143,10 @@ BUILTIN_PROVIDER_NOTES = {
         "Enter an account name and your Kimi API key. A Moonshot AI key from the international service will "
         "not work here, and a Kimi key will not work on a Moonshot AI account."
     ),
+    PROVIDER_GROQ: "Enter an account name and your Groq API key.",
+    PROVIDER_MISTRAL: "Enter an account name and your Mistral API key.",
+    PROVIDER_XAI: "Enter an account name and your xAI API key.",
+    PROVIDER_OLLAMA_CLOUD: "Enter an account name and your Ollama Cloud API key.",
     PROVIDER_DEEPSEEK: (
         "DeepSeek connection addresses are built in. Enter an account name and your DeepSeek API key. "
         "You do not need to enter or verify any URL."

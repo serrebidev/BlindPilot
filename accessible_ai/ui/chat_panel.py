@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import mimetypes
 import threading
@@ -9,6 +10,8 @@ from threading import Event
 from typing import Any, Callable, Sequence
 
 import wx
+
+from markdown_rows import PREVIEW_LIMIT, message_preview
 
 from accessible_ai import web_tools
 from accessible_ai.models import (
@@ -75,6 +78,43 @@ class _ActionState:
         pass
 
 
+def _read_attachments(paths: list[str], existing: set[str], remaining: int):
+    added = []
+    errors = []
+    for filename in paths:
+        path = Path(filename)
+        try:
+            resolved = str(path.resolve())
+            if resolved.casefold() in existing:
+                continue
+            if not path.is_file():
+                raise ValueError("Choose a regular file.")
+            with path.open("rb") as stream:
+                data = stream.read(remaining + 1)
+            if len(data) > remaining:
+                raise ValueError("Adding this file would exceed the 100 MB total attachment limit.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            errors.append(f"{path.name}: {exc}")
+            continue
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        added.append(
+            MessageAttachment(filename=path.name, mime_type=mime, data=data, source_path=resolved)
+        )
+        existing.add(resolved.casefold())
+        remaining -= len(data)
+    return added, errors
+
+
+_HISTORY_VIEWS = (
+    ("All", None),
+    ("Conversation", {"user", "assistant"}),
+    ("Responses", {"assistant"}),
+    ("Yours", {"user"}),
+    ("Thinking", {"thinking"}),
+    ("Errors and notes", {"status", "tool", "system"}),
+)
+
+
 class ChatPanel(wx.Panel):
     """AccessibleAI's provider chat experience embedded in BlindPilot."""
 
@@ -128,7 +168,14 @@ class ChatPanel(wx.Panel):
         self.assistant_announcement_timer: wx.CallLater | None = None
         self.pending_attachments: list[MessageAttachment] = []
         self.history_entries: list[Message] = []
+        self._history_view_index = 0
+        self._visible_indices: list[int] = []
         self.history_view = "list"
+        self._pending_transcript: list[str] = []
+        self._attachment_tasks = TaskSlot(wx.CallAfter)
+        self._loading_files = False
+        self._auto_compact = False
+        self._speech_mode = "Live"
         self.regenerating_message_id: int | None = None
         self.closing = False
         self._recovery_tasks = TaskSlot(wx.CallAfter)
@@ -168,6 +215,7 @@ class ChatPanel(wx.Panel):
         for drive in self._computer_sessions.values():
             drive.stop()
         self._recovery_tasks.close()
+        self._attachment_tasks.close()
         self._cancel_response_announcement_timer()
         self.assistant_announcement_buffer = ""
         if self.generation_cancel:
@@ -267,7 +315,7 @@ class ChatPanel(wx.Panel):
         # Not "S&top": the Chat menu has Alt+T, and a menu takes an access key
         # from a button rather than sharing it. G is free.
         self.stop_button = wx.Button(panel, label="Stop &generation")
-        self.new_button = wx.Button(panel, label="&New conversation")
+        self.new_button = wx.Button(panel, label="New con&versation")
         self.regenerate_button.Disable()
         self.stop_button.Disable()
         button_row.Add(self.send_button, 0, wx.RIGHT, pad)
@@ -292,6 +340,11 @@ class ChatPanel(wx.Panel):
         self.history_list.Bind(wx.EVT_SET_FOCUS, self.on_history_focus)
         self.history_list.Bind(wx.EVT_CONTEXT_MENU, self.on_history_context_menu)
         self.history_list.Bind(wx.EVT_KEY_DOWN, self.on_history_list_key_down)
+        self.history_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_read_history_item)
+        self.message_input.DragAcceptFiles(True)
+        self.message_input.Bind(
+            wx.EVT_DROP_FILES, lambda event: self._attach_paths(event.GetFiles())
+        )
 
     def _set_history_view(self, view: str) -> None:
         if view not in {"list", "text"}:
@@ -300,6 +353,9 @@ class ChatPanel(wx.Panel):
         new_control = self.history_list if view == "list" else self.transcript
         move_focus = old_control.HasFocus()
         self.history_view = view
+        if view == "text" and self._pending_transcript:
+            self._append_history_text("".join(self._pending_transcript))
+            self._pending_transcript.clear()
         self.history_list.Show(view == "list")
         self.transcript.Show(view == "text")
         self.history_list_view_item.Check(view == "list")
@@ -323,6 +379,11 @@ class ChatPanel(wx.Panel):
 
     def _history_list_label(self, entry: Message) -> str:
         label = self._history_role_label(entry.role)
+        if entry.role != "thinking" and len(entry.content) > PREVIEW_LIMIT:
+            preview = message_preview(entry.content)
+            return f"{label}: {' '.join(preview.split())}"
+        if entry.role == "thinking" and len(entry.content) > PREVIEW_LIMIT:
+            return f"{label}: Long message. Press Enter for full text."
         words = self._history_entry_copy_text(entry).split()
         if entry.role == "thinking":
             # The thinking runs longer than the answer it precedes, and this
@@ -337,7 +398,11 @@ class ChatPanel(wx.Panel):
         return f"{label}: {text}"
 
     def _replace_history_entries(self, entries: list[Message]) -> None:
-        previous_index = self.history_list.GetSelection()
+        selected = self._selected_history_entry()
+        previous_index = selected[0] if selected else wx.NOT_FOUND
+        self._history_view_index = 0
+        self.history_list.SetName("History")
+        self._visible_indices = list(range(len(entries)))
         previous_id = None
         if 0 <= previous_index < len(self.history_entries):
             previous_id = self.history_entries[previous_index].id
@@ -378,11 +443,15 @@ class ChatPanel(wx.Panel):
             self._history_placeholder = False
 
     def _append_history_entry(self, entry: Message) -> None:
-        self._drop_history_placeholder()
         self.history_entries.append(entry)
+        roles = _HISTORY_VIEWS[self._history_view_index][1]
+        if roles and entry.role not in roles:
+            return
+        self._drop_history_placeholder()
+        self._visible_indices.append(len(self.history_entries) - 1)
         self.history_list.Append(self._history_list_label(entry))
         if not self.history_list.HasFocus():
-            self.history_list.SetSelection(len(self.history_entries) - 1)
+            self.history_list.SetSelection(len(self._visible_indices) - 1)
 
     def _record_history_status(self, text: str) -> None:
         """Write a status line into History while a response is still coming."""
@@ -397,13 +466,23 @@ class ChatPanel(wx.Panel):
         response goes in front of it rather than on the end. Whatever was
         selected stays selected.
         """
-        self._drop_history_placeholder()
         index = len(self.history_entries)
         last = self.history_entries[-1] if self.history_entries else None
         if last is not None and last.role == "assistant" and last.id is None:
             index -= 1
-        selection = self.history_list.GetSelection()
+        selection = wx.NOT_FOUND if self._history_placeholder else self.history_list.GetSelection()
         self.history_entries.insert(index, entry)
+        # Only the pending assistant entry can follow the insertion point.
+        position = len(self._visible_indices)
+        if position and self._visible_indices[-1] == index:
+            self._visible_indices[-1] += 1
+            position -= 1
+        roles = _HISTORY_VIEWS[self._history_view_index][1]
+        if roles and entry.role not in roles:
+            return
+        self._drop_history_placeholder()
+        self._visible_indices.insert(position, index)
+        index = position
         self.history_list.Insert(self._history_list_label(entry), index)
         if selection != wx.NOT_FOUND:
             # An item inserted in front of the selected one moves it down a
@@ -415,8 +494,8 @@ class ChatPanel(wx.Panel):
 
     def _refresh_history_entry(self, entry: Message) -> None:
         """Redraw one entry's line after its content grew."""
-        for index, candidate in enumerate(self.history_entries):
-            if candidate is entry:
+        for index in range(len(self._visible_indices) - 1, -1, -1):
+            if self.history_entries[self._visible_indices[index]] is entry:
                 self.history_list.SetString(index, self._history_list_label(entry))
                 return
 
@@ -427,14 +506,46 @@ class ChatPanel(wx.Panel):
         entry = self.history_entries[index]
         if entry.role != "assistant" or entry.id is not None:
             return
+        previous_length = len(entry.content)
         entry.content = self.assistant_buffer
-        self.history_list.SetString(index, self._history_list_label(entry))
+        if previous_length > PREVIEW_LIMIT:
+            return
+        if self._visible_indices and self._visible_indices[-1] == index:
+            self.history_list.SetString(
+                len(self._visible_indices) - 1, self._history_list_label(entry)
+            )
 
     def _selected_history_entry(self) -> tuple[int, Message] | None:
         index = self.history_list.GetSelection()
-        if index == wx.NOT_FOUND or index >= len(self.history_entries):
+        if index == wx.NOT_FOUND or index >= len(self._visible_indices):
             return None
+        index = self._visible_indices[index]
         return index, self.history_entries[index]
+
+    def _switch_history_view(self, step: int) -> None:
+        selected = self._selected_history_entry()
+        anchor = selected[0] if selected else len(self.history_entries) - 1
+        self._history_view_index = (self._history_view_index + step) % len(_HISTORY_VIEWS)
+        name, roles = _HISTORY_VIEWS[self._history_view_index]
+        self._visible_indices = [
+            i for i, entry in enumerate(self.history_entries) if not roles or entry.role in roles
+        ]
+        self.history_list.SetName("History" if not self._history_view_index else f"History, {name}")
+        self.history_list.Set(
+            [self._history_list_label(self.history_entries[i]) for i in self._visible_indices]
+        )
+        self._history_placeholder = False
+        if self._visible_indices:
+            position = next(
+                (i for i, index in enumerate(self._visible_indices) if index >= anchor),
+                len(self._visible_indices) - 1,
+            )
+            self.history_list.SetSelection(position)
+        else:
+            self._show_history_placeholder()
+            if self.history_entries:
+                self.history_list.SetString(0, "No messages in this group.")
+        self._speak(f"{name}, {len(self._visible_indices)} messages")
 
     def on_history_context_menu(self, event: wx.ContextMenuEvent) -> None:
         position = event.GetPosition()
@@ -448,11 +559,22 @@ class ChatPanel(wx.Panel):
             return
 
         menu = wx.Menu()
+        read_item = menu.Append(wx.ID_ANY, "&Read full message…")
         copy_item = menu.Append(wx.ID_COPY, "&Copy")
         edit_item = menu.Append(wx.ID_EDIT, "&Edit...")
         branch_item = menu.Append(wx.ID_ANY, "&Branch from Here")
         retry_item = menu.Append(wx.ID_ANY, "&Retry from Here")
-        compact_item = menu.Append(wx.ID_ANY, "&Compact Conversation...")
+        compact_item = menu.Append(wx.ID_ANY, "&Compact Conversation...\tCtrl+K")
+        auto = menu.AppendCheckItem(
+            wx.ID_ANY, "Automatically compact this chat after 100 messages (uses API credits)"
+        )
+        auto.Check(self._auto_compact)
+        speech = wx.Menu()
+        for mode in ("Live", "On completion", "Off"):
+            item = speech.AppendRadioItem(wx.ID_ANY, mode)
+            item.Check(mode == self._speech_mode)
+            speech.Bind(wx.EVT_MENU, lambda _event, value=mode: self._set_speech_mode(value), item)
+        menu.AppendSubMenu(speech, "Response speech")
         computer_item = menu.Append(wx.ID_ANY, "&Computer Use...")
         _, entry = selected
         edit_item.Enable(entry.id is not None and entry.role != "status" and not self.generating)
@@ -465,10 +587,14 @@ class ChatPanel(wx.Panel):
             and self.current_conversation_id is not None
         )
         computer_item.Enable(not self.generating and self.current_conversation_id is not None)
+        menu.Bind(wx.EVT_MENU, self.on_read_history_item, read_item)
         menu.Bind(wx.EVT_MENU, self.on_copy_history_item, copy_item)
         menu.Bind(wx.EVT_MENU, self.on_edit_history_item, edit_item)
         menu.Bind(wx.EVT_MENU, self.on_branch_history_item, branch_item)
         menu.Bind(wx.EVT_MENU, self.on_retry_history_item, retry_item)
+        menu.Bind(
+            wx.EVT_MENU, lambda _event: setattr(self, "_auto_compact", auto.IsChecked()), auto
+        )
         menu.Bind(wx.EVT_MENU, self.on_compact_history_item, compact_item)
         menu.Bind(wx.EVT_MENU, self.on_computer_use_item, computer_item)
         try:
@@ -514,8 +640,7 @@ class ChatPanel(wx.Panel):
         source_id = self.current_conversation_id
         if self.generating or self._recovery_busy or source_id is None:
             return
-        messages = self.db.list_messages(source_id)
-        if len(messages) < 4:
+        if len(self.history_entries) < 4:
             self.SetStatusText("This conversation is too short to compact.")
             self._speak("This conversation is too short to compact.")
             return
@@ -526,6 +651,9 @@ class ChatPanel(wx.Panel):
         self._speak("Compacting this conversation. The original will stay unchanged.")
 
         def work():
+            messages = self.db.list_messages(source_id)
+            if len(messages) < 4:
+                raise ValueError("This conversation is too short to compact.")
             source = self.db.get_conversation(source_id)
             if source is None:
                 raise ValueError("The source conversation no longer exists.")
@@ -575,13 +703,22 @@ class ChatPanel(wx.Panel):
             self.send_button.Enable(not self.generating)
             if error:
                 text = f"Could not compact the conversation: {error}"
-            elif self.generating or self.current_conversation_id != source_id:
+            elif (
+                self.generating
+                or self.current_conversation_id != source_id
+                or self.message_input.GetValue()
+                or self.pending_attachments
+                or self._loading_files
+            ):
                 text = (
                     "Compacted copy saved in Recent Conversations. Your current draft is unchanged."
                 )
             else:
                 conversation, new_messages, models = result
+                auto, mode = self._auto_compact, self._speech_mode
                 self._show_conversation(conversation, profile, new_messages, models)
+                self._auto_compact = auto
+                self._set_speech_mode(mode)
                 text = "Compacted conversation ready. The original is unchanged."
             self.SetStatusText(text)
             self._speak(text)
@@ -670,7 +807,27 @@ class ChatPanel(wx.Panel):
 
         self._recovery_tasks.start(work, done)
 
+    def on_read_history_item(self, event: wx.Event) -> None:
+        from blindpilot_app import ReadView
+
+        selected = self._selected_history_entry()
+        if selected is None:
+            return
+        index, entry = selected
+        title = f"{self._history_role_label(entry.role)}, message {index + 1}"
+        with ReadView(
+            self, entry.content + self._attachment_display_lines(entry.attachments), title
+        ) as dialog:
+            dialog.ShowModal()
+        self.history_list.SetFocus()
+
     def on_history_list_key_down(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() in (wx.WXK_LEFT, wx.WXK_RIGHT) and not event.GetModifiers():
+            self._switch_history_view(1 if event.GetKeyCode() == wx.WXK_RIGHT else -1)
+            return
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self.on_read_history_item(event)
+            return
         if event.GetKeyCode() in (ord("C"), ord("c")) and event.ControlDown():
             self.on_copy_history_item(None)
             return
@@ -682,6 +839,9 @@ class ChatPanel(wx.Panel):
             self.SetStatusText("There is no history item to copy.")
             return
         _, entry = selected
+        self._copy_entry(entry)
+
+    def _copy_entry(self, entry: Message) -> None:
         data = wx.TextDataObject(self._history_entry_copy_text(entry))
         if not wx.TheClipboard.Open():
             self.SetStatusText("Could not open the clipboard.")
@@ -790,52 +950,83 @@ class ChatPanel(wx.Panel):
         finally:
             dialog.Destroy()
 
-        existing_paths = {
-            attachment.source_path.casefold() for attachment in self.pending_attachments
-        }
-        total_size = sum(len(attachment.data) for attachment in self.pending_attachments)
-        added = 0
-        errors: list[str] = []
-        for selected_path in selected_paths:
-            path = Path(selected_path)
-            resolved = str(path.resolve())
-            if resolved.casefold() in existing_paths:
-                continue
-            try:
-                size = path.stat().st_size
-                if total_size + size > MAX_TOTAL_ATTACHMENT_BYTES:
-                    errors.append(
-                        f"{path.name}: adding this file would exceed the 100 MB total attachment limit."
-                    )
-                    continue
-                data = path.read_bytes()
-            except OSError as exc:
-                errors.append(f"{path.name}: {exc}")
-                continue
-            mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            self.pending_attachments.append(
-                MessageAttachment(
-                    filename=path.name,
-                    mime_type=mime_type,
-                    data=data,
-                    source_path=resolved,
-                )
-            )
-            existing_paths.add(resolved.casefold())
-            total_size += len(data)
-            added += 1
+        self._attach_paths(selected_paths)
 
+    def _paste_attachment(self) -> bool:
+        if self.generating or self._loading_files or not wx.TheClipboard.Open():
+            return False
+        try:
+            files = wx.FileDataObject()
+            if wx.TheClipboard.IsSupported(
+                wx.DataFormat(wx.DF_FILENAME)
+            ) and wx.TheClipboard.GetData(files):
+                self._attach_paths(files.GetFilenames())
+                return True
+            bitmap = wx.BitmapDataObject()
+            if not wx.TheClipboard.IsSupported(
+                wx.DataFormat(wx.DF_BITMAP)
+            ) or not wx.TheClipboard.GetData(bitmap):
+                return False
+            image = bitmap.GetBitmap()
+        finally:
+            wx.TheClipboard.Close()
+        if not image.IsOk():
+            return False
+        output = io.BytesIO()
+        if not image.ConvertToImage().SaveFile(output, wx.BITMAP_TYPE_PNG):
+            self._speak("Could not attach the clipboard image.")
+            return True
+        if (
+            output.tell() + sum(len(a.data) for a in self.pending_attachments)
+            > MAX_TOTAL_ATTACHMENT_BYTES
+        ):
+            self._speak("This image would exceed the 100 MB attachment limit.")
+            return True
+        name = f"Clipboard-{len(self.pending_attachments) + 1}.png"
+        self.pending_attachments.append(
+            MessageAttachment(filename=name, mime_type="image/png", data=output.getvalue())
+        )
         self._refresh_attachment_list()
-        if self.pending_attachments:
-            self.attachment_list.SetSelection(len(self.pending_attachments) - 1)
-            self.on_attachment_selection(None)
-            self.attachment_list.SetFocus()
-        else:
-            self.add_files_button.SetFocus()
-        if added:
-            self.SetStatusText(f"Added {added} files; {len(self.pending_attachments)} attached.")
-        if errors:
-            wx.MessageBox("\n".join(errors), "Could Not Attach Files", wx.OK | wx.ICON_ERROR, self)
+        self._speak(f"Attached {name}.")
+        return True
+
+    def _attach_paths(self, paths: list[str]) -> None:
+        if self.generating or self._loading_files or not paths:
+            self._speak("Cannot attach files right now.")
+            return
+        existing = {a.source_path.casefold() for a in self.pending_attachments}
+        remaining = MAX_TOTAL_ATTACHMENT_BYTES - sum(len(a.data) for a in self.pending_attachments)
+        conversation = self.current_conversation_id
+        self._loading_files = True
+        draft = self.pending_attachments.copy()
+        self.add_files_button.Disable()
+
+        def done(result, error):
+            self._loading_files = False
+            self.add_files_button.Enable(not self.generating)
+            if (
+                error
+                or self.generating
+                or conversation != self.current_conversation_id
+                or draft != self.pending_attachments
+            ):
+                self._speak(error or "Conversation changed. Files were not attached.")
+                return
+            added, errors = result
+            self.pending_attachments.extend(added)
+            self._refresh_attachment_list()
+            if added:
+                self.attachment_list.SetSelection(len(self.pending_attachments) - 1)
+                self.on_attachment_selection(None)
+                text = f"Added {len(added)} files. {len(self.pending_attachments)} attached."
+                self.SetStatusText(text)
+                self._speak(text)
+            if errors:
+                wx.MessageBox(
+                    "\n".join(errors), "Could Not Attach Files", wx.OK | wx.ICON_ERROR, self
+                )
+
+        self._attachment_tasks.start(lambda: _read_attachments(paths, existing, remaining), done)
 
     def on_attachment_selection(self, event: wx.CommandEvent | None) -> None:
         self.remove_files_button.Enable(
@@ -1078,6 +1269,8 @@ class ChatPanel(wx.Panel):
         messages: list[Message],
         models: list[str],
     ) -> None:
+        self._auto_compact = False
+        self._set_speech_mode("Live")
         self.current_conversation_id = conversation.id
         self._set_tab_title(conversation.title)
         self.current_system_prompt = conversation.system_prompt_snapshot
@@ -1170,11 +1363,14 @@ class ChatPanel(wx.Panel):
                 self,
             )
             return
+        self._auto_compact = False
+        self._set_speech_mode("Live")
         self.current_conversation_id = None
         self._set_tab_title("")
         self.current_system_prompt = ""
         self.current_profile_id = None
         self.current_profile = None
+        self._pending_transcript.clear()
         self.transcript.Clear()
         self._replace_history_entries([])
         self.message_input.Clear()
@@ -1339,16 +1535,27 @@ class ChatPanel(wx.Panel):
         self.transcript.SetSelection(min(start, last_position), min(end, last_position))
 
     def _append_history_text(self, text: str) -> None:
+        if self.history_view == "list":
+            self._pending_transcript.append(text)
+            return
         selection = self._history_review_selection()
         self.transcript.AppendText(text)
         self._restore_history_review_selection(selection)
 
     def _replace_history_text(self, text: str) -> None:
+        self._pending_transcript.clear()
+        if self.history_view == "list":
+            self.transcript.Clear()
+            self._pending_transcript.append(text)
+            return
         selection = self._history_review_selection()
         self.transcript.SetValue(text)
         self._restore_history_review_selection(selection)
 
     def on_send(self, event: wx.CommandEvent | None) -> None:
+        if getattr(self, "_loading_files", False):
+            self._speak("Wait for attachments to finish loading.")
+            return
         if self._recovery_busy:
             self._speak("Wait for the conversation copy to finish before sending.")
             return
@@ -1397,7 +1604,7 @@ class ChatPanel(wx.Panel):
         self.db.add_message(user_message)
         settings = self._generation_settings(account, model)
 
-        if self.transcript.GetValue():
+        if self.history_entries:
             self._append_history_text("\r\n\r\n")
         self._append_history_text(
             f"You:\r\n{user_text}{self._attachment_display_lines(attachments)}\r\n\r\nAssistant:\r\n"
@@ -1566,7 +1773,7 @@ class ChatPanel(wx.Panel):
         if record:
             self._record_history_status(text)
         if not quiet and self._response_announcements_allowed():
-            self._speak(text)
+            self._speak(message_preview(text, "More in History."))
 
     def _append_assistant_text(self, text: str) -> None:
         if self.closing:
@@ -1606,9 +1813,11 @@ class ChatPanel(wx.Panel):
                 # Said once, when it starts. The words themselves are on the
                 # screen to be read; a running commentary on them is noise.
                 self._speak("Thinking")
+        previous_length = len(entry.content)
         entry.content = self.assistant_reasoning
         self._append_history_text(text)
-        self._refresh_history_entry(entry)
+        if previous_length <= PREVIEW_LIMIT:
+            self._refresh_history_entry(entry)
 
     def _append_assistant_sources(self, text: str) -> None:
         """Add the pages a searching answer cited, at the end of the answer.
@@ -1644,12 +1853,18 @@ class ChatPanel(wx.Panel):
         if timer is not None and timer.IsRunning():
             timer.Stop()
 
+    def _set_speech_mode(self, mode: str) -> None:
+        self._cancel_response_announcement_timer()
+        self.assistant_announcement_buffer = ""
+        self._speech_mode = mode
+
     def _queue_response_announcement(self, text: str) -> None:
-        if not self._response_announcements_allowed():
+        if self._speech_mode != "Live" or not self._response_announcements_allowed():
             self._cancel_response_announcement_timer()
             self.assistant_announcement_buffer = ""
             return
-        self.assistant_announcement_buffer += text
+        if len(self.assistant_announcement_buffer) <= PREVIEW_LIMIT:
+            self.assistant_announcement_buffer += text[: PREVIEW_LIMIT + 1]
         timer = self.assistant_announcement_timer
         if timer is None or not timer.IsRunning():
             self.assistant_announcement_timer = wx.CallLater(
@@ -1662,7 +1877,7 @@ class ChatPanel(wx.Panel):
         text = self.assistant_announcement_buffer.strip()
         self.assistant_announcement_buffer = ""
         if text and self._response_announcements_allowed():
-            self._speak(text)
+            self._speak(message_preview(text, "More in History."))
 
     def _generation_finished(self, error: Exception | None) -> None:
         if self.closing:
@@ -1687,10 +1902,14 @@ class ChatPanel(wx.Panel):
                 self.db.add_message(assistant_message)
                 if self.history_entries and self.history_entries[-1].id is None:
                     self.history_entries[-1] = assistant_message
-                    self.history_list.SetString(
-                        len(self.history_entries) - 1,
-                        self._history_list_label(assistant_message),
-                    )
+                    if (
+                        self._visible_indices
+                        and self._visible_indices[-1] == len(self.history_entries) - 1
+                    ):
+                        self.history_list.SetString(
+                            len(self._visible_indices) - 1,
+                            self._history_list_label(assistant_message),
+                        )
         self.generating = False
         self.generation_cancel = None
         self.regenerating_message_id = None
@@ -1725,6 +1944,16 @@ class ChatPanel(wx.Panel):
             self.SetStatusText("Response regenerated with a fresh, non-cached result.")
         else:
             self.SetStatusText("Response complete")
+        if not error and not was_cancelled:
+            if self._speech_mode == "On completion" and self._response_announcements_allowed():
+                self._speak(message_preview(self.assistant_buffer, "More in History."))
+            if (
+                self._auto_compact
+                and len(self.history_entries) >= 100
+                and not self.pending_attachments
+                and not self.message_input.GetValue()
+            ):
+                self.on_compact_history_item(None)
 
     def on_stop(self, event: wx.CommandEvent | None) -> None:
         if self.generation_cancel:
@@ -1735,6 +1964,52 @@ class ChatPanel(wx.Panel):
     def on_char_hook(self, event: wx.KeyEvent) -> None:
         key = event.GetKeyCode()
         modifiers = event.GetModifiers()
+        if modifiers == wx.MOD_CONTROL and key == ord("K"):
+            self.on_compact_history_item(None)
+            return
+        if modifiers == wx.MOD_CONTROL and key == ord("I"):
+            account = self.selected_account()
+            model = self.model_combo.GetStringSelection() or "No model"
+            name = account.name if account else "No account"
+            self._speak(
+                f"{name}. {model}. {len(self.history_entries)} messages. Response speech {self._speech_mode}."
+            )
+            return
+        if modifiers == wx.MOD_CONTROL | wx.MOD_SHIFT and key == ord("C"):
+            answer = next(
+                (
+                    entry
+                    for entry in reversed(self.history_entries)
+                    if entry.role == "assistant" and entry.content
+                ),
+                None,
+            )
+            if answer:
+                self._copy_entry(answer)
+            else:
+                self._speak("No response yet.")
+            return
+        if modifiers == wx.MOD_NONE and key == wx.WXK_DELETE and self.attachment_list.HasFocus():
+            if not self.generating:
+                self.on_remove_files(event)
+            return
+        if modifiers == wx.MOD_CONTROL and key == ord("V") and self.message_input.HasFocus():
+            if self._paste_attachment():
+                return
+        if modifiers == wx.MOD_CONTROL | wx.MOD_SHIFT and key == ord("F"):
+            if not self.generating:
+                self.on_add_files(event)
+            return
+        if modifiers == wx.MOD_ALT and key in (ord("M"), ord("W"), ord("N")):
+            if key == ord("W"):
+                self.message_input.SetFocus()
+            elif key == ord("M"):
+                (self.history_list if self.history_view == "list" else self.transcript).SetFocus()
+            elif self.pending_attachments:
+                self.attachment_list.SetFocus()
+            else:
+                self._speak("No attachments.")
+            return
         if key == wx.WXK_F6 and modifiers == wx.MOD_NONE:
             self._cycle_focus()
             return

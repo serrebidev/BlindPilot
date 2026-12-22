@@ -298,7 +298,16 @@ Press Stop during the check to cancel. To turn switching off, clear **Switch to 
 - **GitHub Copilot CLI:** sign in with `copilot login`, which shows a code to type at github.com/login/device; a GitHub CLI (gh) sign-in or a `GH_TOKEN` works too. Your GitHub account needs a Copilot plan that allows Copilot CLI (Copilot Free is enough); without one, Copilot refuses every message with "Access denied by policy settings", and BlindPilot says where to check. Messages sent while it works are queued. In Auto, Copilot's own assisted approval judges each risky step. Its past conversations are in Recent Conversations, and custom agents you add under What Agents Know are saved as `.agent.md` files it reads. It doesn't shrink conversations.
 - **Codex in Auto:** steps that need to leave the sandbox go to Codex's automatic approval review instead of failing or asking you. Each decision is announced, with its risk level and reason.
 
+## Reading long messages
+
+Left and Right switch message groups in the Agent and Chat lists. Return to All for the usual view. Full history in Agent includes hidden tool rows. Long rows and automatic announcements preview the first 1,024 characters. Enter opens a complete message. Escape returns to the list. Copy and search still use the original text.
+
 ## Chat mode
+
+In Chat, Alt+M focuses History and Alt+W focuses the message box. Ctrl+Shift+C copies the last reply. Ctrl+I reports the selected account, model, history count and speech mode. Ctrl+K compacts a saved chat. The History context menu lets you choose live, completion-only or silent response speech and opt into compaction after 100 entries. These choices apply to the current open chat. Compaction sends history to the saved account for summarization and can cost credits. The original stays in Recent Conversations.
+
+Ctrl+Shift+F attaches files. You can also drop files on the prompt or paste files or an image. Alt+N focuses Chat attachments. Delete removes selected files. In Chat Recent Conversations, F2 renames a chat and Ctrl+P pins or unpins it. Pinned chats appear first.
+
 
 Chat mode has tabs like Agent mode. Ctrl+T opens a new chat in its own tab, Ctrl+W closes it, Ctrl+Tab and Ctrl+Shift+Tab move between chats, and Ctrl+1 to Ctrl+9 jump to one. Each tab is named after its conversation. The tab strip (Chat tabs) sits above the chat, and switching to Agent mode puts the session tabs back.
 
@@ -320,7 +329,7 @@ Chat requests retry transient connection or service failures at most twice, with
 
 Chat talks to an AI service directly. No agent, and it can't touch your files.
 
-Set the Mode box to Chat, add an account and key under Chat, Accounts, then Chat, Refresh models, and pick one. Supported providers are OpenRouter, OpenAI, ChatGPT plan (sign in with your ChatGPT account instead of an API key), Claude, Gemini, Z.AI, Moonshot AI, Kimi, DeepSeek, Demon Route, Venice AI, Command Code, OpenCode Go, Ollama (local), and any OpenAI-compatible endpoint. Keys are kept in your system's password store, not a text file.
+Set the Mode box to Chat, add an account and key under Chat, Accounts, then Chat, Refresh models, and pick one. Supported providers are OpenRouter, OpenAI, ChatGPT plan (sign in with your ChatGPT account instead of an API key), Claude, Gemini, Z.AI, Moonshot AI, Kimi, DeepSeek, Groq, Mistral, xAI, Ollama Cloud, Demon Route, Venice AI, Command Code, OpenCode Go, Ollama (local), and any OpenAI-compatible endpoint. Keys are kept in your system's password store, not a text file.
 
 Profiles hold a system prompt, a default account and model, temperature, token limit, and whether to stream. You can attach pictures, PDFs, and text files. OpenRouter accounts also get web search, image generation and its other server tools, plus thinking controls. Those tools run on OpenRouter's servers, not your computer.
 
