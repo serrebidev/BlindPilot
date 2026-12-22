@@ -1,4 +1,4 @@
-# BlindPilot 0.78.0
+# BlindPilot 0.78.1
 
 **Brynify remote sessions.** The Brynify menu connects your computers: sign in, register this computer, and turn on Listen for requests, and your other signed-in computers (and the Android app, Menu, Remote conversations) can watch its conversations answer, send messages, stop responses, and answer questions and permission prompts. Sharing as View is watch-only. Open remote conversation drives another computer's BlindPilot from a window here, prompts included.
 

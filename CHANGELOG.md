@@ -2,7 +2,7 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.78.0 - 2026-12-22
+## v0.78.1 - 2026-12-22
 
 Brynify remote sessions: sign in, register this computer, listen, and drive its conversations from other computers and the Android app (watch, send, stop, answer prompts; View sharing is watch-only). System Speech gains 32-bit SAPI voices on Windows through a helper process and Prism voices on all platforms.
 
