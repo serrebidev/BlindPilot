@@ -39,6 +39,10 @@ datas = [
     # frozen, so it ships beside the sounds rather than only inside the EXE.
     ("packaging/BlindPilot.ico", "packaging"),
 ]
+# Prism's license texts (MPL-2.0 and its bundled libraries), copied beside
+# the library by tools/prism/build-*. One datas entry, every platform.
+if (spec_dir / "packaging" / "prism-licenses").is_dir():
+    datas.append(("packaging/prism-licenses", "prism-licenses"))
 # Imported only when a response is opened as a formatted page.
 hiddenimports = ["wx.html2"]
 binaries = []
@@ -63,6 +67,16 @@ if sys.platform == "win32":
     datas += _pywinauto_datas
     binaries += _pywinauto_binaries
     hiddenimports += _pywinauto_hidden
+    # The 32-bit SAPI helper (tools/sapi32/build.ps1 builds it into
+    # packaging/ before PyInstaller runs). Optional so a source build
+    # without MSVC still packages; without it the 32-bit voices simply do
+    # not appear in the speech picker.
+    _sapi32_helper = spec_dir / "packaging" / "BlindPilotSapi32.exe"
+    if _sapi32_helper.is_file():
+        binaries.append((str(_sapi32_helper), "."))
+    _prism_lib = spec_dir / "packaging" / "prism.dll"
+    if _prism_lib.is_file():
+        binaries.append((str(_prism_lib), "."))
     app_icon = str(spec_dir / "packaging" / "BlindPilot.ico")
 
     # Explorer's Properties tab and the SmartScreen prompt read the version
@@ -134,6 +148,9 @@ else:
 if sys.platform == "darwin":
     # Voice input and global shortcuts import these inside functions.
     hiddenimports += ["Speech", "AVFoundation", "Foundation", "AppKit"]
+    _prism_lib = spec_dir / "packaging" / "libprism.dylib"
+    if _prism_lib.is_file():
+        binaries.append((str(_prism_lib), "."))
 elif sys.platform.startswith("linux"):
     # Voice input's speech engine ships native libraries beside its module,
     # and the desktop portals talk D-Bus through jeepney; both load lazily.
@@ -143,6 +160,9 @@ elif sys.platform.startswith("linux"):
         binaries += _binaries
         hiddenimports += _hidden
     hiddenimports += ["portal", "numpy"]
+    _prism_lib = spec_dir / "packaging" / "libprism.so"
+    if _prism_lib.is_file():
+        binaries.append((str(_prism_lib), "."))
 
 # An arm64 bundle: Apple Silicon only (Brandon's call, 2026-11-07 — the
 # universal2 build cannot collect wcwidth's single-arch C extension, which

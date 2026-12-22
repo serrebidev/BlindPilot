@@ -166,6 +166,11 @@ def test_system_speech_on_linux_goes_through_speech_dispatcher(monkeypatch):
     monkeypatch.setattr(system_speech.sys, "platform", "linux")
     client = FakeSpeechdClient()
     monkeypatch.setattr(system_speech, "SpeechdOutput", lambda: SpeechdOutput(client))
+    # The layered Linux output also layers Prism and (on a Windows dev
+    # box) finds the 32-bit helper; keep both out of this test.
+    monkeypatch.setattr(system_speech, "sapi32_helper_path", lambda: None)
+    prim = pytest.importorskip("prism_speech", reason="prism_speech not importable")
+    monkeypatch.setattr(prim, "prism_library_path", lambda: None)
     speech = SystemSpeech()
     assert "Alan (rhvoice, en-GB)" in speech.voices()
     speech.speak("Hello.", threading.Event())

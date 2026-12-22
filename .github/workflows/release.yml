@@ -113,6 +113,24 @@ jobs:
         shell: bash
         run: python tools/write_build_info.py
 
+      - name: Build 32-bit SAPI helper
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: ./tools/sapi32/build.ps1
+
+      - name: Build Prism speech library
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: ./tools/prism/build-win.ps1
+
+      - name: Build Prism speech library (macOS)
+        if: matrix.kind == 'macos'
+        run: ./tools/prism/build-unix.sh
+
+      - name: Build Prism speech library (Linux)
+        if: matrix.kind == 'linux'
+        run: ./tools/prism/build-unix.sh
+
       - name: Build Windows application
         if: matrix.kind == 'windows'
         shell: pwsh
