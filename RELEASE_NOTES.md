@@ -1,3 +1,7 @@
+# BlindPilot 0.78.7
+
+**muse.ai answers land when they are ready.** A muse.ai turn now ends the moment its reply is complete, so the response appears in the list and the tab stops showing muse.ai as responding right away. The turn used to stay open until the whole chat went quiet, which could leave a finished answer out of the list for as long as the agent kept posting follow-up work. Anything muse.ai posts after its answer is still followed while the window is open.
+
 # BlindPilot 0.78.6
 
 **muse.ai.** Setting up muse.ai from the wizard now finishes the job on Windows and Linux. Installing muse-cli also installs the reader it uses to copy your sign-in out of Chrome, which used to be a manual Node.js step that left the sign-in failing in its terminal. The sign-in page now spells out what your browser needs first: in Chrome, sign in to muse.ai, turn on remote debugging at chrome://inspect/#remote-debugging, and leave the muse.ai tab in front; in Firefox there is nothing extra to set up. The sign-in terminal also stays open when the copy finishes, so you can read what it did, and run the command again in that same window if it asks for something first.

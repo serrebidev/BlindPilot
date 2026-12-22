@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.7 - 2026-12-22
+
+A muse.ai turn now ends the moment its reply is complete. The turn used to stay open until the whole chat had gone quiet, so a finished reply could sit out of the responses list with the tab still showing muse.ai as responding while the agent carried on with follow-up work. Anything muse.ai posts after its answer is still followed, by the window's idle watch.
+
 ## v0.78.6 - 2026-12-22
 
 muse.ai setup now completes the Chrome sign-in path (Maria's report): installing muse-cli also installs agent-browser, the reader muse-cli copies a Chrome sign-in through on Windows and Linux, through the portable Node and managed npm prefix the npm backends use. The setup wizard's muse.ai sign-in page gives the steps each browser actually needs, including Chrome's remote-debugging switch, and the muse.ai sign-in terminal stays open so its result can be read and the command run again in the same window.
