@@ -64,6 +64,47 @@ def test_one_answer_gets_radio_buttons_and_several_gets_a_checked_list(frame):
         dlg.Destroy()
 
 
+def test_remote_answers_fill_the_same_pickers(frame):
+    dlg = _dialog(frame)
+    try:
+        assert dlg.apply_remote_answers([["Spaces"], ["Docs", "Tests"]])
+        assert dlg.answers() == [["Spaces"], ["Tests", "Docs"]]
+    finally:
+        dlg.Destroy()
+
+
+def test_remote_typed_answer_selects_other_and_fills_the_box(frame):
+    dlg = _dialog(frame)
+    try:
+        assert dlg.apply_remote_answers([["Two spaces"], ["Tests"]])
+        assert dlg.answers() == [["Two spaces"], ["Tests"]]
+    finally:
+        dlg.Destroy()
+
+
+def test_remote_answers_reject_wrong_shapes(frame):
+    dlg = _dialog(frame)
+    try:
+        assert not dlg.apply_remote_answers([["Tabs"]])
+        assert not dlg.apply_remote_answers([["Tabs", "Spaces"], ["Tests"]])
+        strict = _dialog(
+            frame,
+            (
+                Question(
+                    question="Strict?",
+                    options=(QuestionOption("Only"),),
+                    allow_custom=False,
+                ),
+            ),
+        )
+        try:
+            assert not strict.apply_remote_answers([["Something else"]])
+        finally:
+            strict.Destroy()
+    finally:
+        dlg.Destroy()
+
+
 def test_answers_come_back_as_the_backends_own_labels(frame):
     dlg = _dialog(frame)
     try:

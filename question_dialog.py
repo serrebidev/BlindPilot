@@ -370,3 +370,57 @@ class QuestionDialog(wx.Dialog):
     def answers(self) -> list[list[str]]:
         """One list of answers per question, in the order they were asked."""
         return [self._chosen(index) for index in range(len(self._questions))]
+
+    def apply_remote_answers(self, groups: Sequence[Sequence[str]]) -> bool:
+        """Fill the dialog from answers chosen on another computer.
+
+        ``groups`` is what a remote controller sends: one list per
+        question, of option labels, plus typed text for an answer that is
+        not one of the options. Matching is by label, like answers()
+        reports them. Returns False, leaving the dialog untouched in the
+        failing question, when a group count differs, a label matches no
+        option and typed answers are not allowed, or a single-answer
+        question is handed more than one pick.
+        """
+        if len(groups) != len(self._questions):
+            return False
+        for index, question in enumerate(self._questions):
+            picked: list[int] = []
+            typed: list[str] = []
+            for answer in groups[index]:
+                match = next(
+                    (
+                        position
+                        for position, option in enumerate(question.options)
+                        if option.label == answer
+                    ),
+                    None,
+                )
+                if match is not None:
+                    picked.append(match)
+                elif question.allow_custom or not question.options:
+                    typed.append(answer)
+                else:
+                    return False
+            if question.options and not question.multi_select and len(picked) + bool(typed) > 1:
+                return False
+            picker = self._pickers[index]
+            if isinstance(picker, wx.CheckListBox):
+                for position in range(picker.GetCount()):
+                    picker.Check(position, position in picked)
+                if typed and question.allow_custom:
+                    picker.Check(len(question.options), True)
+            elif isinstance(picker, wx.RadioBox):
+                if picked:
+                    picker.SetSelection(picked[0])
+                elif typed and question.allow_custom:
+                    picker.SetSelection(len(question.options))
+            if typed:
+                self._texts[index].SetValue("; ".join(typed))
+        for index in range(len(self._questions)):
+            wanted = self._wants_custom(index)
+            self._labels[index].Show(wanted)
+            self._texts[index].Show(wanted)
+        self.Layout()
+        self._scroll.FitInside()
+        return True

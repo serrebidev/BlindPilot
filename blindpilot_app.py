@@ -468,7 +468,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.77.0"
+APP_VERSION = "0.78.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -8485,7 +8485,7 @@ class SessionPanel(wx.Panel):
         # one) while this tab is in an agent conversation.
         self.on_turn_answer: Optional[Callable[["SessionPanel", Optional[str]], None]] = None
         self._rows: List[Row] = []  # every row across every response, in order
-        self._row_view = 0
+        self._row_view: int = 0
         self._displayed: List[Row] = []  # rows currently shown (after search)
         # Start offset of each displayed row's line in the text view, kept in
         # step with _displayed so a caret position can be mapped to a row.
@@ -8514,6 +8514,12 @@ class SessionPanel(wx.Panel):
         # the run can close it: the worker thread is blocked on the answer, and
         # the thread that would stop it is the one the dialog is running on.
         self._question_dialog: Optional["QuestionDialog"] = None
+        # The same dialog, from the Brynify host's side: what it asked, and
+        # the permission dialog while that is up, so a controller on another
+        # computer can be shown the prompt and can answer it here.
+        self._remote_questions: Sequence[Question] = ()
+        self._permission_dialog: Optional["PermissionDialog"] = None
+        self._remote_permission: Optional[dict] = None
         # Which conversation the tab's held Claude process belongs to. Bumped
         # whenever those processes are let go, so a wake-up queued before that
         # cannot open a late turn on whatever the tab holds now.
@@ -8746,7 +8752,7 @@ class SessionPanel(wx.Panel):
         was_on = self._selected_row()
         had_focus = self._responses_ctrl().HasFocus()
         text_mode = SETTINGS.text_view
-        if text_mode and getattr(self, "_row_view", 0):
+        if text_mode and getattr(self, "_row_view", False):
             self._row_view = 0
             self.responses.SetName("Responses")
         sizer = self.GetSizer()
@@ -10844,10 +10850,21 @@ class SessionPanel(wx.Panel):
             if not (isinstance(row, dict) and row.get("type") == "codexAlways")
         ]
         dlg = PermissionDialog(self, backend, tool, payload, bool(suggestions), always)
+        self._permission_dialog = dlg
+        self._remote_permission = {
+            "tool": tool,
+            "backend": backend,
+            "text": _permission_text(tool, payload),
+            "plan": plan,
+            "offer_session": bool(suggestions),
+            "always": always,
+        }
         try:
             choice = dlg.ShowModal()
             reason = dlg.reason()
         finally:
+            self._permission_dialog = None
+            self._remote_permission = None
             dlg.Destroy()
             if self._worker is not None:
                 self._earcons.start_progress()
@@ -10924,6 +10941,7 @@ class SessionPanel(wx.Panel):
             self, backend_label(backend), questions, announce=announce, ended_turn=ended_turn
         )
         self._question_dialog = dlg
+        self._remote_questions = questions
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 if ended_turn:
@@ -10948,6 +10966,7 @@ class SessionPanel(wx.Panel):
                 )
         finally:
             self._question_dialog = None
+            self._remote_questions = ()
             dlg.Destroy()
             if self._worker is not None:
                 self._earcons.start_progress()
@@ -13182,6 +13201,39 @@ class SessionPanel(wx.Panel):
         self.prompt.SetValue(text)
         self._announce("Compacting the conversation")
         self._on_send(worker_extra=extra)
+
+    def truncate_turns(self, keep: int) -> None:
+        """Drop every turn after the first ``keep``, rebuilding the rows.
+
+        Rows are rebuilt the way restore_history builds them, so what is
+        left reads exactly like a conversation that only ever had those
+        turns. The backend's own session still knows the dropped turns;
+        this is the local transcript the next message continues from.
+        """
+        kept = self._turns[:keep]
+        self._turns = kept
+        self._rows = []
+        self._displayed = []
+        self._search_term = ""
+        self._response_count = 0
+        self._stream_response = None
+        self._streamed_assistant = ""
+        self._processed_rows = 0
+        self._row_filters: tuple[str, str, bool, int] | None = None
+        for turn in kept:
+            self._response_count += 1
+            number = self._response_count
+            if turn.prompt.strip():
+                self._rows.append(
+                    Row(
+                        kind="you",
+                        label=f"You: {' '.join(turn.prompt.split())}",
+                        payload=turn.prompt,
+                        response_number=number,
+                    )
+                )
+            self._rows.extend(parse_response(turn.response, number))
+        self._refresh_list()
 
     def restore_history(self, entry: HistoryEntry, turns: List[HistoryTurn]) -> None:
         """Put a past conversation back in this tab, ready to be continued.
@@ -17298,6 +17350,9 @@ class MainFrame(wx.Frame):
 
         menubar.Append(self._build_model_menu(), "&Model")
         menubar.Append(self._build_projects_menu(), "&Projects")
+        # Brynify, not Remote: every letter of "Remote" belongs to a menu or
+        # a chat button (test_chat_startup_focus pins buttons off menu keys).
+        menubar.Append(self._build_remote_menu(), "&Brynify")
 
         # ----- Options: how much of a run is narrated -----
         options_menu = wx.Menu()
@@ -17824,6 +17879,13 @@ class MainFrame(wx.Frame):
 
         self._system_speech = SystemSpeech()
         self._apply_sound_pack_and_overrides()
+        # Resume Brynify listening when it was left on. Creating the service
+        # here also settles the Listen item's check state for the menu.
+        self._brynify_service_obj = None
+        _brynify = self._brynify()
+        if _brynify.settings().get("listen"):
+            self._brynify_listen_item.Check(True)
+            _brynify.maybe_start_host()
 
     def _apply_sound_pack_and_overrides(self) -> None:
         """Sound pack + per-cue files from config; called at startup and edits."""
@@ -18966,6 +19028,64 @@ class MainFrame(wx.Frame):
             lambda: claude_mcp.show(self),
         )
         return menu
+
+    # ----- Brynify remote sessions -----
+
+    def _brynify(self):
+        """The Brynify remote service for this window, created on first use."""
+        service = getattr(self, "_brynify_service_obj", None)
+        if service is None:
+            from brynify_gui import BrynifyService
+
+            def load_brynify() -> dict:
+                return dict(_load_config().get("brynify") or {})
+
+            def save_brynify(section: dict) -> bool:
+                cfg = _load_config()
+                cfg["brynify"] = section
+                return _save_config(cfg)
+
+            service = BrynifyService(self, load_brynify, save_brynify, announce, APP_VERSION)
+            self._brynify_service_obj = service
+        return service
+
+    def _build_remote_menu(self) -> wx.Menu:
+        menu = wx.Menu()
+        self._menu_item(
+            menu,
+            "&Sign in to Brynify…",
+            "Sign in so your other computers can drive this one's conversations",
+            lambda: self._brynify().show_sign_in(),
+        )
+        self._menu_item(
+            menu,
+            "&Devices and sharing…",
+            "Register this computer and share it with a Brynify username",
+            lambda: self._brynify().show_devices(),
+        )
+        self._brynify_listen_item = menu.AppendCheckItem(
+            wx.ID_ANY,
+            "&Listen for requests",
+            "Answer Brynify requests from your other computers",
+        )
+        self.Bind(
+            wx.EVT_MENU,
+            _gui_work("Brynify listen", lambda _e: self._toggle_brynify_listen()),
+            self._brynify_listen_item,
+        )
+        self._menu_item(
+            menu,
+            "&Open remote conversation…",
+            "Drive a conversation on another of your computers",
+            lambda: self._brynify().open_remote_window(),
+        )
+        return menu
+
+    def _toggle_brynify_listen(self) -> None:
+        service = self._brynify()
+        message = service.stop_host() if service.listening() else service.start_host()
+        self._brynify_listen_item.Check(service.listening())
+        announce(message)
 
     def _pick_project(self, *, create: bool = False, reveal: bool = False) -> None:
         root = self._projects_folder or self._set_projects_folder()
@@ -21985,6 +22105,9 @@ class MainFrame(wx.Frame):
             return
         project_launcher.shutdown(self)
         voice_assistant.shutdown(self)
+        _brynify = getattr(self, "_brynify_service_obj", None)
+        if _brynify is not None:
+            _brynify.stop_host_quietly()
         self._agent_files_serial = getattr(self, "_agent_files_serial", 0) + 1
         self._desktop_shortcut_serial = getattr(self, "_desktop_shortcut_serial", 0) + 1
         timer = getattr(self, "_links_timer", None)

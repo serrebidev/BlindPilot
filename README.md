@@ -231,6 +231,10 @@ Other Machines (Ctrl+Shift+U) reaches your Claude Code sessions on other compute
 
 Copy Session Link copies a Markdown link that reopens this conversation in BlindPilot, to paste into a note or another session. With the installer's copy on Windows, opening the link brings BlindPilot forward, starting it if it isn't running, and reopens the conversation in a tab. A link only ever reopens a conversation: it never sends anything.
 
+### Brynify remote sessions
+
+The Brynify menu drives this computer's conversations from your other computers, and theirs from here. Sign in with a Brynify account (account.brynify.me/register), register this computer under Devices and sharing, and turn on Listen for requests: your other signed-in computers then see the open tabs, can watch a conversation answer, send messages, stop it, and answer its questions and permission prompts from there. Sharing this computer as View lets someone only watch; as Control they can also act. Open remote conversation drives a conversation on another computer from a window here, and the Android app drives it from Menu, Remote conversations. Nothing is sent anywhere until you sign in, register, and listen.
+
 ### Saved Prompts
 
 Prompt History, under Conversation, Find and Browse, lets you search messages you sent in the current conversation. Select a prompt and press Enter to insert it at the cursor. Mention a File in the same menu inserts a path from the working folder. You can also type `/mention` or `@` by itself and press Enter to open the file picker. Both features work with every Agent backend.
@@ -244,6 +248,8 @@ New starts from whatever's already in the prompt box, so to save what you just t
 Follow everything, the default, speaks every step the agent takes. Keep up speaks only your message, the answer, and BlindPilot's own notices, like why a task is waiting or how it ended. The steps still show up in the list; they just aren't spoken.
 
 Switch to Keep up when an agent runs a pile of steps at once and your screen reader falls behind. BlindPilot can't shorten your screen reader's speech queue, so this is how you keep up.
+
+The System Speech voice list (under Options) includes the platform voices plus, when they ship with the build, the 32-bit SAPI voices on Windows (marked 32-bit SAPI, spoken by a small helper process) and Prism voices on every platform (marked Prism: the backend, spoken through whichever screen reader or synthesizer is running, VoiceOver included on macOS).
 
 ### Questions and permissions
 

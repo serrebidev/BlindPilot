@@ -1,3 +1,9 @@
+# BlindPilot 0.78.0
+
+**Brynify remote sessions.** The Brynify menu connects your computers: sign in, register this computer, and turn on Listen for requests, and your other signed-in computers (and the Android app, Menu, Remote conversations) can watch its conversations answer, send messages, stop responses, and answer questions and permission prompts. Sharing as View is watch-only. Open remote conversation drives another computer's BlindPilot from a window here, prompts included.
+
+**More system voices.** The System Speech list now includes the 32-bit SAPI voices on Windows (marked 32-bit SAPI), spoken through a small helper process, and Prism voices on every platform (marked Prism: the backend), spoken through whichever screen reader or synthesizer is running. On macOS that gives System Speech a voice where there was none. Voices you already picked keep working.
+
 # BlindPilot 0.77.0
 
 **Antigravity over ACP.** Antigravity turns now run over the Agent Client Protocol instead of print mode, so permission questions arrive while the turn is running. Bypass mode allows for the session, accept-edits allows once, plan refuses, and the other modes ask you, with Allow, Allow always and Deny answers like other agent tools. Streamed answers, tool steps and subagents are reported as before. A conversation Antigravity no longer knows opens a fresh one instead of failing the turn.

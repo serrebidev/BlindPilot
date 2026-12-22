@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.0 - 2026-12-22
+
+Brynify remote sessions: sign in, register this computer, listen, and drive its conversations from other computers and the Android app (watch, send, stop, answer prompts; View sharing is watch-only). System Speech gains 32-bit SAPI voices on Windows through a helper process and Prism voices on all platforms.
+
 ## v0.77.0 - 2026-12-22
 
 Antigravity runs over ACP (agy acp) instead of print mode. Permission questions are answered mid-turn: bypass allows for the session, accept-edits allows once, plan refuses, and other modes ask the person. Sessions resume over ACP, and an unknown stored session opens fresh instead of failing.
