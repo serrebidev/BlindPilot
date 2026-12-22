@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.8 - 2026-12-22
+
+Tabbing or Shift+Tabbing into the message list now lands on your latest sent message instead of the top of the list. Nothing positioned the cursor when the list took focus, so it sat on the first row and the whole conversation had to be arrowed through to get back to the present. A group showing none of your messages lands on its last row, and the read view and history edit still return to the item they opened.
+
 ## v0.78.7 - 2026-12-22
 
 A muse.ai turn now ends the moment its reply is complete. The turn used to stay open until the whole chat had gone quiet, so a finished reply could sit out of the responses list with the tab still showing muse.ai as responding while the agent carried on with follow-up work. Anything muse.ai posts after its answer is still followed, by the window's idle watch.

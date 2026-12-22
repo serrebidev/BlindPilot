@@ -1,3 +1,7 @@
+# BlindPilot 0.78.8
+
+**The message list starts where you left the conversation.** Tabbing or Shift+Tabbing into History now puts the cursor on your latest sent message, at the bottom of the exchange, instead of the top of the list. The list used to open on its first row, so getting back to the message you just sent meant arrowing down the whole conversation. In a group that shows none of your messages, such as Responses, the cursor lands on the last row, and opening a message to read it, or editing one, still brings you back to that same message.
+
 # BlindPilot 0.78.7
 
 **muse.ai answers land when they are ready.** A muse.ai turn now ends the moment its reply is complete, so the response appears in the list and the tab stops showing muse.ai as responding right away. The turn used to stay open until the whole chat went quiet, which could leave a finished answer out of the list for as long as the agent kept posting follow-up work. Anything muse.ai posts after its answer is still followed while the window is open.
