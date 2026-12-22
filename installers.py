@@ -572,7 +572,7 @@ def _ensure_museai_cookie_reader(log: Callable[[str], None]) -> None:
     if npm is None:
         npm = portable_node.install_portable_node(log)
     argv = portable_node.agent_browser_install_argv() if npm is not None else None
-    if argv is None:
+    if npm is None or argv is None:
         log(
             "The Chrome sign-in reader (agent-browser) could not be installed, "
             "so signing in to muse.ai from Chrome will not work yet. Signing "
