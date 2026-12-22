@@ -196,3 +196,24 @@ def test_install_museai_reports_the_prereq_when_the_bootstrap_fails(monkeypatch)
     log: list[str] = []
     assert installers.install_museai(log.append) is None
     assert any("uv" in line for line in log)
+
+
+def test_install_museai_sets_up_the_cookie_reader(monkeypatch):
+    """Installing muse-cli also sets up agent-browser, its Chrome reader."""
+    monkeypatch.setattr(
+        museai_backend,
+        "museai_install_argv",
+        lambda upgrade=False: ["uv", "tool", "install", "muse-cli"],
+    )
+    monkeypatch.setattr(portable_node, "_run_logged_process", lambda *_a, **_k: 0)
+    monkeypatch.setattr(
+        installers, "find_backend_cli", lambda _backend: "/home/u/.local/bin/muse-cli"
+    )
+    ensured = []
+    monkeypatch.setattr(
+        installers, "_ensure_museai_cookie_reader", lambda _log: ensured.append(True)
+    )
+
+    log: list[str] = []
+    assert installers.install_museai(log.append) == "/home/u/.local/bin/muse-cli"
+    assert ensured == [True]

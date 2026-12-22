@@ -38,6 +38,7 @@ import platform
 import queue
 import re
 import signal
+import shlex
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -15380,6 +15381,38 @@ class SetupWizard(wx.Dialog):
                 "Signed In. Otherwise choose Sign In: the sign-in page opens in "
                 "your browser, and the wizard reports the result here."
             )
+        elif self.backend == BACKEND_MUSEAI:
+            # muse-cli signs in by copying the muse.ai login out of a browser,
+            # and what that takes depends on the browser and the platform, so
+            # the generic "answer its questions" text would send a Chrome user
+            # on Windows or Linux into a terminal that can only fail: the copy
+            # there needs Chrome's remote debugging on, which is theirs to
+            # switch on, and the agent-browser reader, which Install sets up.
+            if platform.system() == "Darwin":
+                self._signin_intro.SetLabel(
+                    f"Sign in to {label}.\n\n"
+                    "First sign in to muse.ai in your browser: Firefox, Chrome, "
+                    "Brave, Arc, Edge or Chromium all work. Then choose Sign In: "
+                    "a terminal window copies the sign-in out of the browser. "
+                    "macOS may ask whether the browser's Safe Storage key can "
+                    "be used; allow it. When the terminal says the sign-in was "
+                    "saved, come back and choose Already Signed In."
+                )
+            else:
+                self._signin_intro.SetLabel(
+                    f"Sign in to {label}.\n\n"
+                    "Easiest in Firefox: sign in to muse.ai there, then choose "
+                    "Sign In and the terminal window copies the sign-in out of "
+                    "Firefox, with nothing else to set up.\n\n"
+                    "In Chrome there are two steps first. Sign in to muse.ai in "
+                    "Chrome. Then, in Chrome, go to "
+                    "chrome://inspect/#remote-debugging and turn on Allow remote "
+                    "debugging for this browser instance, and leave the muse.ai "
+                    "tab in front. Then choose Sign In: the terminal window "
+                    "copies the sign-in, and Chrome may ask you to allow the "
+                    "connection; allow it. When the terminal says the sign-in "
+                    "was saved, come back and choose Already Signed In."
+                )
         elif info.login_needs_terminal and self.backend == BACKEND_HERMES:
             # Hermes' "login" is really its model picker, so its setup is about
             # choosing a provider and model rather than about an account.
@@ -15537,6 +15570,32 @@ class SetupWizard(wx.Dialog):
         if self._claude_linux_login():
             return []
         return list(BACKENDS[self.backend].login_args)
+
+    def _login_terminal_command(self, binary: str) -> list[str]:
+        """The full command the sign-in terminal opens.
+
+        muse-cli's sign-in is a one-shot copy, not a conversation: it prints
+        its result, or what is missing, and exits -- and a console that
+        closes the moment its command does takes that text with it. On
+        Windows the window is simply gone before it can be read. muse.ai's
+        terminal is therefore kept open, on Windows with cmd /k and on
+        Linux with a shell that waits for Enter, so the result can be read
+        and the command run again in the same window once what it asked
+        for is done. Terminal on macOS leaves its window open already.
+        """
+        args = [binary, *self._terminal_login_args()]
+        if self.backend != BACKEND_MUSEAI:
+            return args
+        if platform.system() == "Windows":
+            return ["cmd", "/k", *args]
+        if platform.system() == "Linux":
+            script = (
+                shlex.join(args)
+                + "; echo; echo 'The sign-in copy has finished. "
+                + "Press Enter to close this window.'; read -r _"
+            )
+            return ["bash", "-c", script]
+        return args
 
     def _watch_for_sign_in(self, backend: str, step: int) -> None:
         """Wait, off the GUI thread, for a terminal sign-in to land.
@@ -16268,7 +16327,7 @@ class SetupWizard(wx.Dialog):
                 return
             # Its questions are the user's to answer, so give it a real
             # console and let them read it.
-            self._launch_login_terminal([binary, *self._terminal_login_args()])
+            self._launch_login_terminal(self._login_terminal_command(binary))
             if self._login_watched():
                 self._watch_for_sign_in(self.backend, self._step)
             return
@@ -16370,6 +16429,13 @@ class SetupWizard(wx.Dialog):
                     else "Finish the Google sign-in in your browser; the wizard "
                     "moves on by itself once you are signed in."
                 )
+            )
+        elif opened and self.backend == BACKEND_MUSEAI:
+            self._signin_status.SetLabel(
+                "muse.ai sign-in has opened in a terminal window. When it says "
+                "the sign-in was saved, come back and choose Already Signed In. "
+                "If it says something is missing, it prints what to do: do "
+                "that, then run the command again in that same window."
             )
         elif opened:
             self._signin_status.SetLabel(

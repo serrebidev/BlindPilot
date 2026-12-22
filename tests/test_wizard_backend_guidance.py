@@ -113,6 +113,9 @@ class _Wizard:
     def _terminal_login_args(self):
         return app.SetupWizard._terminal_login_args(self)
 
+    def _login_terminal_command(self, binary):
+        return app.SetupWizard._login_terminal_command(self, binary)
+
     def _run_login(self):
         return app.SetupWizard._run_login(self)
 

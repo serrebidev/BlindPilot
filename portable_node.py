@@ -328,6 +328,44 @@ def _npm_uninstall_argv(package: str) -> Optional[List[str]]:
     ]
 
 
+AGENT_BROWSER_PACKAGE = "agent-browser"
+
+
+def find_agent_browser() -> Optional[str]:
+    """agent-browser on PATH, or the copy in BlindPilot's managed npm prefix.
+
+    muse-cli reads a Chrome sign-in on Windows and Linux through
+    agent-browser, and a GUI process inherits a PATH that often lacks both
+    places it can live, so the managed prefix is checked directly -- the
+    same allowance find_uv makes for uv's per-user bin folder.
+    """
+    found = shutil.which(AGENT_BROWSER_PACKAGE)
+    if found:
+        return found
+    name = "agent-browser.cmd" if platform.system() == "Windows" else "agent-browser"
+    candidate = _managed_npm_bin_dir() / name
+    return str(candidate) if candidate.is_file() else None
+
+
+def agent_browser_install_argv() -> Optional[List[str]]:
+    """The npm command that installs agent-browser into the managed prefix.
+
+    None when npm is unavailable; the caller answers that by installing the
+    portable Node first, the way the npm backends' installer does.
+    """
+    npm = _find_npm()
+    if not npm:
+        return None
+    return [
+        npm,
+        "install",
+        "--global",
+        "--prefix",
+        str(_managed_npm_prefix()),
+        AGENT_BROWSER_PACKAGE,
+    ]
+
+
 def _managed_opencode_v1_present() -> bool:
     """Whether the managed prefix still holds the old opencode-ai package."""
     prefix = _managed_npm_prefix()

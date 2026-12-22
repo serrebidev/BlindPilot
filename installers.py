@@ -551,6 +551,47 @@ def _install_uv(log: Callable[[str], None]) -> bool:
     return find_uv() is not None
 
 
+def _ensure_museai_cookie_reader(log: Callable[[str], None]) -> None:
+    """Install agent-browser, the reader muse-cli's Chrome sign-in needs.
+
+    muse-cli copies the muse.ai sign-in out of Firefox anywhere and out of
+    a Chromium browser itself on macOS, but Chrome on Windows and Linux is
+    read through agent-browser, an npm package -- muse-cli's own setup
+    instructions have the user install Node and that package by hand, so a
+    BlindPilot sign-in there could only fail in its terminal. BlindPilot
+    already owns a Node and an npm for its npm backends, so the reader is
+    installed the same way. Best effort: a reader that cannot be installed
+    is reported, never fatal -- Firefox and macOS users do not need it, and
+    muse-cli itself is installed either way.
+    """
+    if platform.system() not in ("Windows", "Linux"):
+        return
+    if portable_node.find_agent_browser() is not None:
+        return
+    npm = portable_node._find_npm()
+    if npm is None:
+        npm = portable_node.install_portable_node(log)
+    argv = portable_node.agent_browser_install_argv() if npm is not None else None
+    if argv is None:
+        log(
+            "The Chrome sign-in reader (agent-browser) could not be installed, "
+            "so signing in to muse.ai from Chrome will not work yet. Signing "
+            "in in Firefox instead needs nothing extra."
+        )
+        return
+    log("Installing agent-browser, the reader muse-cli signs in from Chrome with...")
+    rc = portable_node._run_logged_process(argv, log, env=portable_node._npm_environment(npm))
+    if rc is None:
+        return
+    install_path._add_to_process_path(portable_node._managed_npm_bin_dir())
+    if portable_node.find_agent_browser() is None:
+        log(
+            "agent-browser was not found after its install (exit code "
+            f"{rc}), so signing in to muse.ai from Chrome will not work yet. "
+            "Signing in in Firefox instead needs nothing extra."
+        )
+
+
 def install_museai(log: Callable[[str], None], upgrade: bool = False) -> Optional[str]:
     """Install or upgrade muse-cli, the client muse.ai is driven through.
 
@@ -577,6 +618,7 @@ def install_museai(log: Callable[[str], None], upgrade: bool = False) -> Optiona
         log(f"muse-cli was not found afterwards (exit code {rc}).")
         return None
     log(f"muse-cli is ready at {binary}. Sign in with muse-cli auth export.")
+    _ensure_museai_cookie_reader(log)
     return binary
 
 
