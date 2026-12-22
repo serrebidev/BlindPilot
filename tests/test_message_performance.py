@@ -79,6 +79,41 @@ def test_large_unfinished_fence_is_checked_geometrically_and_flushed_whole(monke
     assert panel._rows[-1].payload == "After."
 
 
+class _NamedListBox(_ListBox):
+    """The responses list stub with the name a screen reader is given."""
+
+    def __init__(self, labels=(), selection=-1):
+        super().__init__(labels, selection)
+        self._name = "Responses"
+
+    def SetName(self, name):
+        self._name = name
+
+    def GetName(self):
+        return self._name
+
+
+def test_switching_message_groups_keeps_the_responses_name(monkeypatch):
+    monkeypatch.setattr(app.SETTINGS, "text_view", False)
+    panel = panel_stub(responses=_NamedListBox(), _row_view=0)
+    app.SessionPanel._switch_row_view(panel, 1)
+    # The switch itself announces the group; the control keeps its name,
+    # so focus landing on it later announces the same control as always.
+    assert panel.announced[-1].startswith("Conversation")
+    assert panel.responses.GetName() == "Responses"
+    app.SessionPanel._switch_row_view(panel, -1)
+    assert panel.responses.GetName() == "Responses"
+
+
+def test_switching_history_groups_keeps_the_history_name(chat):
+    chat._replace_history_entries([Message(role="user", content="Question")])
+    assert chat.history_list.GetName() == "History"
+    chat._switch_history_view(1)
+    assert chat.history_list.GetName() == "History"
+    chat._switch_history_view(-1)
+    assert chat.history_list.GetName() == "History"
+
+
 def test_chat_defers_hidden_transcript_and_preserves_filtered_message_indices(chat):
     question = Message(role="user", content="Question")
     answer = Message(role="assistant", content="")

@@ -468,7 +468,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.4"
+APP_VERSION = "0.78.5"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -8755,7 +8755,6 @@ class SessionPanel(wx.Panel):
         text_mode = SETTINGS.text_view
         if text_mode and getattr(self, "_row_view", False):
             self._row_view = 0
-            self.responses.SetName("Responses")
         sizer = self.GetSizer()
         sizer.Show(self.responses, not text_mode)
         sizer.Show(self.responses_text, text_mode)
@@ -14276,7 +14275,9 @@ class SessionPanel(wx.Panel):
         self._row_view = (self._row_view + step) % len(_ROW_VIEWS)
         self._refresh_list()
         name = _ROW_VIEWS[self._row_view][0]
-        self.responses.SetName("Responses" if not self._row_view else f"Responses, {name}")
+        # The list keeps the name it was created with. The group is spoken
+        # by the announcement below; putting it in the control's name made
+        # every later focus landing announce a different control.
         if self._displayed:
             index = next((i for i, row in enumerate(self._displayed) if row is current), None)
             if index is None:

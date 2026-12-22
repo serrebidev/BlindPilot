@@ -530,7 +530,10 @@ class ChatPanel(wx.Panel):
         self._visible_indices = [
             i for i, entry in enumerate(self.history_entries) if not roles or entry.role in roles
         ]
-        self.history_list.SetName("History" if not self._history_view_index else f"History, {name}")
+        # The list keeps the name it was created with. The group is spoken
+        # by the announcement at the end of this method; putting it in the
+        # control's name made every later focus landing announce a
+        # different control.
         self.history_list.Set(
             [self._history_list_label(self.history_entries[i]) for i in self._visible_indices]
         )

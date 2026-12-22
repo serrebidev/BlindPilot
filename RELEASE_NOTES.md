@@ -1,3 +1,7 @@
+# BlindPilot 0.78.5
+
+**Message lists keep their names.** Switching message groups with Left and Right no longer renames the responses list or the Chat history list. The group is still announced when you switch; the list itself keeps the name it has always had, so returning to the window with focus on the list sounds the same as it did before 0.76.0.
+
 # BlindPilot 0.78.4
 
 A bug-fix release, from an audit of the app and its own error logs.

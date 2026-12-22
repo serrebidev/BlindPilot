@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.5 - 2026-12-22
+
+The responses list and the Chat history list keep their names when Left and Right switch message groups. Since 0.76.0 the group was added to the control's name, so a screen reader announced a different control whenever focus landed on the list after a group switch. The group is still announced on the switch itself. Regression tests pin both names.
+
 ## v0.78.4 - 2026-12-22
 
 Bug-fix release. Chat tool calls keep arguments streamed without a call id, so web search gets its query. OpenRouter reports a balance. Home on an empty list no longer raises. Kept transcripts survive backup and restore and no longer overwrite each other, and the remote sign-in stays out of backups. BlindPilot remote delivers finished answers, keeps conversation ids stable, does not reopen a dismissed prompt, survives dropped connections, and refuses unknown access levels.
