@@ -1,3 +1,7 @@
+# BlindPilot 0.78.6
+
+**muse.ai.** Setting up muse.ai from the wizard now finishes the job on Windows and Linux. Installing muse-cli also installs the reader it uses to copy your sign-in out of Chrome, which used to be a manual Node.js step that left the sign-in failing in its terminal. The sign-in page now spells out what your browser needs first: in Chrome, sign in to muse.ai, turn on remote debugging at chrome://inspect/#remote-debugging, and leave the muse.ai tab in front; in Firefox there is nothing extra to set up. The sign-in terminal also stays open when the copy finishes, so you can read what it did, and run the command again in that same window if it asks for something first.
+
 # BlindPilot 0.78.5
 
 **Message lists keep their names.** Switching message groups with Left and Right no longer renames the responses list or the Chat history list. The group is still announced when you switch; the list itself keeps the name it has always had, so returning to the window with focus on the list sounds the same as it did before 0.76.0.

@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.6 - 2026-12-22
+
+muse.ai setup now completes the Chrome sign-in path (Maria's report): installing muse-cli also installs agent-browser, the reader muse-cli copies a Chrome sign-in through on Windows and Linux, through the portable Node and managed npm prefix the npm backends use. The setup wizard's muse.ai sign-in page gives the steps each browser actually needs, including Chrome's remote-debugging switch, and the muse.ai sign-in terminal stays open so its result can be read and the command run again in the same window.
+
 ## v0.78.5 - 2026-12-22
 
 The responses list and the Chat history list keep their names when Left and Right switch message groups. Since 0.76.0 the group was added to the control's name, so a screen reader announced a different control whenever focus landed on the list after a group switch. The group is still announced on the switch itself. Regression tests pin both names.
