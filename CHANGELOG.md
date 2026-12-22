@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.9 - 2026-12-22
+
+Moving into the responses list of an agent session, muse.ai and every other backend, now lands on the start of the latest message on the first visit, and again when a message has arrived since you left. Otherwise it returns you to the row you left. It used to start on the top row. The Chat list, which 0.78.8 moved to your latest sent message on every entry, now keeps your place by the same rule, and switching to another window and back no longer moves you.
+
 ## v0.78.8 - 2026-12-22
 
 Tabbing or Shift+Tabbing into the message list now lands on your latest sent message instead of the top of the list. Nothing positioned the cursor when the list took focus, so it sat on the first row and the whole conversation had to be arrowed through to get back to the present. A group showing none of your messages lands on its last row, and the read view and history edit still return to the item they opened.

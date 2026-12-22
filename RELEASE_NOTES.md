@@ -1,3 +1,7 @@
+# BlindPilot 0.78.9
+
+**The message list opens at the latest message, and keeps your place after that.** In muse.ai and every other agent backend, moving into the responses list with the keyboard now puts you at the start of the latest message instead of the top of the list. That happens on your first visit, and again when a message has arrived since you left. Otherwise you come back to the row you were on. The Chat list follows the same rule with your latest sent message; in 0.78.8 it moved you there every time. Nothing moves you while you are in the list, including messages arriving or switching to another window and back.
+
 # BlindPilot 0.78.8
 
 **The message list starts where you left the conversation.** Tabbing or Shift+Tabbing into History now puts the cursor on your latest sent message, at the bottom of the exchange, instead of the top of the list. The list used to open on its first row, so getting back to the message you just sent meant arrowing down the whole conversation. In a group that shows none of your messages, such as Responses, the cursor lands on the last row, and opening a message to read it, or editing one, still brings you back to that same message.
