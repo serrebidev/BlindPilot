@@ -112,3 +112,27 @@ def test_apply_watch_tolerates_junk(reply):
     remote = RemoteConversation("c1")
     remote.apply_watch(reply)  # must not raise
     assert remote.messages == []
+
+
+def test_a_turn_that_ends_without_a_message_still_stops_and_clears():
+    remote = RemoteConversation("c1")
+    asked = _msg(1, "user", "go")
+    for text, running in (("", True), ("partial", True), ("", False)):
+        reply = build_watch_reply(_view([asked], text=text, running=running), remote.next_from())
+        remote.apply_watch(reply)
+        assert (remote.stream_text, remote.running) == (text, running)
+
+
+def test_a_waiting_prompt_is_quiet_until_another_is_asked():
+    from brynify_host import BrynifyHost
+
+    remote = RemoteConversation("c1")
+    prompt = {"kind": "question", "questions": []}
+    waiting = _view([], prompt=prompt)
+    remote.apply_watch(build_watch_reply(waiting, WatchFrom()))
+    again = build_watch_reply(waiting, remote.next_from())
+    assert BrynifyHost._is_quiet(again, remote.next_from())
+    next_one = _view([], prompt=prompt, prompt_round=2)
+    assert not BrynifyHost._is_quiet(
+        build_watch_reply(next_one, remote.next_from()), remote.next_from()
+    )

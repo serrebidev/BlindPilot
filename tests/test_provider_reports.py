@@ -224,3 +224,11 @@ def test_openrouter_rejected_key_is_said_without_the_http_library_text(tmp_path,
     )
     report = openrouter_report(_account(tmp_path), FakeCredentials())
     assert report.error == "OpenRouter did not accept the API key (401)."
+
+
+def test_openrouter_balance_is_credits_bought_less_credits_spent(tmp_path, monkeypatch):
+    from accessible_ai.providers import provider_reports
+
+    queue = [{"data": {"usage": 1.5}}, {"data": {"total_credits": 20.0, "total_usage": 7.5}}]
+    monkeypatch.setattr(provider_reports.httpx, "Client", lambda **kwargs: FakeClient(queue))
+    assert openrouter_report(_account(tmp_path), FakeCredentials()).balance == 12.5

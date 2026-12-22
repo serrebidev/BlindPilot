@@ -140,13 +140,17 @@ def test_stream_tail_advances_by_bytes():
     assert len(joined.encode()) == first["stream"] + len(second["text"].encode())
 
 
-def test_prompt_round_advances_each_watch():
+def test_prompt_round_names_the_prompt_not_the_watch():
     view = _view(prompt={"kind": "question", "questions": []})
     view = view.as_of()
     first = build_watch_reply(view, WatchFrom())
     assert first["promptRound"] == 1
     second = build_watch_reply(view, WatchFrom(rev=first["rev"], messages=2, prompt_round=1))
-    assert second["promptRound"] == 2
+    assert second["promptRound"] == 1
+    asked_again = _view(prompt={"kind": "question", "questions": []}, prompt_round=2)
+    third = build_watch_reply(asked_again, WatchFrom(rev=first["rev"], prompt_round=1))
+    assert third["promptRound"] == 2
+    assert third["rev"] != first["rev"]
 
 
 def test_shrunk_conversation_resends_from_the_start():
@@ -168,3 +172,11 @@ def test_reply_stays_under_the_server_budget():
     encoded = json.dumps(reply, ensure_ascii=False).encode()
     assert len(encoded) <= 64 * 1024
     assert reply["hasMore"] is True
+
+
+def test_only_known_access_may_change_things():
+    from remote_protocol import ACTION_LIST, ACTION_SEND, allowed
+
+    assert allowed("owner", ACTION_SEND) and allowed("control", ACTION_SEND)
+    assert allowed("view", ACTION_LIST) and not allowed("view", ACTION_SEND)
+    assert not allowed("suspended", ACTION_SEND) and not allowed("suspended", ACTION_LIST)

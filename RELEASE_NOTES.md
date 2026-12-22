@@ -1,3 +1,15 @@
+# BlindPilot 0.78.3
+
+A bug-fix release, from an audit of the app and its own error logs.
+
+**Chat.** Web search and page reading in Chat mode work again with providers that stream tool requests the standard way. The search words arrived after the tool's name and were lost, so the tool ran with nothing to look for. OpenRouter's own tools are no longer run a second time by BlindPilot, and what a model says before using a tool now stays in the conversation it is shown. Usage for an OpenRouter account now reports its balance.
+
+**Responses list.** Pressing Home in an empty list no longer raises an error.
+
+**Backups.** Kept transcripts are listed again after a restore, from new and older backups alike, and a restore adds to the transcripts already kept rather than replacing the list. Two transcripts with the same file name kept in the same second no longer overwrite each other. The BlindPilot remote sign-in is left out of backups, and restoring one leaves this computer signed in.
+
+**BlindPilot remote.** A finished answer now appears on the other computer, which used to stay on "working". A message always goes to the conversation it was written for, even after another tab closes. A question you dismiss no longer reopens at once, a dropped connection no longer stops this computer listening, and turning Listen off no longer freezes the window. Files on queued messages with the same name are kept apart. In the remote window, new text leaves your reading position alone, the window can be reopened after Close, and Escape closes the devices and permission dialogs. An access level BlindPilot does not recognize is now refused.
+
 # BlindPilot 0.78.2
 
 **BlindPilot remote.** The remote-sessions feature has a name of its own now: the Brynify menu is the BlindPilot remote menu (still Alt+B), and its windows and messages call themselves BlindPilot remote. The account behind it is unchanged — a Brynify account, registered at account.brynify.me — and the windows still say so where they talk about the service itself.

@@ -114,7 +114,7 @@ def test_the_real_pseudoconsole_runs_a_command_and_reads_it(quiet_console):
 
     ended = threading.Event()
     pty, read = ab._spawn_freebuff_pty(
-        [os.environ.get("COMSPEC", "cmd.exe"), "/c", "echo", "conpty-hello"], ".", ended
+        [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", "echo", "conpty-hello"], ".", ended
     )
     text = ""
     while not ended.is_set():

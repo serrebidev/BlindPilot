@@ -379,3 +379,21 @@ def test_a_long_prompt_with_non_bmp_characters_wraps_without_losing_text(frame):
     wrapped = lst._wrapped(wx.ClientDC(lst), 1000)
     assert wrapped.replace("\n", "") == prompt.replace("\0", "\ufffd")
     assert lst.OnMeasureItem(1000) > 0
+
+
+@pytest.mark.skipif(wx.Platform != "__WXMSW__", reason="the drawn list is Windows only")
+def test_home_on_an_empty_list_does_nothing(wx_app):
+    """wx.VListBox selects row 0 on Home even with no rows, and asserts."""
+    frame = wx.Frame(None)
+    try:
+        rows = cl.ConversationList(frame)
+        for items, selected in (([], wx.NOT_FOUND), (["a", "b"], 0)):
+            rows.Set(items)
+            rows.SetSelection(1)
+            event = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+            event.SetKeyCode(wx.WXK_HOME)
+            event.SetEventObject(rows)
+            rows.GetEventHandler().ProcessEvent(event)
+            assert rows.GetSelection() == selected
+    finally:
+        frame.Destroy()

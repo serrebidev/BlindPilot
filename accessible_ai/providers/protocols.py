@@ -280,6 +280,8 @@ class ToolCallCollector:
 
     def __init__(self) -> None:
         self._named: dict[str, str] = {}
+        # Only a call's first fragment has to carry its id; the rest name its index.
+        self._id_at: dict[int, str] = {}
         # Assembled calls, in order: {"id", "name", "arguments"}.
         self.calls: list[dict[str, str]] = []
 
@@ -290,7 +292,11 @@ class ToolCallCollector:
         for index, call in enumerate(calls if isinstance(calls, list) else []):
             if not isinstance(call, dict):
                 continue
-            key = str(call.get("id") or call.get("index") or index)
+            position = call.get("index")
+            position = position if isinstance(position, int) else index
+            if call.get("id"):
+                self._id_at[position] = str(call["id"])
+            key = self._id_at.get(position, str(position))
             name = self._call_name(call)
             self._collect(key, call, name)
             if not name or key in self._named:
@@ -448,6 +454,7 @@ class ProtocolMixin(BaseProvider):
         tools = ToolCallCollector()
         for _round in range(30):
             tools = ToolCallCollector()
+            round_text = ""
             body = build_body()
             with self.client() as client:
                 if settings.streaming:
@@ -479,6 +486,7 @@ class ProtocolMixin(BaseProvider):
                             text = content_to_text(delta.get("content"))
                             if text:
                                 received_text = True
+                                round_text += text
                                 yield StreamEvent("text", text=text)
                 else:
                     response = client.post(url, headers=headers, json=body)
@@ -501,10 +509,11 @@ class ProtocolMixin(BaseProvider):
                             text = content_to_text(message.get("content"))
                             if text:
                                 received_text = True
+                                round_text = text
                                 yield StreamEvent("text", text=text)
-            if not (tool_executor is not None and tools.calls and not cancel.is_set()):
+            if tool_executor is None or not tools.client_side_names() or cancel.is_set():
                 break
-            self._run_tools_and_extend(messages, tools, tool_executor)
+            self._run_tools_and_extend(messages, tools, tool_executor, round_text)
         listed = sources.listing()
         if listed:
             yield StreamEvent("sources", text=listed, metadata={"sources": sources.as_list()})
@@ -521,6 +530,7 @@ class ProtocolMixin(BaseProvider):
         messages: list[dict[str, Any]],
         tools: ToolCallCollector,
         tool_executor: Callable[[str, dict[str, Any]], str],
+        said: str = "",
     ) -> None:
         """Run one round of client calls and append them to the message list.
 
@@ -538,17 +548,19 @@ class ProtocolMixin(BaseProvider):
                 },
             }
             for call in tools.calls
-            if call["name"]
+            if call["name"] and not call["name"].startswith(tools.SERVER_PREFIX)
         ]
         if not assembled:
             return
-        messages.append({"role": "assistant", "content": "", "tool_calls": assembled})
+        messages.append({"role": "assistant", "content": said, "tool_calls": assembled})
         for call in assembled:
             try:
                 arguments = json.loads(call["function"]["arguments"] or "{}")
             except (TypeError, ValueError):
                 arguments = {}
-            result = tool_executor(call["function"]["name"], arguments)
+            result = tool_executor(
+                call["function"]["name"], arguments if isinstance(arguments, dict) else {}
+            )
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": str(result)})
 
     @staticmethod

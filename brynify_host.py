@@ -169,19 +169,26 @@ class BrynifyHost:
             if error is not None or view is None:
                 self._reply_error(held.request_id, error or "That conversation is not open here.")
                 continue
-            reply = rp.build_watch_reply(view.as_of(), held.frm)
+            reply = self._watch_reply(held.conversation, view.as_of(), held.frm)
             if self._is_quiet(reply, held.frm) and time.monotonic() < held.deadline:
                 still.append(held)
                 continue
             self._client.reply(held.request_id, reply, cancel=self._cancel)
         self._held = still
 
+    def _watch_reply(self, conversation: str, view: HostView, frm: rp.WatchFrom) -> dict:
+        return rp.build_watch_reply(
+            view, frm, lambda mid: self._backend.assistant_name(conversation, mid)
+        )
+
     @staticmethod
     def _is_quiet(reply: dict, frm: rp.WatchFrom) -> bool:
         """A watch reply that says nothing changed (so the watch waits)."""
         if reply.get("rev") != frm.rev:
             return False
-        for key in ("messages", "text", "prompt", "details", "error", "outcome"):
+        if reply.get("prompt") and reply.get("promptRound") != frm.prompt_round:
+            return False
+        for key in ("messages", "text", "details", "error", "outcome"):
             if reply.get(key):
                 return False
         return True
@@ -264,9 +271,7 @@ class BrynifyHost:
         wait = data.get("wait")
         wait = wait if isinstance(wait, int) and not isinstance(wait, bool) else 0
         wait = max(0, min(wait, rp.WATCH_HOLD_SEC))
-        reply = rp.build_watch_reply(
-            view, frm, lambda mid: self._backend.assistant_name(conversation, mid)
-        )
+        reply = self._watch_reply(conversation, view, frm)
         if wait and self._is_quiet(reply, frm):
             self._held.append(_HeldWatch(request_id, conversation, frm, time.monotonic() + wait))
             return

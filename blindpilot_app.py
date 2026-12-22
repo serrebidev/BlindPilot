@@ -468,7 +468,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.2"
+APP_VERSION = "0.78.3"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -8520,6 +8520,7 @@ class SessionPanel(wx.Panel):
         self._remote_questions: Sequence[Question] = ()
         self._permission_dialog: Optional["PermissionDialog"] = None
         self._remote_permission: Optional[dict] = None
+        self._remote_prompt_round = 0
         # Which conversation the tab's held Claude process belongs to. Bumped
         # whenever those processes are let go, so a wake-up queued before that
         # cannot open a late turn on whatever the tab holds now.
@@ -10851,6 +10852,7 @@ class SessionPanel(wx.Panel):
         ]
         dlg = PermissionDialog(self, backend, tool, payload, bool(suggestions), always)
         self._permission_dialog = dlg
+        self._remote_prompt_round = getattr(self, "_remote_prompt_round", 0) + 1
         self._remote_permission = {
             "tool": tool,
             "backend": backend,
@@ -10942,6 +10944,7 @@ class SessionPanel(wx.Panel):
         )
         self._question_dialog = dlg
         self._remote_questions = questions
+        self._remote_prompt_round = getattr(self, "_remote_prompt_round", 0) + 1
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 if ended_turn:

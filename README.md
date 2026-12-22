@@ -231,9 +231,9 @@ Other Machines (Ctrl+Shift+U) reaches your Claude Code sessions on other compute
 
 Copy Session Link copies a Markdown link that reopens this conversation in BlindPilot, to paste into a note or another session. With the installer's copy on Windows, opening the link brings BlindPilot forward, starting it if it isn't running, and reopens the conversation in a tab. A link only ever reopens a conversation: it never sends anything.
 
-### Brynify remote sessions
+### BlindPilot remote
 
-The Brynify menu drives this computer's conversations from your other computers, and theirs from here. Sign in with a Brynify account (account.brynify.me/register), register this computer under Devices and sharing, and turn on Listen for requests: your other signed-in computers then see the open tabs, can watch a conversation answer, send messages, stop it, and answer its questions and permission prompts from there. Sharing this computer as View lets someone only watch; as Control they can also act. Open remote conversation drives a conversation on another computer from a window here, and the Android app drives it from Menu, Remote conversations. Nothing is sent anywhere until you sign in, register, and listen.
+The BlindPilot remote menu drives this computer's conversations from your other computers, and theirs from here. Sign in with a Brynify account (account.brynify.me/register), register this computer under Devices and sharing, and turn on Listen for requests: your other signed-in computers then see the open tabs, can watch a conversation answer, send messages, stop it, and answer its questions and permission prompts from there. Sharing this computer as View lets someone only watch; as Control they can also act. Open remote conversation drives a conversation on another computer from a window here, and the Android app drives it from Menu, Remote conversations. Nothing is sent anywhere until you sign in, register, and listen.
 
 ### Saved Prompts
 

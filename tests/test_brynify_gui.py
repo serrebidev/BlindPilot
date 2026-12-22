@@ -134,3 +134,125 @@ def test_sign_in_saves_the_token_it_just_got(wx_app, monkeypatch):
 
     assert saved.get("token") == "tok-123"
     assert saved.get("username") == "serrebi"
+
+
+class _Panel:
+    """The parts of a session tab the remote host reads and drives."""
+
+    def __init__(self, title, turns=(), running=False):
+        import types
+
+        self.title, self._turns, self.running = title, list(turns), running
+        self.cwd, self.last_status, self.model = "/w", "Ready", "m"
+        self._attachments, self._pending_messages, self._worker = [], [], None
+        self.sent = []
+        self.text = ""
+        self.prompt = types.SimpleNamespace(
+            GetValue=lambda: self.text, SetValue=lambda text: setattr(self, "text", text)
+        )
+
+    def _run_in_progress(self):
+        return self.running
+
+    def send_now(self):
+        self.sent.append(list(self._attachments))
+        self._pending_messages.append(self.text)
+
+
+_Panel.__name__ = "SessionPanel"
+
+
+def _backend(tmp_path, monkeypatch, panels):
+    import types
+
+    notebook = types.SimpleNamespace(
+        GetPageCount=lambda: len(panels),
+        GetPage=lambda index: panels[index],
+        GetPageText=lambda index: panels[index].title,
+    )
+    frame = types.SimpleNamespace(notebook=notebook)
+    monkeypatch.setattr(brynify_gui.wx, "CallAfter", lambda fn, *args: fn(*args))
+    return brynify_gui.BrynifyGuiBackend(frame, tmp_path / "staging")
+
+
+def test_closing_a_tab_does_not_redirect_messages_to_another(tmp_path, monkeypatch):
+    panels = [_Panel("one", running=True), _Panel("two", running=True)]
+    backend = _backend(tmp_path, monkeypatch, panels)
+    first, second = (entry["id"] for entry in backend.conversations())
+    two = panels[1]
+    del panels[0]
+    assert backend.send(second, "hi", []) == (True, True, "")
+    assert len(two.sent) == 1
+    assert backend.send(first, "hi", [])[0] is False
+    assert len(two.sent) == 1
+
+
+def test_queued_messages_keep_their_own_attachments(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    panel = _Panel("one", running=True)
+    backend = _backend(tmp_path, monkeypatch, [panel])
+    (entry,) = backend.conversations()
+    for data in (b"first", b"second"):
+        assert backend.send(entry["id"], "see", [("a.txt", data)])[0]
+    assert [Path(files[0]).read_bytes() for files in panel.sent] == [b"first", b"second"]
+
+
+def test_an_answer_reaches_a_watcher_when_the_turn_ends(tmp_path, monkeypatch):
+    import types
+
+    from brynify_controller import RemoteConversation
+    from remote_protocol import build_watch_reply
+
+    turn = types.SimpleNamespace(prompt="go", response="")
+    panel = _Panel("one", [turn], running=True)
+    panel.selected_backend = lambda: "claude"
+    panel._streamed_assistant = "Hel"
+    backend = _backend(tmp_path, monkeypatch, [panel])
+    (entry,) = backend.conversations()
+    remote = RemoteConversation(entry["id"])
+
+    def watch():
+        view, error = backend.view(entry["id"])
+        assert error is None
+        remote.apply_watch(build_watch_reply(view.as_of(), remote.next_from()))
+
+    watch()
+    watch()
+    assert remote.stream_text == "Hel"
+    turn.response, panel.running = "Hello there", False
+    watch()
+    assert [m["content"] for m in remote.messages] == ["go", "Hello there"]
+    assert (remote.stream_text, remote.running) == ("", False)
+
+
+def test_the_remote_window_can_be_closed_and_opened_again(wx_app):
+    import types
+
+    service = types.SimpleNamespace(_window=None)
+    window = service._window = brynify_gui.RemoteWindow(None, service)
+    window.close_from_app()
+    assert service._window is None
+
+
+def test_new_text_does_not_move_a_reader_off_their_line(wx_app):
+    import types
+
+    from brynify_controller import RemoteConversation
+
+    window = brynify_gui.RemoteWindow(None, types.SimpleNamespace(_window=None))
+    try:
+        remote = window._remote = RemoteConversation("c1")
+        remote.messages = [{"role": "user", "content": "one"}]
+        window._render()
+        window._messages.SetInsertionPoint(2)
+        remote.stream_text = "more"
+        window._render()
+        assert window._messages.GetValue().endswith("more")
+        assert window._messages.GetInsertionPoint() == 2
+        window._messages.SetInsertionPointEnd()
+        remote.stream_text = "more still"
+        window._render()
+        assert window._messages.GetInsertionPoint() == window._messages.GetLastPosition()
+    finally:
+        window.Destroy()

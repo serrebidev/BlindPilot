@@ -73,7 +73,7 @@ def openrouter_report(account: Account, credentials: CredentialStore) -> UsageRe
             else f"Could not check OpenRouter usage: OpenRouter answered {status}."
         )
         return report
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError) as exc:
         report.error = f"Could not check OpenRouter usage: {exc}"
         return report
     data = current.get("data") if isinstance(current.get("data"), dict) else {}
@@ -85,8 +85,15 @@ def openrouter_report(account: Account, credentials: CredentialStore) -> UsageRe
         credit_payload = _get_json(
             urljoin(base, "credits"), headers, float(account.timeout_seconds)
         )
-        report.balance = _number(credit_payload.get("data"))
-    except httpx.HTTPError:
+        funds = credit_payload.get("data")
+        if isinstance(funds, dict):
+            bought = _number(funds.get("total_credits"))
+            spent = _number(funds.get("total_usage"))
+            if bought is not None and spent is not None:
+                report.balance = bought - spent
+        else:
+            report.balance = _number(funds)
+    except (httpx.HTTPError, ValueError):
         report.note = "Balance endpoint unavailable; usage above still applies."
     return report
 

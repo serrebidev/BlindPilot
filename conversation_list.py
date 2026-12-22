@@ -128,6 +128,7 @@ class ConversationList(wx.VListBox):
             self.SetAccessible(self._accessible)
             _add_tab_stop(self)
         self.Bind(wx.EVT_SET_FOCUS, self._on_focus)
+        self.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
 
     # ----- rows -----
     def GetRows(self) -> list[Row]:
@@ -301,6 +302,12 @@ class ConversationList(wx.VListBox):
         if event.GetEventType() == wx.wxEVT_LISTBOX and event.GetId() == self.GetId():
             self._announce_selection()
         return super().TryBefore(event)
+
+    def _on_key_down(self, event: wx.KeyEvent) -> None:
+        # wx.VListBox answers Home by selecting row 0 even when there is none,
+        # which fails an assertion.
+        if self._rows or event.GetKeyCode() != wx.WXK_HOME:
+            event.Skip()
 
     def _on_focus(self, event: wx.FocusEvent) -> None:
         if self.GetSelection() == wx.NOT_FOUND and self._rows:

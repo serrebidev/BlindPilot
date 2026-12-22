@@ -84,6 +84,46 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _without_sign_in(raw: bytes) -> bytes:
+    """The settings file as a backup may hold it: no remote sign-in token."""
+    try:
+        settings = json.loads(raw)
+    except ValueError:
+        return raw
+    remote = settings.get("brynify") if isinstance(settings, dict) else None
+    if not isinstance(remote, dict) or "token" not in remote:
+        return raw
+    del remote["token"]
+    return json.dumps(settings, indent=2).encode("utf-8")
+
+
+def _with_live_sign_in(raw: bytes, settings_path: Path) -> bytes:
+    """Backed-up settings, keeping this computer's own remote sign-in."""
+    try:
+        live = json.loads(settings_path.read_bytes())
+        settings = json.loads(raw)
+    except (OSError, ValueError):
+        return raw
+    if not isinstance(live, dict) or not isinstance(settings, dict) or "brynify" not in live:
+        return raw
+    settings["brynify"] = live["brynify"]
+    return json.dumps(settings, indent=2).encode("utf-8")
+
+
+def _merged_kept_index(live_path: Path, raw: bytes) -> bytes:
+    """The backup's kept list added to the live one, so neither loses copies."""
+    try:
+        live = json.loads(live_path.read_bytes())
+        restored = json.loads(raw)
+    except (OSError, ValueError):
+        return raw
+    if not isinstance(live, list) or not isinstance(restored, list):
+        return raw
+    known = {item.get("copy_name") for item in live if isinstance(item, dict)}
+    live += [i for i in restored if isinstance(i, dict) and i.get("copy_name") not in known]
+    return json.dumps(live, indent=2).encode("utf-8")
+
+
 def _now_stamp() -> str:
     return time.strftime("%Y%m%d-%H%M%S")
 
@@ -193,13 +233,14 @@ def create_backup(
         db_bytes = (temp / "chat.sqlite3").read_bytes()
         entries.append(("chat.sqlite3", db_bytes))
         if settings_path is not None and Path(settings_path).is_file():
-            entries.append(("settings.json", Path(settings_path).read_bytes()))
+            entries.append(("settings.json", _without_sign_in(Path(settings_path).read_bytes())))
         kept_entries = []
         if include_kept and kept_dir is not None and Path(kept_dir).is_dir():
             for path in sorted(Path(kept_dir).rglob("*")):
                 if path.is_file():
                     data = path.read_bytes()
-                    kept_entries.append((f"kept_transcripts/{path.name}", data))
+                    name = path.relative_to(kept_dir).as_posix()
+                    kept_entries.append((f"kept_transcripts/{name}", data))
         manifest = {
             "format": "blindpilot.backup",
             "version": BACKUP_FORMAT_VERSION,
@@ -312,6 +353,8 @@ def restore_backup(
         )
         kept = [n for n in archive.namelist() if n.startswith("kept_transcripts/")]
         kept_data = {n: archive.read(n) for n in kept}
+    if settings_bytes is not None and settings_path is not None:
+        settings_bytes = _with_live_sign_in(settings_bytes, Path(settings_path))
     _check_cancelled(cancel)
     moved_db = _move_aside(db_path)
     moved_settings = _move_aside(Path(settings_path)) if settings_path else None
@@ -330,9 +373,15 @@ def restore_backup(
             os.replace(staged_settings, settings_path)
         if kept_dir is not None and kept_data:
             kept_target = Path(kept_dir)
-            kept_target.mkdir(parents=True, exist_ok=True)
+            (kept_target / "copies").mkdir(parents=True, exist_ok=True)
             for name, data in kept_data.items():
-                destination = kept_target / Path(name).name
+                # Only the file name is taken from the archive. Backups made
+                # before 0.78.3 listed the copies beside the index.
+                if name == "kept_transcripts/index.json":
+                    destination = kept_target / "index.json"
+                    data = _merged_kept_index(destination, data)
+                else:
+                    destination = kept_target / "copies" / Path(name).name
                 if destination.is_file() and _sha256(destination.read_bytes()) == _sha256(data):
                     continue
                 staged_kept = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
@@ -438,6 +487,11 @@ class KeptTranscripts:
             self.copies.mkdir(parents=True, exist_ok=True)
             stamp = _now_stamp()
             copy_name = f"{source.stem}-{stamp}{source.suffix}"
+            counter = 1
+            # Copilot names every session's transcript events.jsonl.
+            while (self.copies / copy_name).exists():
+                copy_name = f"{source.stem}-{stamp}-{counter}{source.suffix}"
+                counter += 1
             staged = self.copies / f".{copy_name}.tmp-{os.getpid()}"
             staged.write_bytes(data)
             os.replace(staged, self.copies / copy_name)

@@ -639,3 +639,20 @@ def test_the_thinking_line_says_how_much_there_is_rather_than_reading_it():
         ChatPanel._history_list_label(panel, Message(role="thinking", content="alone"))
         == "Thinking: 1 word, Ctrl+C to copy"
     )
+
+
+def test_argument_fragments_without_an_id_join_their_call():
+    """Only a call's first fragment carries its id; the rest carry its index."""
+    tools = ToolCallCollector()
+    for call in (
+        {"index": 0, "id": "a", "function": {"name": "web_search", "arguments": ""}},
+        {"index": 0, "function": {"arguments": '{"query":'}},
+        {"index": 1, "id": "b", "function": {"name": "fetch_page", "arguments": ""}},
+        {"index": 1, "function": {"arguments": '{"url": "x"}'}},
+        {"index": 0, "function": {"arguments": ' "nvda"}'}},
+    ):
+        tools.absorb({"tool_calls": [call]})
+    assert [(c["id"], c["name"], c["arguments"]) for c in tools.calls] == [
+        ("a", "web_search", '{"query": "nvda"}'),
+        ("b", "fetch_page", '{"url": "x"}'),
+    ]

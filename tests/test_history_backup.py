@@ -209,3 +209,55 @@ def test_interchange_round_trip(live_db):
     assert messages[0].attachments[0].data == b"abc"
     with pytest.raises(backup.HistoryBackupError):
         backup.import_interchange({"format": "nope"}, database2)
+
+
+def _kept_pair(tmp_path, monkeypatch):
+    """Two transcripts of one name, kept within the same second."""
+    monkeypatch.setattr(backup, "_now_stamp", lambda: "20261222-030000")
+    kept = backup.KeptTranscripts(tmp_path / "kept")
+    for name in ("one", "two"):
+        source = tmp_path / name / "events.jsonl"
+        source.parent.mkdir()
+        source.write_text(name, encoding="utf-8")
+        assert kept.keep(source)
+    return kept
+
+
+def _contents(kept):
+    return {(kept.copies / entry.copy_name).read_text("utf-8") for entry in kept.entries()}
+
+
+def test_same_named_transcripts_kept_together_do_not_overwrite(tmp_path, monkeypatch):
+    assert _contents(_kept_pair(tmp_path, monkeypatch)) == {"one", "two"}
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["now", "backup made before 0.78.3"])
+def test_restored_kept_transcripts_are_readable_and_live_ones_stay(live_db, monkeypatch, flat):
+    tmp, db_path, settings = live_db
+    kept = _kept_pair(tmp, monkeypatch)
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, kept.dir, True)
+    if flat:
+        old = tmp / "old.zip"
+        with zipfile.ZipFile(archive) as new, zipfile.ZipFile(old, "w") as out:
+            for name in new.namelist():
+                data = new.read(name).replace(b"kept_transcripts/copies/", b"kept_transcripts/")
+                out.writestr(name.replace("/copies/", "/"), data)
+        archive = old
+    target = backup.KeptTranscripts(tmp / "other")
+    live = tmp / "live.jsonl"
+    live.write_text("live", encoding="utf-8")
+    assert target.keep(live)
+    backup.restore_backup(archive, db_path, settings, target.dir)
+    assert _contents(target) == {"one", "two", "live"}
+
+
+def test_the_remote_sign_in_stays_out_of_a_backup_and_survives_a_restore(live_db):
+    tmp, db_path, settings = live_db
+    settings.write_text(json.dumps({"brynify": {"token": "tok-1", "username": "u"}}), "utf-8")
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    with zipfile.ZipFile(archive) as bundle:
+        assert b"tok-1" not in bundle.read("settings.json")
+    backup.restore_backup(archive, db_path, settings, None)
+    assert json.loads(settings.read_text("utf-8"))["brynify"]["token"] == "tok-1"

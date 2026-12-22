@@ -27,6 +27,7 @@ SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
@@ -187,7 +188,7 @@ class BrynifyClient:
         timeout = max(0, wait) + 25
         try:
             status, raw = self._transport(method, url, headers, payload, timeout)
-        except (OSError, urllib.error.URLError) as exc:
+        except (OSError, http.client.HTTPException) as exc:
             return BrynifyResult(error=f"Could not reach {self._server}: {exc}")
         result = BrynifyResult(status=status)
         parsed: Any = None

@@ -77,9 +77,9 @@ MAX_UPLOAD = 20 * 1024 * 1024  # the largest file sent to another computer
 
 def allowed(access: str, action: str) -> bool:
     """Whether ``access`` ("owner", "control", "view") may do ``action``."""
-    if access != "view":
+    if access in ("owner", "control"):
         return True
-    return action in _VIEW_ONLY_ACTIONS
+    return access == "view" and action in _VIEW_ONLY_ACTIONS
 
 
 def _cut(text: str, cap: Optional[int]) -> tuple[str, bool]:
@@ -279,6 +279,7 @@ class HostView:
     text: str = ""
     reasoning: str = ""
     prompt: Optional[dict] = None
+    prompt_round: int = 1  # which prompt of this conversation's it is
     details: Optional[dict] = None
     outcome: str = ""
     error: str = ""
@@ -317,6 +318,7 @@ def view_rev(view: HostView) -> str:
     # conversation itself has not moved: the controller clears its prompt
     # off the back of a changed rev.
     put(json.dumps(view.prompt, sort_keys=True, ensure_ascii=False) if view.prompt else "")
+    put(str(view.prompt_round) if view.prompt else "")
     put(json.dumps(view.details, sort_keys=True, ensure_ascii=False) if view.details else "")
     for message in view.messages[-3:]:
         put(str(message.get("content") or ""))
@@ -428,12 +430,13 @@ def build_watch_reply(
 
     text = view.text
     reasoning = view.reasoning
-    if not same or frm.stream:
+    caught_up = frm.stream == len(text.encode("utf-8"))
+    if not same or not caught_up:
         if not messages:
-            if frm.stream >= len(text.encode("utf-8")) and frm.stream >= len(
-                reasoning.encode("utf-8")
-            ):
-                pass
+            if caught_up and not reasoning:
+                reply["running"] = view.running
+                reply["status"] = view.status
+                reply["runningTool"] = view.running_tool
             elif room("text", text):
                 reply["text"] = text
                 reply["reasoning"] = reasoning
@@ -468,7 +471,7 @@ def build_watch_reply(
 
     if view.prompt is not None and room("prompt", view.prompt):
         reply["prompt"] = view.prompt
-        reply["promptRound"] = frm.prompt_round + 1
+        reply["promptRound"] = view.prompt_round
         spend("prompt", view.prompt)
     if view.details is not None and room("details", view.details):
         reply["details"] = view.details

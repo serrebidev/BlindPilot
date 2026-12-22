@@ -238,3 +238,13 @@ def test_cancelled_ask_never_sends():
 def test_platform_names(monkeypatch, platform, expected):
     monkeypatch.setattr("brynify.sys.platform", platform)
     assert brynify_platform() == expected
+
+
+def test_a_connection_cut_mid_answer_is_an_error_not_a_crash():
+    import http.client
+
+    def cut(*_args):
+        raise http.client.IncompleteRead(b"")
+
+    result = BrynifyClient(token="t", transport=cut).inbox(1)
+    assert not result.ok and "Could not reach" in result.error

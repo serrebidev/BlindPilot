@@ -6,10 +6,9 @@ adapter here marshals every call across with the same CallAfter-and-wait
 pattern the question and permission dialogs use, and the time limit is
 generous because a dialog may be part of the answer.
 
-Conversations are the open session tabs. A controller's id for one is its
-place among them ("c1", "c2", ... in tab order, handed out afresh by every
-list), so ids are only promised between a list and the next action --
-closing or opening a tab renumbers the rest, the way tabs themselves do.
+Conversations are the open session tabs. Each is given an id ("c1", "c2",
+...) the first time it is seen and keeps it until it closes, so a message
+never lands in a different tab because another one closed.
 
 The windows: sign-in, devices and sharing, and a controller window for
 driving another computer's BlindPilot from this one. Network work happens
@@ -22,6 +21,9 @@ SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
+import itertools
+import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -35,6 +37,9 @@ from remote_protocol import HostView
 
 PAD_DIALOG = 12
 _GUI_TIMEOUT = 60
+# Shared by every listener of this run: turning Listen off and on again must
+# not hand an old id to a different tab.
+_SERIALS = itertools.count(1)
 
 
 class _GuiFailed(Exception):
@@ -51,7 +56,9 @@ class BrynifyGuiBackend:
         self._staging.mkdir(parents=True, exist_ok=True)
         # Files staged for messages that were never sent do not pile up.
         for stale in self._staging.iterdir():
-            if stale.is_file():
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+            else:
                 stale.unlink(missing_ok=True)
 
     # -- GUI-thread marshal ---------------------------------------------------
@@ -87,13 +94,13 @@ class BrynifyGuiBackend:
         """GUI thread: conversation id -> panel, in tab order."""
         notebook = self._frame.notebook
         panels: dict[str, Any] = {}
-        serial = 0
         for index in range(notebook.GetPageCount()):
             page = notebook.GetPage(index)
             if page.__class__.__name__ != "SessionPanel":
                 continue
-            serial += 1
-            panels[f"c{serial}"] = page
+            if not getattr(page, "_remote_id", ""):
+                page._remote_id = f"c{next(_SERIALS)}"
+            panels[page._remote_id] = page
         self._panels = panels
         return panels
 
@@ -155,8 +162,9 @@ class BrynifyGuiBackend:
                         index,
                     )
                 )
-            is_current = index == len(turns) - 1 and panel._run_in_progress()
-            if turn.response.strip() or is_current:
+            # An answer still arriving is the stream, not a message: a watch
+            # never sends the same message twice, so an empty one stays empty.
+            if turn.response.strip():
                 next_id += 1
                 out.append(
                     (
@@ -200,6 +208,7 @@ class BrynifyGuiBackend:
                 text=str(getattr(panel, "_streamed_assistant", "") or "") if running else "",
                 reasoning=str(getattr(panel, "_streamed_reasoning", "") or ""),
                 prompt=prompt,
+                prompt_round=int(getattr(panel, "_remote_prompt_round", 1)),
             )
 
         try:
@@ -222,24 +231,29 @@ class BrynifyGuiBackend:
         self, conversation: str, text: str, attachments: list[tuple[str, bytes]]
     ) -> tuple[bool, bool, str]:
         # Stage attachment bytes on disk first: workers take file paths,
-        # and they read them during the turn, so they stay until the next
-        # send (the constructor clears the directory).
+        # and they read them during the turn, or later when it is queued. Each
+        # message has a folder of its own; the constructor clears them.
         staged: list[str] = []
+        folder = Path(tempfile.mkdtemp(dir=self._staging)) if attachments else self._staging
         for number, (name, data) in enumerate(attachments):
             safe = Path(name).name or "file"
-            path = self._staging / f"{number}-{safe}"
+            path = folder / f"{number}-{safe}"
             path.write_bytes(data)
             staged.append(str(path))
 
         def work() -> tuple[bool, bool]:
             panel = self._panel_for(conversation)
             was_running = bool(panel._run_in_progress())
+            waiting = len(getattr(panel, "_pending_messages", []))
             draft, draft_files = panel.prompt.GetValue(), list(panel._attachments)
             panel.prompt.SetValue(text)
             panel._attachments = staged
             try:
                 panel.send_now()
-                sent = panel._worker is not None
+                if was_running:
+                    sent = len(getattr(panel, "_pending_messages", [])) > waiting
+                else:
+                    sent = panel._worker is not None
             finally:
                 panel.prompt.SetValue(draft)
                 panel._attachments = draft_files
@@ -511,8 +525,6 @@ def _default_device_name() -> str:
 
 
 def _staging_dir() -> Path:
-    import tempfile
-
     return Path(tempfile.gettempdir()) / "blindpilot-remote-uploads"
 
 
@@ -594,8 +606,8 @@ class BrynifyService:
 
     def stop_host(self) -> str:
         if self._host is not None:
+            # Not joined: its long poll can take 20 seconds to come back.
             self._host.stop()
-            self._host.join(timeout=10)
             self._host = None
         self._store(listen=False)
         return "Stopped listening for BlindPilot remote requests."
@@ -651,7 +663,8 @@ class BrynifyService:
         threading.Thread(target=work, name="brynify-login", daemon=True).start()
 
     def show_devices(self) -> None:
-        _DevicesDialog(self._frame, self).ShowModal()
+        with _DevicesDialog(self._frame, self) as dlg:
+            dlg.ShowModal()
 
     def open_remote_window(self) -> None:
         if self._window is not None:
@@ -779,6 +792,7 @@ class _DevicesDialog(wx.Dialog):
         buttons.Add(close, 0)
         sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
         self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
         self.SetMinSize(self.FromDIP(wx.Size(640, 420)))
         # Open at the intended size, not wx's 400x480 default.
         self.SetSize(self.FromDIP(wx.Size(640, 420)))
@@ -804,9 +818,12 @@ class _DevicesDialog(wx.Dialog):
                 return "Devices could not be loaded."
             from brynify_controller import parse_devices
 
-            self._devices = parse_devices(result.data)
+            devices = parse_devices(result.data)
 
             def show() -> None:
+                if not self:
+                    return
+                self._devices = devices
                 self._list.Clear()
                 for device in self._devices:
                     label = device["name"]
@@ -820,7 +837,7 @@ class _DevicesDialog(wx.Dialog):
                     self._list.Append(label)
 
             wx.CallAfter(show)
-            return f"{len(self._devices)} device(s) on this account."
+            return f"{len(devices)} device(s) on this account."
 
         self._run(work)
 
@@ -846,9 +863,9 @@ class _DevicesDialog(wx.Dialog):
                 device_id = str(result.data.get("device_id") or "")
             if not device_id:
                 return "The account server registered this computer without an id."
-            self._service._store(device_id=device_id, device_name=name, listen=False)
+            self._service._store(device_id=device_id, device_name=name)
             self._service._client = None
-            wx.CallAfter(self._refresh)
+            wx.CallAfter(lambda: self._refresh() if self else None)
             return f"Registered this computer as {name}."
 
         self._run(work)
@@ -981,9 +998,16 @@ class _RemotePermissionDialog(wx.Dialog):
                 button.SetDefault()
             buttons.Add(button, 0, wx.RIGHT, pad)
         sizer.Add(buttons, 0, wx.ALL, pad)
-        self.SetEscapeId(wx.ID_ANY)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self.SetSizerAndFit(sizer)
         text.SetFocus()
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        # No button means "leave it for that computer", so wx has none to press.
+        if event.GetKeyCode() == wx.WXK_ESCAPE:
+            self.EndModal(wx.ID_CANCEL)
+        else:
+            event.Skip()
 
     def _pick(self, choice: str) -> None:
         self._choice = choice
@@ -1010,6 +1034,7 @@ class RemoteWindow(wx.Frame):
         self._cancel = threading.Event()
         self._generation = 0
         self._shown_prompt_round = -1
+        self._rendered = ""
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
 
@@ -1076,6 +1101,7 @@ class RemoteWindow(wx.Frame):
     def close_from_app(self) -> None:
         self._cancel.set()
         self._generation += 1
+        self._service._window = None
         try:
             self.Destroy()
         except Exception:
@@ -1113,9 +1139,12 @@ class RemoteWindow(wx.Frame):
                 return
             from brynify_controller import parse_devices
 
-            self._devices = parse_devices(result.data)
+            devices = parse_devices(result.data)
 
             def show() -> None:
+                if not self:
+                    return
+                self._devices = devices
                 self._device_choice.Clear()
                 for device in self._devices:
                     label = device["name"]
@@ -1146,7 +1175,7 @@ class RemoteWindow(wx.Frame):
         index = self._device_choice.GetSelection()
         if index == wx.NOT_FOUND or not (0 <= index < len(self._devices)):
             return
-        self._device = self._devices[index]
+        device = self._device = self._devices[index]
         self._generation += 1
         self._remote = None
         self._conversation_list.Clear()
@@ -1158,9 +1187,13 @@ class RemoteWindow(wx.Frame):
                 return
             from brynify_controller import parse_conversations
 
-            self._conversations = parse_conversations(result.data)
+            conversations = parse_conversations(result.data)
 
             def show() -> None:
+                # Another computer was chosen while this one was answering.
+                if not self or self._device is not device:
+                    return
+                self._conversations = conversations
                 self._conversation_list.Clear()
                 for entry in self._conversations:
                     label = entry["title"] or entry["id"]
@@ -1188,6 +1221,7 @@ class RemoteWindow(wx.Frame):
         self._shown_prompt_round = -1
 
         def watch() -> None:
+            last_error = ""
             while generation == self._generation and not self._cancel.is_set():
                 remote = self._remote
                 if remote is None:
@@ -1210,9 +1244,14 @@ class RemoteWindow(wx.Frame):
                             "BlindPilot remote sign-in expired. Sign in again.",
                         )
                         return
-                    wx.CallAfter(self._service._announce, f"Watching there: {result.error}")
+                    if result.error != last_error:
+                        last_error = result.error
+                        wx.CallAfter(self._service._announce, f"Watching there: {result.error}")
+                    if result.code == "refused":
+                        return  # It answered no; asking again changes nothing.
                     self._cancel.wait(3)
                     continue
+                last_error = ""
                 remote.apply_watch(result.data)
                 wx.CallAfter(self._render)
                 if isinstance(result.data, dict) and result.data.get("hasMore"):
@@ -1285,7 +1324,7 @@ class RemoteWindow(wx.Frame):
     # -- rendering -----------------------------------------------------------------
 
     def _render(self) -> None:
-        remote = self._remote
+        remote = self._remote if self else None
         if remote is None:
             return
         lines: list[str] = []
@@ -1302,8 +1341,21 @@ class RemoteWindow(wx.Frame):
             lines.append(f"{who}: {content}" if content else f"{who}:")
         if remote.stream_text:
             lines.append(f"Assistant (streaming): {remote.stream_text}")
-        self._messages.SetValue("\n\n".join(lines))
-        self._messages.SetInsertionPointEnd()
+        shown = "\n\n".join(lines)
+        if shown != self._rendered:
+            # Leave the caret where the person is reading; follow the end
+            # only when they were already there.
+            caret = self._messages.GetInsertionPoint()
+            following = caret >= self._messages.GetLastPosition()
+            if self._rendered and shown.startswith(self._rendered):
+                self._messages.AppendText(shown[len(self._rendered) :])
+            else:
+                self._messages.SetValue(shown)
+            self._rendered = shown
+            if following:
+                self._messages.SetInsertionPointEnd()
+            else:
+                self._messages.SetInsertionPoint(min(caret, self._messages.GetLastPosition()))
         bits = [remote.title or remote.conversation_id]
         if remote.folder:
             bits.append(remote.folder)
@@ -1339,6 +1391,8 @@ class RemoteWindow(wx.Frame):
             wx.CallAfter(self._service._announce, f"Sending there failed. {result.error}")
 
             def restore() -> None:
+                if not self:
+                    return
                 # A failed send keeps the typed message here for a retry.
                 if not self._composer.GetValue().strip():
                     self._composer.SetValue(text)
@@ -1396,6 +1450,8 @@ class RemoteWindow(wx.Frame):
             wx.CallAfter(self._service._announce, "New conversation started there.")
 
             def show() -> None:
+                if not self:
+                    return
                 self._on_device_choice(None)
                 if new_id:
                     self._open(new_id)

@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.3 - 2026-12-22
+
+Bug-fix release. Chat tool calls keep arguments streamed without a call id, so web search gets its query. OpenRouter reports a balance. Home on an empty list no longer raises. Kept transcripts survive backup and restore and no longer overwrite each other, and the remote sign-in stays out of backups. BlindPilot remote delivers finished answers, keeps conversation ids stable, does not reopen a dismissed prompt, survives dropped connections, and refuses unknown access levels.
+
 ## v0.78.2 - 2026-12-22
 
 BlindPilot remote is the new name for the remote-sessions menu and windows (the service behind it is still a Brynify account). Registration, sign-in persistence, and the remote conversation window now work against a real Brynify account: registering a computer sends the device id the server requires and reads its nested reply, a successful sign-in actually saves its token, and the remote window opens laid out at its intended size instead of as a blank frame. The devices dialog opens at its intended size with the Register button visible, a failed remote send puts the typed message back for a retry, and forgetting your own device no longer makes the server resurrect it as an empty stub.
