@@ -34,7 +34,6 @@ def _worker(monkeypatch, send, histories=(), start=None, session_id=None, approv
     pending = list(histories) or [[]]
     monkeypatch.setattr(museai_worker, "find_backend_cli", lambda _backend: "muse-cli")
     monkeypatch.setattr(museai_worker, "STATUS_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(museai_worker, "QUIET_SECONDS", 0)
 
     def fake_run(self, binary, args, timeout, track=False):
         calls.append(args)
@@ -205,6 +204,54 @@ def test_a_reopened_chat_still_running_is_followed_until_its_answer(monkeypatch)
 
     assert not [c for c in calls if c[0] == "send"]
     assert _said(events) == ["## Status\n\nTests running.", "## Done\n\nReleased v1.2."]
+    assert ("complete", "## Done\n\nReleased v1.2.") in events
+
+
+def _step_event(seq):
+    """A working step stamped now: the chat is busy, not quiet."""
+    event = _event(seq, "")
+    event["occurred_at_ms"] = int(time.time() * 1000)
+    return event
+
+
+def test_the_turn_ends_with_the_reply_not_when_the_chat_goes_quiet(monkeypatch):
+    """muse.ai often keeps working after it answers (background workers,
+    follow-up updates). The reply the send returns is the turn's answer:
+    the turn completes with it at once, while the chat is still posting
+    steps, instead of staying open until the chat goes quiet. What arrives
+    after the answer is the window idle watch's to follow."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = [_event(5, "An answer from an earlier turn")]
+    busy = old + [_event(9, "Done."), _step_event(10), _step_event(11)]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(0, json.dumps({"sent": True, "reply": {"text": "Done.", "message_id": "m9"}}), ""),
+        histories=[old, busy],
+        session_id="chat-9",
+    )
+    started = time.monotonic()
+    worker.run()
+    assert time.monotonic() - started < 4
+    assert _said(events) == ["Done."]
+    assert ("complete", "Done.") in events
+
+
+def test_a_followed_chat_ends_at_its_answer_not_when_it_goes_quiet(monkeypatch):
+    """Following a chat that is still working: its direct answer ends the
+    turn as soon as the answer has been relayed, even though the agent
+    keeps posting steps afterwards."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = [_event(5, "Earlier answer")]
+    answered = old + [_event(7, "## Done\n\nReleased v1.2.")]
+    busy = answered + [_step_event(8), _step_event(9)]
+    worker, _calls, events = _worker(
+        monkeypatch, send=None, histories=[old, answered, busy], session_id="chat-9"
+    )
+    worker._prompt = None
+    started = time.monotonic()
+    worker.run()
+    assert time.monotonic() - started < 4
+    assert _said(events) == ["## Done\n\nReleased v1.2."]
     assert ("complete", "## Done\n\nReleased v1.2.") in events
 
 

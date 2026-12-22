@@ -55,8 +55,6 @@ from process_utils import (
 REPLY_WAIT_SECONDS = 3600
 # How often the chat is read for status updates while the agent works.
 STATUS_POLL_SECONDS = 5
-# An answer ends the turn once the chat has been quiet this long.
-QUIET_SECONDS = 45
 # How far the PC's clock may run ahead of muse.ai's before a fresh status looks old.
 STATUS_SKEW_SECONDS = 60
 # A reply whose first status is stamped this much before the sent message
@@ -630,18 +628,21 @@ class MuseAiWorker(_TurnWorker):
             self._relayed.add(final_id)
         if fresh:
             self._on_activity("assistant", text)
-        # muse.ai often answers and carries on (background workers, follow-up
-        # updates), so the turn stays open until the chat has gone quiet.
-        later = self._watch(binary, session, baseline, text)
+        # The reply is the turn's answer, and the turn ends with it. muse.ai
+        # often carries on after answering (background workers, follow-up
+        # updates), but the window watches the chat while it is idle and
+        # follows whatever arrives after the answer, so staying open for it
+        # here would only hold the finished answer out of the list and keep
+        # the tab in its responding state long after the reply completed.
         self._settled.set()
-        self._on_complete(later or text)
+        self._on_complete(text)
 
     def _follow(self, binary: str, session: str) -> None:
         """Sit in on a chat whose last message has no answer yet.
 
         A reopened conversation can still be running on muse.ai's machine.
         Nothing is sent: every update it posts from here is relayed, and the
-        turn ends once it has answered and the chat has gone quiet.
+        turn ends once it has answered.
         """
         self._on_started()
         self._on_activity("tool", "muse.ai is still working on this. Following it.")
@@ -667,11 +668,13 @@ class MuseAiWorker(_TurnWorker):
         )
 
     def _watch(self, binary: str, session: str, baseline: int, answer: str = "") -> Optional[str]:
-        """Relay what the agent posts until it has answered and gone quiet.
+        """Relay what the agent posts until it has answered.
 
-        Its latest direct answer is the turn's answer. Quiet means no event of
-        any kind, working steps included, for QUIET_SECONDS: an answer with
-        work still visibly going on is not the end of the turn. Returns None
+        Its latest direct answer is the turn's answer, and the turn ends the
+        moment that answer has been relayed: steps or follow-up updates the
+        agent posts afterwards are the window idle watch's to follow, and
+        waiting here for the chat to go quiet first kept a finished answer
+        out of the list and the tab in its responding state. Returns None
         if Stop was pressed.
         """
         deadline = time.monotonic() + REPLY_WAIT_SECONDS
@@ -690,8 +693,7 @@ class MuseAiWorker(_TurnWorker):
                 self._relay(seq, message_id, text)
                 if direct:
                     answer = text
-            latest = max((when for seq, when in self._steps if seq > baseline), default=0)
-            if answer and time.time() - latest / 1000 >= QUIET_SECONDS:
+            if answer:
                 return answer
         return answer
 
