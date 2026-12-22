@@ -97,3 +97,14 @@ def test_a_preview_load_finishing_after_the_app_is_gone_is_not_posted(monkeypatc
     app.HistoryDialog._load_preview(dialog)
 
     assert queued == []
+
+
+def test_worktree_finishing_after_shutdown_does_not_post(monkeypatch):
+    queued = []
+    _gone_app(monkeypatch, queued)
+    monkeypatch.setattr(app.threading, "Thread", _Thread)
+    monkeypatch.setattr(app, "create_worktree", lambda *_: ("project", ""))
+    monkeypatch.setattr(app, "announce", lambda *_: None)
+    stub = type("Frame", (), {"_worktree_ready": lambda *_: None})()
+    app.MainFrame._open_worktree_session(stub, "project", "branch", "title")
+    assert queued == []

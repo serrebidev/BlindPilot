@@ -159,6 +159,8 @@ def test_creating_a_worktree_speaks_first_and_off_the_window_thread(frame, monke
     blindpilot_app.MainFrame._open_worktree_session(stub, "C:/proj", "fix", "Fix it")
 
     assert finished.wait(timeout=5)
+    workers[0].join(timeout=5)
+    assert not workers[0].is_alive()
 
     # The sentence is spoken before the thread starts, so it always comes first.
     assert events[0] == "Creating a worktree for fix."

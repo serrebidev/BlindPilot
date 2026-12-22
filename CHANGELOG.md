@@ -2,9 +2,9 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.76.0 - 2026-12-21
+## v0.76.1 - 2026-12-21
 
-Long conversations now append streamed rows without rescanning history. Message lists use bounded previews and Enter opens full text. Chat gains message groups, pinned and renamed conversations, paste and drop attachments, response speech choices, optional automatic compaction, and four built-in providers. Antigravity reports quota windows.
+Long conversations now append streamed rows without rescanning history. Message lists use bounded previews and Enter opens full text. Chat gains message groups, pinned and renamed conversations, paste and drop attachments, response speech choices, optional automatic compaction, and four built-in providers. Antigravity reports quota windows. Worktree creation handles application shutdown safely.
 
 ## v0.75.1 - 2026-12-21
 

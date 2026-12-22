@@ -450,12 +450,13 @@ def _call_after_alive(callback: Callable[..., object], *args: object) -> None:
     dropped instead: the receiving end checks for a dead window too, so
     nothing that could have been shown is lost.
     """
-    if wx.GetApp() is None:
+    app = wx.GetApp()
+    if not app:
         return
     try:
         wx.CallAfter(callback, *args)
     except Exception:
-        if wx.GetApp() is not None:
+        if app and wx.GetApp() is app:
             raise
 
 
@@ -467,7 +468,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.76.0"
+APP_VERSION = "0.76.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -8745,6 +8746,9 @@ class SessionPanel(wx.Panel):
         was_on = self._selected_row()
         had_focus = self._responses_ctrl().HasFocus()
         text_mode = SETTINGS.text_view
+        if text_mode and getattr(self, "_row_view", 0):
+            self._row_view = 0
+            self.responses.SetName("Responses")
         sizer = self.GetSizer()
         sizer.Show(self.responses, not text_mode)
         sizer.Show(self.responses_text, text_mode)
@@ -20909,12 +20913,14 @@ class MainFrame(wx.Frame):
 
         def work() -> None:
             path, why = create_worktree(folder, branch)
-            wx.CallAfter(self._worktree_ready, path, why, branch, title)
+            _call_after_alive(self._worktree_ready, path, why, branch, title)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _worktree_ready(self, path: str, why: str, branch: str, title: str) -> None:
         """Open the session git just made, or say why it could not."""
+        if not self:
+            return
         if why:
             self._set_status_text(why)
             announce(why)
