@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import threading
 
+import agent_backends
 import claude_session
 
 
@@ -105,6 +106,8 @@ def _fake_run(monkeypatch, returncode: int, stdout: str = "", stderr: str = ""):
         return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 
     monkeypatch.setattr(claude_session.subprocess, "run", run)
+    # The first look at the login shell's PATH is a `subprocess.run` of its own.
+    monkeypatch.setattr(agent_backends, "login_shell_path_dirs", list)
     return calls
 
 

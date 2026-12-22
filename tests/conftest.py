@@ -7,6 +7,7 @@ import queue
 import shutil
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -273,7 +274,13 @@ def _forget_every_held_process() -> None:
     Replacing the singleton rather than only draining it, because a pool
     carries more than its processes: `on_reap` is a callback the window
     installs, and `drop_all` leaves it in place.
+
+    A window a test closed empties the pool from a thread of its own, up to
+    three seconds later, and would empty the next test's pool instead.
     """
+    for thread in threading.enumerate():
+        if thread.name == "backend-shutdown":
+            thread.join(10)
     running = backend_pool._pool
     if running is not None:
         running.drop_all()
@@ -330,6 +337,41 @@ def no_announcement_outlives_its_test():
     _settle_announcements()
     yield
     _settle_announcements()
+
+
+@pytest.fixture(autouse=True)
+def no_window_timer_or_sound_outlives_its_test(monkeypatch):
+    """Stop what a test window leaves running when it is destroyed unclosed.
+
+    Its working sound kept starting players, and its dictation read-back spoke
+    the old prompt into whichever test next let the event loop run.
+    """
+    import earcons
+
+    players = []
+    start = earcons.Earcons._start_periodic
+
+    def start_periodic(self, every_seconds):
+        players.append(self)
+        start(self, every_seconds)
+
+    monkeypatch.setattr(earcons.Earcons, "_start_periodic", start_periodic)
+    # Looked up before the test, which may put stand-ins in their place.
+    window = sys.modules.get("blindpilot_app")
+    if window is not None:
+        frame_class = window.MainFrame
+        get_app, top_windows = window.wx.GetApp, window.wx.GetTopLevelWindows
+    yield
+    for player in players:
+        player.stop_progress()
+    if window is None or not get_app():
+        return
+    for top in top_windows():
+        if isinstance(top, frame_class):
+            for panel in top._session_panels():
+                if panel._dictation_timer is not None:
+                    panel._dictation_timer.Stop()
+                    panel._dictation_timer = None
 
 
 @pytest.fixture
