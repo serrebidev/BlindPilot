@@ -88,7 +88,7 @@ def test_expired_sign_in_gets_the_readable_words():
     )
     result = _client(transport, token="old").me()
     assert result.signed_out
-    assert result.error == "Your Brynify sign-in has expired. Sign in again."
+    assert result.error == "Your BlindPilot remote sign-in has expired. Sign in again."
 
 
 def test_transport_failure_names_the_server():
@@ -108,6 +108,39 @@ def test_register_device_sends_platform_and_version():
     assert body["name"] == "My PC"
     assert body["platform"] == brynify_platform()
     assert body["app_version"] == "0.78.0"
+
+
+def test_register_device_makes_up_an_id_and_reads_the_nested_answer():
+    # The real server rejects registration without an X-Device-Id header
+    # and answers {"device": {"device_id": ...}}, not a top-level id.
+    transport = ScriptedTransport(
+        [
+            _json({"device": {"device_id": "srv-1"}}, status=201),
+            _json({"device": {"device_id": "srv-1"}}, status=201),
+        ]
+    )
+    client = _client(transport, token="tok")
+    result = client.register_device("My PC", "0.78.0")
+    assert result.ok
+    sent_id = transport.calls[0]["headers"].get("X-Device-Id", "")
+    assert sent_id
+    assert result.data["device_id"] == "srv-1"
+    assert client.device_id == "srv-1"
+    again = client.register_device("My PC", "0.78.0")
+    assert again.ok
+    assert transport.calls[1]["headers"]["X-Device-Id"] == "srv-1"
+
+
+def test_forget_own_device_drops_its_id_before_the_call():
+    # Presenting a forgotten device's own id afterwards makes the server
+    # resurrect it as an empty stub, so forgetting this device must stop
+    # sending the header (and clear it) first.
+    transport = ScriptedTransport([_json({})])
+    client = _client(transport, token="tok", device_id="dev-1")
+    result = client.forget_device("dev-1")
+    assert result.ok
+    assert "X-Device-Id" not in transport.calls[0]["headers"]
+    assert client.device_id == ""
 
 
 def test_ask_polls_until_replied_and_returns_the_reply():

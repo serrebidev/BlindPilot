@@ -146,7 +146,7 @@ class BrynifyHost:
                 break
             if not result.ok:
                 if result.signed_out:
-                    self._status("Brynify sign-in expired. Sign in again to listen.")
+                    self._status("BlindPilot remote sign-in expired. Sign in again to listen.")
                     return
                 # A dropped connection is not fatal: wait a breath and retry.
                 self._cancel.wait(3)

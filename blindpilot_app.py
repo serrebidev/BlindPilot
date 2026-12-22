@@ -17350,9 +17350,11 @@ class MainFrame(wx.Frame):
 
         menubar.Append(self._build_model_menu(), "&Model")
         menubar.Append(self._build_projects_menu(), "&Projects")
-        # Brynify, not Remote: every letter of "Remote" belongs to a menu or
-        # a chat button (test_chat_startup_focus pins buttons off menu keys).
-        menubar.Append(self._build_remote_menu(), "&Brynify")
+        # BlindPilot remote (Alt+B): the user-facing name of the Brynify
+        # service. Not just "Remote": every letter of "Remote" belongs to a
+        # menu or a chat button (test_chat_startup_focus pins buttons off
+        # menu keys).
+        menubar.Append(self._build_remote_menu(), "&BlindPilot remote")
 
         # ----- Options: how much of a run is narrated -----
         options_menu = wx.Menu()
@@ -19053,29 +19055,29 @@ class MainFrame(wx.Frame):
         menu = wx.Menu()
         self._menu_item(
             menu,
-            "&Sign in to Brynify…",
+            "&Sign in to BlindPilot remote…",
             "Sign in so your other computers can drive this one's conversations",
             lambda: self._brynify().show_sign_in(),
         )
         self._menu_item(
             menu,
             "&Devices and sharing…",
-            "Register this computer and share it with a Brynify username",
+            "Register this computer and share it with a username",
             lambda: self._brynify().show_devices(),
         )
         self._brynify_listen_item = menu.AppendCheckItem(
             wx.ID_ANY,
             "&Listen for requests",
-            "Answer Brynify requests from your other computers",
+            "Answer BlindPilot remote requests from your other computers",
         )
         self.Bind(
             wx.EVT_MENU,
-            _gui_work("Brynify listen", lambda _e: self._toggle_brynify_listen()),
+            _gui_work("BlindPilot remote listen", lambda _e: self._toggle_brynify_listen()),
             self._brynify_listen_item,
         )
         self._menu_item(
             menu,
-            "&Open remote conversation…",
+            "&Open a BlindPilot remote conversation…",
             "Drive a conversation on another of your computers",
             lambda: self._brynify().open_remote_window(),
         )

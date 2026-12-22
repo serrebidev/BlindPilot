@@ -1,5 +1,7 @@
 """The Brynify account system client: sign-in, devices, and requests.
 
+BlindPilot presents this service to users as BlindPilot remote.
+
 Brynify (account.brynify.me) gives an account whose computers can ask each
 other for things: a controller computer sends a named action to a device
 and waits (long-polling) for its answer, and a device answering on its own
@@ -32,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -202,7 +205,7 @@ class BrynifyClient:
         if not result.error:
             result.error = f"The account server answered {status}"
         if status == 401 and result.code == "player_session_invalid":
-            result.error = "Your Brynify sign-in has expired. Sign in again."
+            result.error = "Your BlindPilot remote sign-in has expired. Sign in again."
         if status == 429:
             result.error = (
                 "The account server is getting too many requests from here. "
@@ -239,15 +242,36 @@ class BrynifyClient:
     # -- this computer as a device -------------------------------------------------
 
     def register_device(self, name: str, app_version: str, cancel: Any = None) -> BrynifyResult:
-        """Register this computer; data carries device_id on success."""
-        return self.call(
+        """Register this computer; data carries device_id on success.
+
+        The server wants this device's own id in the X-Device-Id header
+        even on the first registration, so when none is known yet one is
+        made up here and kept for every later call. The answer nests the
+        device ({"device": {"device_id": ...}}); the id is lifted to the
+        top level and adopted as this client's device id.
+        """
+        if not self._device_id:
+            self._device_id = uuid.uuid4().hex
+        result = self.call(
             "POST",
             "/devices",
             {"name": name, "platform": brynify_platform(), "app_version": app_version},
             cancel=cancel,
         )
+        if result.ok and isinstance(result.data, dict):
+            device_id = _json_str(result.data.get("device"), "device_id") or _json_str(
+                result.data, "device_id"
+            )
+            if device_id:
+                result.data["device_id"] = device_id
+                self._device_id = device_id
+        return result
 
     def forget_device(self, device_id: str) -> BrynifyResult:
+        # Forgetting this device while still presenting its id makes the
+        # server resurrect it as an empty stub, so drop the id first.
+        if device_id == self._device_id:
+            self._device_id = ""
         return self.call("DELETE", "/devices/" + urllib.parse.quote(device_id, safe=""))
 
     def devices(self) -> BrynifyResult:

@@ -573,9 +573,9 @@ class BrynifyService:
     def start_host(self) -> str:
         section = self.settings()
         if not section.get("token"):
-            return "Sign in to Brynify first (Remote menu, Sign in)."
+            return "Sign in to BlindPilot remote first (BlindPilot remote menu, Sign in)."
         if not section.get("device_id"):
-            return "Register this computer first (Remote menu, Devices and sharing)."
+            return "Register this computer first (BlindPilot remote menu, Devices and sharing)."
         if self.listening():
             return f"Already listening as {self._device_label()}."
         from brynify_host import BrynifyHost
@@ -590,7 +590,7 @@ class BrynifyService:
         )
         self._host.start()
         self._store(listen=True)
-        return f"Listening for Brynify requests as {self._device_label()}."
+        return f"Listening for BlindPilot remote requests as {self._device_label()}."
 
     def stop_host(self) -> str:
         if self._host is not None:
@@ -598,7 +598,7 @@ class BrynifyService:
             self._host.join(timeout=10)
             self._host = None
         self._store(listen=False)
-        return "Stopped listening for Brynify requests."
+        return "Stopped listening for BlindPilot remote requests."
 
     def maybe_start_host(self) -> None:
         """At launch: resume listening when the saved setting says so."""
@@ -631,12 +631,17 @@ class BrynifyService:
             dlg.Destroy()
 
         def work() -> None:
-            result = self.client().login(user, password)
+            client = self.client()
+            result = client.login(user, password)
             if result.ok:
-                self._store(token=self.client().token, username=user)
+                # The token on the client that just logged in, read before
+                # any client() rebuild: client() compares against the
+                # saved (still empty) token and would hand back a fresh
+                # signed-out client here, storing "" after a good login.
+                self._store(token=client.token, username=user)
                 self._client = None
                 message = (
-                    f"Signed in to Brynify as {user}. Open Devices and sharing "
+                    f"Signed in to BlindPilot remote as {user}. Open Devices and sharing "
                     "to register this computer."
                 )
             else:
@@ -659,7 +664,9 @@ class BrynifyService:
 
 class _SignInDialog(wx.Dialog):
     def __init__(self, parent: Any) -> None:
-        super().__init__(parent, title="Sign in to Brynify", style=wx.DEFAULT_DIALOG_STYLE)
+        super().__init__(
+            parent, title="Sign in to BlindPilot remote", style=wx.DEFAULT_DIALOG_STYLE
+        )
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
         intro = wx.StaticText(
@@ -702,7 +709,7 @@ class _DevicesDialog(wx.Dialog):
     def __init__(self, parent: Any, service: BrynifyService) -> None:
         super().__init__(
             parent,
-            title="Brynify devices and sharing",
+            title="BlindPilot remote devices and sharing",
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._service = service
@@ -773,6 +780,8 @@ class _DevicesDialog(wx.Dialog):
         sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
         self.SetSizer(sizer)
         self.SetMinSize(self.FromDIP(wx.Size(640, 420)))
+        # Open at the intended size, not wx's 400x480 default.
+        self.SetSize(self.FromDIP(wx.Size(640, 420)))
         self._refresh()
 
     # -- data -----------------------------------------------------------------
@@ -989,7 +998,9 @@ class RemoteWindow(wx.Frame):
 
     def __init__(self, parent: Any, service: BrynifyService) -> None:
         super().__init__(
-            parent, title="Remote BlindPilot", style=wx.DEFAULT_FRAME_STYLE | wx.RESIZE_BORDER
+            parent,
+            title="BlindPilot remote",
+            style=wx.DEFAULT_FRAME_STYLE | wx.RESIZE_BORDER,
         )
         self._service = service
         self._devices: list[dict] = []
@@ -1047,12 +1058,17 @@ class RemoteWindow(wx.Frame):
         new = wx.Button(self, label="&New conversation there")
         new.Bind(wx.EVT_BUTTON, lambda _event: self._on_new())
         actions.Add(new, 0, wx.RIGHT, pad)
+        # Right-align by stretch: wx.ALIGN_RIGHT is not a valid flag in a
+        # horizontal sizer (wx asserts and the window never gets its sizer).
+        actions.AddStretchSpacer(1)
         close = wx.Button(self, label="&Close")
         close.Bind(wx.EVT_BUTTON, lambda _event: self.close_from_app())
-        actions.Add(close, 0, wx.ALIGN_RIGHT)
+        actions.Add(close, 0)
         sizer.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self.SetSizer(sizer)
         self.SetMinSize(self.FromDIP(wx.Size(760, 560)))
+        # Open at the intended size, not wx's 400x480 default.
+        self.SetSize(self.FromDIP(wx.Size(760, 560)))
         self.Bind(wx.EVT_CLOSE, self._on_close_event)
 
     # -- lifecycle -----------------------------------------------------------------
@@ -1191,7 +1207,7 @@ class RemoteWindow(wx.Frame):
                     if result.signed_out:
                         wx.CallAfter(
                             self._service._announce,
-                            "Brynify sign-in expired. Sign in again.",
+                            "BlindPilot remote sign-in expired. Sign in again.",
                         )
                         return
                     wx.CallAfter(self._service._announce, f"Watching there: {result.error}")
@@ -1317,8 +1333,17 @@ class RemoteWindow(wx.Frame):
 
         def work() -> None:
             result = self._ask(rp.ACTION_SEND, {"conversation": conversation_id, "text": text})
-            message = "Sent there." if result.ok else f"Sending there failed. {result.error}"
-            wx.CallAfter(self._service._announce, message)
+            if result.ok:
+                wx.CallAfter(self._service._announce, "Sent there.")
+                return
+            wx.CallAfter(self._service._announce, f"Sending there failed. {result.error}")
+
+            def restore() -> None:
+                # A failed send keeps the typed message here for a retry.
+                if not self._composer.GetValue().strip():
+                    self._composer.SetValue(text)
+
+            wx.CallAfter(restore)
 
         self._thread(work)
 
