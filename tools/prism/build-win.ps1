@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw "git fetch of Prism pin $Pin failed" }
 git -C $Source checkout --quiet $Pin
 if ($LASTEXITCODE -ne 0) { throw "git checkout of Prism pin $Pin failed" }
 
-cmake -S $Source -B $Build -G 'Visual Studio 17 2022' -A x64 `
+cmake -S $Source -B $Build -A x64 `
     -DPRISM_ENABLE_TESTS=OFF -DPRISM_ENABLE_DEMOS=OFF -DBUILD_SHARED_LIBS=ON
 if ($LASTEXITCODE -ne 0) { throw 'Prism cmake configure failed' }
 cmake --build $Build --config Release -j 4

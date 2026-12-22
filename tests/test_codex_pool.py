@@ -2402,6 +2402,12 @@ def _launch_on_each_account(monkeypatch, procs: list) -> list:
     launched: list = []
 
     def fake_popen(*_args, **_kwargs):
+        argv = _args[0] if _args else _kwargs.get("args", [])
+        if "app-server" not in argv:
+            # Not a launch this test counts. The patch sits on the real
+            # subprocess.Popen, so another thread's unrelated spawn must
+            # neither consume a handed-out process nor fail for it.
+            return _FakeProc()
         launched.append(procs[len(launched)])
         return launched[-1]
 
