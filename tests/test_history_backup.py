@@ -231,7 +231,7 @@ def test_same_named_transcripts_kept_together_do_not_overwrite(tmp_path, monkeyp
     assert _contents(_kept_pair(tmp_path, monkeypatch)) == {"one", "two"}
 
 
-@pytest.mark.parametrize("flat", [False, True], ids=["now", "backup made before 0.78.3"])
+@pytest.mark.parametrize("flat", [False, True], ids=["now", "backup made before 0.78.4"])
 def test_restored_kept_transcripts_are_readable_and_live_ones_stay(live_db, monkeypatch, flat):
     tmp, db_path, settings = live_db
     kept = _kept_pair(tmp, monkeypatch)

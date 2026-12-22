@@ -16,6 +16,15 @@ import pytest
 import backend_pool
 
 
+if sys.platform == "darwin":
+    # The app loads AppKit as it starts. Unloaded, the first test to announce
+    # anything pays for it inside whatever callback it is timing.
+    try:
+        import AppKit  # noqa: F401
+    except ImportError:
+        pass
+
+
 @pytest.fixture(autouse=True)
 def git_commands_use_their_own_repository(monkeypatch):
     """A Git hook's repository must not leak into temporary test repositories.
@@ -357,7 +366,10 @@ def no_window_timer_or_sound_outlives_its_test(monkeypatch):
 
     monkeypatch.setattr(earcons.Earcons, "_start_periodic", start_periodic)
     # Looked up before the test, which may put stand-ins in their place.
+    # Some files load the app on a stand-in wx, which has no windows to clean.
     window = sys.modules.get("blindpilot_app")
+    if window is not None and not isinstance(getattr(window.wx, "__file__", None), str):
+        window = None
     if window is not None:
         frame_class = window.MainFrame
         get_app, top_windows = window.wx.GetApp, window.wx.GetTopLevelWindows

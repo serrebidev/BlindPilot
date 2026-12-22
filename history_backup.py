@@ -376,7 +376,7 @@ def restore_backup(
             (kept_target / "copies").mkdir(parents=True, exist_ok=True)
             for name, data in kept_data.items():
                 # Only the file name is taken from the archive. Backups made
-                # before 0.78.3 listed the copies beside the index.
+                # before 0.78.4 listed the copies beside the index.
                 if name == "kept_transcripts/index.json":
                     destination = kept_target / "index.json"
                     data = _merged_kept_index(destination, data)

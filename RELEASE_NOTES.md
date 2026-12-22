@@ -1,4 +1,4 @@
-# BlindPilot 0.78.3
+# BlindPilot 0.78.4
 
 A bug-fix release, from an audit of the app and its own error logs.
 
