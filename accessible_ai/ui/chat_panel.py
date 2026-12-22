@@ -169,6 +169,7 @@ class ChatPanel(wx.Panel):
         self.pending_attachments: list[MessageAttachment] = []
         self.history_entries: list[Message] = []
         self._history_view_index = 0
+        self._keep_history_selection_on_focus = False
         self._visible_indices: list[int] = []
         self.history_view = "list"
         self._pending_transcript: list[str] = []
@@ -822,6 +823,7 @@ class ChatPanel(wx.Panel):
             self, entry.content + self._attachment_display_lines(entry.attachments), title
         ) as dialog:
             dialog.ShowModal()
+        self._keep_history_selection_on_focus = True
         self.history_list.SetFocus()
 
     def on_history_list_key_down(self, event: wx.KeyEvent) -> None:
@@ -901,6 +903,7 @@ class ChatPanel(wx.Panel):
             return
         replacement = self._prompt_for_history_edit(entry)
         if replacement is None:
+            self._keep_history_selection_on_focus = True
             self.history_list.SetFocus()
             return
         message_id = int(entry.id)
@@ -911,6 +914,7 @@ class ChatPanel(wx.Panel):
                 self.history_list.SetSelection(new_index)
                 break
         if self.history_view == "list":
+            self._keep_history_selection_on_focus = True
             self.history_list.SetFocus()
         self.SetStatusText("History item updated.")
 
@@ -1848,7 +1852,36 @@ class ChatPanel(wx.Panel):
     def on_history_focus(self, event: wx.FocusEvent) -> None:
         self._cancel_response_announcement_timer()
         self.assistant_announcement_buffer = ""
+        if event.GetEventObject() is self.history_list:
+            if self._keep_history_selection_on_focus:
+                # A code path that picked an item and is handing focus back
+                # to it (the read view, an edit) set this; landing elsewhere
+                # would lose the place it chose.
+                self._keep_history_selection_on_focus = False
+            else:
+                self._land_on_latest_sent_message()
         event.Skip()
+
+    def _land_on_latest_sent_message(self) -> None:
+        """Put the list cursor on Brandon's latest sent message.
+
+        Tabbing or Shift+Tabbing into History used to read out whatever the
+        rebuilds had left selected, which in practice was the top row: the
+        start of the conversation, the opposite end from the message just
+        sent. Entering the list is a return to the conversation's present,
+        so the cursor belongs on the newest message of his own. A group
+        that shows none of his messages (Responses, Thinking) lands on its
+        last row instead, and the empty-conversation row is left alone.
+        """
+        if self._history_placeholder or not self._visible_indices:
+            return
+        target = len(self._visible_indices) - 1
+        for position in range(target, -1, -1):
+            if self.history_entries[self._visible_indices[position]].role == "user":
+                target = position
+                break
+        if self.history_list.GetSelection() != target:
+            self.history_list.SetSelection(target)
 
     def _cancel_response_announcement_timer(self) -> None:
         timer = self.assistant_announcement_timer
