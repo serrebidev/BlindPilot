@@ -279,3 +279,10 @@ def test_switching_backends_never_replaces_an_active_turn(monkeypatch, tmp_path,
             assert panel._queue_paused is running
         finally:
             frame.Destroy()
+
+
+def test_an_open_museai_tab_notices_new_work_within_ten_seconds():
+    # Follow-up work muse.ai posts after a turn reaches an open tab only
+    # through the idle check; at thirty seconds it sat invisible for half a
+    # minute after the browser already showed it.
+    assert blindpilot_app.SessionPanel._MUSEAI_IDLE_CHECK_MS <= 10_000

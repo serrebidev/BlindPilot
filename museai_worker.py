@@ -54,7 +54,16 @@ from process_utils import (
 # it. Past that the reply still lands in the chat, just not in this turn.
 REPLY_WAIT_SECONDS = 3600
 # How often the chat is read for status updates while the agent works.
-STATUS_POLL_SECONDS = 5
+# Two seconds keeps the wait for new content short: one read to see a
+# message and one more to be sure its text has stopped growing (see
+# `_steady`), so a status update lands within a few seconds of muse.ai
+# posting it instead of ten.
+STATUS_POLL_SECONDS = 2
+# Approvals are checked on a turn's first history read and at most this
+# often after that. The check is a muse-cli call of its own, and running
+# it before every read made each relay wait on an unrelated call and
+# doubled the calls the poll makes.
+APPROVAL_CHECK_SECONDS = 15
 # How far the PC's clock may run ahead of muse.ai's before a fresh status looks old.
 STATUS_SKEW_SECONDS = 60
 # A reply whose first status is stamped this much before the sent message
@@ -186,6 +195,9 @@ class MuseAiWorker(_TurnWorker):
         self._step_said = ""
         self._approval_seen: set[str] = set()
         self._approval_error_said = False
+        # When approvals were last checked; 0 means not yet this turn, so
+        # the first history read always checks.
+        self._approvals_at = 0.0
         # `muse-cli watch`, streaming the chat's live status ("Fetching
         # release") while the turn runs; while it does, the step count is
         # left alone.
@@ -477,7 +489,10 @@ class MuseAiWorker(_TurnWorker):
         """The chat's finished agent messages, oldest first, as (seq, message
         id, text, direct). Direct means an answer to a message, rather than an
         update the agent posted on its own (those carry a reply-to id)."""
-        self._check_approvals(binary)
+        now = time.monotonic()
+        if now - self._approvals_at >= APPROVAL_CHECK_SECONDS:
+            self._approvals_at = now
+            self._check_approvals(binary)
         code, out, _err = self._run(
             binary, ["history", "--thread", session, "--limit", "40", "--raw"], 60
         )

@@ -13355,7 +13355,7 @@ class SessionPanel(wx.Panel):
     # Its answer often says "still on it" and background workers post later,
     # so an open muse.ai tab looks at the chat every so often while no turn is
     # running, and follows it again when anything new has happened.
-    _MUSEAI_IDLE_CHECK_MS = 30_000
+    _MUSEAI_IDLE_CHECK_MS = 10_000
 
     def _watch_museai_later(self, seen: Optional[int] = None) -> None:
         if seen is not None:

@@ -491,3 +491,44 @@ def test_a_turn_says_connecting_and_connected_before_it_sends(monkeypatch):
         "Sent to muse.ai. Waiting for its reply.",
     ]
     assert _said(events) == ["Done"]
+
+
+def test_the_history_poll_stays_fast_enough_for_live_content():
+    # What muse.ai has already posted must not sit unread for seconds: the
+    # poll interval, doubled by the two-read rule in `_steady`, is the wait
+    # between a status update existing and it reaching the conversation.
+    assert museai_worker.STATUS_POLL_SECONDS <= 2
+
+
+def test_approval_checks_do_not_ride_on_every_history_read(monkeypatch):
+    worker, calls, _events = _worker(
+        monkeypatch,
+        send=None,
+        histories=[[_event(5, "An answer from an earlier turn")]],
+        session_id="chat-9",
+    )
+    for _ in range(4):
+        worker._messages("muse-cli", "chat-9")
+    history = [c for c in calls if c[0] == "history"]
+    approvals = [c for c in calls if c[:2] == ["raw", "egress.approvals"]]
+    assert len(history) == 4
+    # The first read of a turn checks; later reads do not wait on the
+    # approvals call, which is throttled by APPROVAL_CHECK_SECONDS.
+    assert len(approvals) == 1
+
+
+def test_a_message_still_growing_is_relayed_once_at_its_final_text(monkeypatch):
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = [_event(5, "An answer from an earlier turn")]
+    growing = old + [_event(9, "Draft", message_id="a")]
+    grown = old + [_event(9, "Draft, complete", message_id="a")]
+    worker, _calls, events = _worker(
+        monkeypatch, send=None, histories=[old, growing, grown], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.follow_after = 5
+    worker.run()
+    # Two reads must agree before a message is taken, so the half-grown text
+    # never becomes a row; the finished text arrives once, whole.
+    assert _said(events) == ["Draft, complete"]
+    assert ("complete", "Draft, complete") in events
