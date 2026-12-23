@@ -67,7 +67,10 @@ def _voice_call():
         empty = os.open(os.devnull, os.O_RDONLY)
         os.dup2(empty, 0)
         os.close(empty)
-        sys.stdin = os.fdopen(requests)
+        serve = bridge.serve
+        # Whatever handle this muse-cli picks, the requests are on ours: a
+        # release that moves them itself would otherwise read the empty one.
+        bridge.serve = lambda backend, _fd, writer: serve(backend, requests, writer)
         return bridge.main([])
 
     cli.cmd_watch = watch

@@ -19,7 +19,7 @@ import wx
 
 import agent_backends
 import museai_backend
-from owned_process import owned_popen
+import owned_process
 from process_utils import end_process_group, no_window_kwargs, own_group_kwargs
 
 _ATTEMPT = "blindpilot"
@@ -29,6 +29,16 @@ _INSTALL_SECONDS = 600.0
 SHORTCUT = "Ctrl+Shift+G"
 _calls = 0
 _calls_lock = threading.Lock()
+
+
+def _start_process(argv: list[str], **kwargs) -> subprocess.Popen:
+    return owned_process.owned_popen(  # noqa: S603 - fixed argv, no shell
+        argv,
+        stderr=subprocess.DEVNULL,
+        **kwargs,
+        **own_group_kwargs(),
+        **no_window_kwargs(),
+    )
 
 
 def engine_running() -> bool:
@@ -112,17 +122,14 @@ class MuseCall:
         env = agent_backends.subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         env["BLINDPILOT_MUSEAI_CALL"] = "1"
-        proc = owned_popen(  # noqa: S603 - fixed argv, no shell
+        proc = _start_process(
             [binary, "watch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
             env=env,
-            **own_group_kwargs(),
-            **no_window_kwargs(),
         )
         try:
             with self._lock:
@@ -130,7 +137,7 @@ class MuseCall:
                 if self.hanging_up:
                     return "Call ended."
                 self._send(proc, "voice_call_start")
-            for line in proc.stdout:
+            for line in proc.stdout or ():
                 message = self._heard(line)
                 if message:
                     return message
@@ -159,13 +166,10 @@ class MuseCall:
         if not uv or not museai_backend.museai_lacks_voice(uv):
             return
         self._post(self._on_state, "installing", "")
-        proc = owned_popen(  # noqa: S603 - fixed argv, no shell
+        proc = _start_process(
             [uv, "tool", "install", "muse-cli[voice]"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **own_group_kwargs(),
-            **no_window_kwargs(),
         )
         deadline = time.monotonic() + _INSTALL_SECONDS
         try:

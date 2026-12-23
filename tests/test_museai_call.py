@@ -44,7 +44,7 @@ def engine(monkeypatch):
             assert kwargs["env"]["BLINDPILOT_MUSEAI_CALL"] == "1"
             return subprocess.Popen([sys.executable, "-c", ENGINE % body], **kwargs)
 
-        monkeypatch.setattr(museai_call, "owned_popen", popen)
+        monkeypatch.setattr(museai_call, "_start_process", popen)
 
     return use
 
@@ -178,36 +178,43 @@ def test_one_menu_item_calls_and_hangs_up(monkeypatch):
     assert said == before
 
 
-def test_the_engine_starts_only_when_a_call_asks_for_it(monkeypatch):
+def test_only_a_call_starts_the_engine(monkeypatch):
     from museai_cli_patch import sitecustomize
 
     ran = []
-    # Standard input belongs to the test runner here.
-    monkeypatch.setattr(
-        sitecustomize,
-        "os",
-        SimpleNamespace(
-            environ=os.environ,
-            devnull=os.devnull,
-            O_RDONLY=0,
-            dup=lambda fd: ran.append(f"kept {fd}") or 9,
-            open=lambda *_: 8,
-            dup2=lambda new, old: ran.append(f"{new} replaces {old}"),
-            close=lambda _fd: None,
-            fdopen=lambda fd: fd,
-        ),
-    )
-    monkeypatch.setattr(sys, "stdin", None)
     cli = SimpleNamespace(cmd_watch=lambda _args: ran.append("watch"))
-    bridge = SimpleNamespace(main=lambda argv: ran.append(argv))
-    monkeypatch.setitem(sys.modules, "muse_cli", SimpleNamespace(cli=cli, bridge=bridge))
+    monkeypatch.setitem(sys.modules, "muse_cli", SimpleNamespace(cli=cli))
     monkeypatch.delenv("BLINDPILOT_MUSEAI_CALL", raising=False)
     sitecustomize._voice_call()
     cli.cmd_watch(None)
-    monkeypatch.setenv("BLINDPILOT_MUSEAI_CALL", "1")
-    cli.cmd_watch(None)
-    assert ran == ["watch", "kept 0", "8 replaces 0", []]
-    assert sys.stdin == 9
+    assert ran == ["watch"]
+
+
+@pytest.mark.parametrize("fd", ["sys.stdin.fileno()", "os.dup(0)"])
+def test_the_engine_gets_its_requests_whichever_handle_it_reads(monkeypatch, fd):
+    """muse-cli 0.3.35 reads standard input; a later one moves it aside first."""
+    code = f"""
+import os, sys, types
+bridge = types.ModuleType("muse_cli.bridge")
+bridge.serve = lambda backend, fd, writer: print(os.read(fd, 100), os.read(0, 1))
+bridge.main = lambda argv: bridge.serve(None, {fd}, None)
+cli = types.SimpleNamespace(cmd_watch=None)
+package = types.ModuleType("muse_cli")
+package.bridge, package.cli = bridge, cli
+sys.modules.update({{"muse_cli": package, "muse_cli.bridge": bridge}})
+from museai_cli_patch import sitecustomize
+sitecustomize._voice_call()
+cli.cmd_watch(None)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        input=b"start",
+        capture_output=True,
+        env={**os.environ, "BLINDPILOT_MUSEAI_CALL": "1"},
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        timeout=60,
+    )
+    assert done.stdout.strip() == b"b'start' b''", done.stderr
 
 
 @pytest.mark.parametrize(
@@ -232,7 +239,7 @@ def test_only_a_plain_uv_install_gets_voice_support(monkeypatch, tmp_path, requi
 
 def test_voice_support_is_installed_through_uv_before_the_call(engine, monkeypatch):
     engine()
-    start = museai_call.owned_popen
+    start = museai_call._start_process
     installs = []
 
     def popen(argv, **kwargs):
@@ -241,7 +248,7 @@ def test_voice_support_is_installed_through_uv_before_the_call(engine, monkeypat
             return subprocess.Popen([sys.executable, "-c", ""], **kwargs)
         return start(argv, **kwargs)
 
-    monkeypatch.setattr(museai_call, "owned_popen", popen)
+    monkeypatch.setattr(museai_call, "_start_process", popen)
     monkeypatch.setattr(museai_call.museai_backend, "find_uv", lambda: "uv")
     monkeypatch.setattr(museai_call.museai_backend, "museai_lacks_voice", lambda _uv: True)
     call, said, active = _call()
