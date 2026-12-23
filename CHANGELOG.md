@@ -2,6 +2,18 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.3 - 2026-12-23
+
+Fixes found by reading the files the last audit had not reached:
+
+- Agents: Antigravity turns no longer end ten seconds late, a conversation it cannot reopen is announced, and it updates with its own updater instead of npm. Stop works while an opencode 2 turn is starting, and one slow start no longer makes opencode 2 pass for version 1. A `!command` in Codex leaves the prompt after it runs.
+- Responses: a row whose text changes in place is updated in the list and the text view. The Commands view lists running commands. A new conversation drops the old search filter and claude.ai address.
+- History: one damaged store no longer hides every other agent's conversations. What Agents Know refuses to save over, or delete from, a file that changed since it was opened. Changed Files shows lines that begin with `-- `.
+- Sessions: a cancelled GitHub clone is not taken for a finished one, a worktree of a big repository has ten minutes instead of failing early, and the model picked for a worktree session is used. A model you typed survives a refresh of the list.
+- Windows: leaving a muse.ai approval opened from the list leaves it unanswered instead of denying it. Setup does not jump forward when sign-in finishes after you pressed Back. The desktop shortcut goes to the real Desktop folder.
+- Sign-in: paths with spaces work on a Mac, and Linux uses a terminal Orca can read, such as mate-terminal, before xterm.
+- Chat: the model order applies to every tab, and installing an update asks first when a Chat tab is answering or holds unsent text.
+
 ## v0.79.2 - 2026-12-23
 
 A voice call is no longer interrupted by BlindPilot itself. A question a backend asks while a call is running does not open its dialog over the call: it is announced, written into the responses as a notice with its options spelled out, recorded with the decisions, and left unanswered for the backend, so it can be read and answered in words once the call is over. And while a call lasts, the event stream (notices, tool steps, results, thinking) is not read out over the conversation; it waits in the list and on the status line. The assistant's own words, and the call's own announcements (the greeting that says how to hang up, the farewell), still speak as before.

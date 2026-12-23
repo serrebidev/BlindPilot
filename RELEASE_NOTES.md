@@ -1,3 +1,32 @@
+# BlindPilot 0.79.3
+
+This release fixes bugs found by reading the parts of BlindPilot the last check had not reached.
+
+**Agents**
+
+- Antigravity answers finish right away instead of ten seconds late. If it cannot reopen an old conversation, BlindPilot tells you. Updating Antigravity works.
+- Stop works while opencode 2 is still starting.
+- In Codex, a command you run with an exclamation mark no longer stays in the prompt.
+
+**Conversations**
+
+- When a step's text changes, the list and the text view both show the new text.
+- Commands the Agent Ran includes commands that are still running.
+- Ctrl+Shift+N also clears the search filter.
+- If one agent's history is damaged, you still see the conversations of all the others.
+- What Agents Know no longer overwrites or deletes from a file that changed after you opened it.
+
+**Sessions and windows**
+
+- If you cancel a GitHub clone, BlindPilot no longer treats the half-finished folder as complete.
+- Worktrees work for big repositories, and use the model you picked.
+- A model name you typed yourself stays when you refresh the model list.
+- Escape in a muse.ai approval you opened from the list leaves it for later. Before, it denied it.
+- Setup stays where you are if you press Back during sign-in.
+- The desktop shortcut goes to your real Desktop folder, also when OneDrive has moved it.
+- On a Mac, sign-in works when a folder name contains spaces. On Linux, sign-in opens in a terminal that Orca can read, such as MATE Terminal.
+- In Chat, the model order you choose applies to every tab. BlindPilot asks before installing an update if a Chat tab is answering or has text you have not sent.
+
 # BlindPilot 0.79.2
 
 **A voice call is yours now: no dialogs over it, and no event chatter under it.** If a backend asks a question while you are on a call, BlindPilot no longer opens the question dialog on top of the call. The question is announced and put in the responses list with its options spelled out, and the backend is told it went unanswered, so nothing waits on a dialog you never saw; read it and answer in words after you hang up. While a call lasts, BlindPilot also stops reading out the event stream (notices, tool steps, results, thinking) over the conversation. Those lines still land in the list and on the status line. What Muse says to you, and the call's own announcements, still speak as before.

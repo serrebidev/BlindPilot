@@ -471,7 +471,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.2"
+APP_VERSION = "0.79.3"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -19258,10 +19258,11 @@ class MainFrame(wx.Frame):
         running = sum(1 for p in panels if p._worker is not None)
         unsent = sum(1 for p in panels if p.prompt.GetValue().strip())
         book = getattr(self, "chat_book", None)
-        for index in range(book.GetPageCount() if book is not None else 0):
-            chat = cast(Any, book.GetPage(index))
-            running += bool(chat.generating)
-            unsent += bool(chat.message_input.GetValue().strip())
+        if book is not None:
+            for index in range(book.GetPageCount()):
+                chat = cast(Any, book.GetPage(index))
+                running += bool(chat.generating)
+                unsent += bool(chat.message_input.GetValue().strip())
         if not running and not unsent:
             return True
         lost = []
