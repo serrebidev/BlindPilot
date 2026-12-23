@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.13 - 2026-12-22
+
+A muse.ai answer posted while its chat sits open (sent from the phone or the browser, or follow-up work after an answer) now reaches the conversation within a few seconds instead of five to ten. The open tab checks for new work every three seconds instead of ten, a follow takes an already-finished answer on its first read instead of spending two poll cycles agreeing on it, and a follow ends at once when the live stream has already delivered the answer.
+
 ## v0.78.12 - 2026-12-22
 
 A muse.ai decision in a reopened chat now reads as its question and options instead of the raw placeholder token. Loading a chat used the flattened history, which carries the token and not the choices; it now reads the raw history, so the options are spelled out under the message, and a decision that was answered shows its pick marked as answered.

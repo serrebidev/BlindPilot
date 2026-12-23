@@ -1,3 +1,7 @@
+# BlindPilot 0.78.13
+
+**muse.ai answers posted to an open chat arrive sooner.** When muse.ai posted an answer or follow-up work in a conversation you had open (for example, work started on your phone), it could take five to ten seconds to appear here after other devices already showed it. The open tab now checks for new work every three seconds, and once it notices, a finished answer is taken at once instead of after two more slow checks.
+
 # BlindPilot 0.78.12
 
 **muse.ai decisions in a reopened chat now read normally.** Reopening a muse.ai conversation showed a raw placeholder code wherever Muse had asked a question with options, because the history the chat was loaded from carried the code and not the choices. The chat is now loaded from the full history: a decision shows its question and its options, and one you answered on your phone or in the browser shows which option you picked.
