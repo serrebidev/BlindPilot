@@ -127,6 +127,13 @@ def message_choices(payload: dict) -> list[dict]:
     return rows
 
 
+def strip_widget_tokens(text: str) -> str:
+    """The text with inline-widget placeholders removed: a widget's
+    choices travel in the message payload, never in the token the text
+    holds in their place."""
+    return _WIDGET_TOKEN_RE.sub("", text)
+
+
 def _plain(text: object) -> str:
     """muse.ai wraps names in Unicode isolates; a screen reader may read them out."""
     return " ".join(str(text or "").replace("⁨", "").replace("⁩", "").split())

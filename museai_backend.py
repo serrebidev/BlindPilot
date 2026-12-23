@@ -510,26 +510,67 @@ def museai_decide(approval_id: str, decision: str, reason: str = "") -> None:
     museai_result(_cli_json(museai_decision_args(approval_id, decision, reason)))
 
 
+def _snapshot_decision_text(choice: dict) -> str:
+    """One decision as transcript lines, in the panel's own words: the
+    choices spelled out, with the pick marked when the decision has one."""
+    picked = choice.get("selected")
+    lines = ["Muse asked you to choose:" if picked else "Muse asks you to choose:"]
+    for option in choice.get("options") or []:
+        line = f"Option: {option}"
+        if picked == option:
+            line += " (answered)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _snapshot_message_text(body: dict) -> str:
+    """One finished agent message as transcript text: its words, with any
+    inline-widget placeholder replaced by what the widget carries, so a
+    decision reads as its question and options instead of the raw token the
+    web app swaps for them."""
+    from museai_worker import message_choices, strip_widget_tokens
+
+    text = strip_widget_tokens(str(body.get("content") or body.get("display_text") or "")).strip()
+    blocks = [_snapshot_decision_text(choice) for choice in message_choices(body)]
+    return "\n\n".join(part for part in [text, *blocks] if part)
+
+
 def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[str, str]], int]:
     """One chat as (what was asked, everything the agent said back) pairs.
 
     Everything means every message the agent posted after the question --
     status updates included -- joined in order, as the turn showed them.
+
+    The read is the raw history, not the CLI's flattened text: only the raw
+    payload carries a message's widgets, and a decision (an option widget)
+    lives in them. The flattened text holds the widget's placeholder token
+    and nothing else, so a snapshot taken from it showed the raw token and
+    none of the choices.
     """
-    found = _cli_json(["history", "--thread", session_id, "--limit", str(limit)])
+    found = _cli_json(["history", "--thread", session_id, "--limit", str(limit), "--raw"])
+    events = found.get("chat_events") if isinstance(found, dict) else None
     turns: list[tuple[str, list[str]]] = []
     sequence = 0
-    for message in found if isinstance(found, list) else []:
-        if not isinstance(message, dict):
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
             continue
-        if isinstance(message.get("seq"), int):
-            sequence = max(sequence, message["seq"])
-        text = str(message.get("text") or "").strip()
-        if not text:
-            continue
-        if message.get("role") == "user":
-            turns.append((text, []))
-        elif message.get("role") == "assistant":
+        raw = event.get("payload")
+        body: dict = raw if isinstance(raw, dict) else {}
+        try:
+            sequence = max(sequence, int(body.get("seq") or event.get("seq") or 0))
+        except (TypeError, ValueError):
+            pass
+        if event.get("event_name") == "message.user":
+            text = str(body.get("content") or body.get("display_text") or "").strip()
+            if text:
+                turns.append((text, []))
+        elif event.get("event_name") == "message.assistant":
+            # No status yet means the agent is still writing it.
+            if not body.get("status"):
+                continue
+            text = _snapshot_message_text(body)
+            if not text:
+                continue
             if not turns:
                 turns.append(("", []))
             turns[-1][1].append(text)

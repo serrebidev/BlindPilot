@@ -77,7 +77,25 @@ def _gateway(monkeypatch, tmp_path):
         if args[0] == "history":
             assert args[1:3] in (["--thread", "main"], ["--thread", "side"])
             return 0, json.dumps(
-                [{"role": "user", "text": "Remember me?"}, {"role": "assistant", "text": "Yes."}]
+                {
+                    "chat_events": [
+                        {
+                            "event_name": "message.user",
+                            "seq": 1,
+                            "payload": {"role": "user", "content": "Remember me?", "seq": 1},
+                        },
+                        {
+                            "event_name": "message.assistant",
+                            "seq": 2,
+                            "payload": {
+                                "role": "assistant",
+                                "content": "Yes.",
+                                "status": "completed",
+                                "seq": 2,
+                            },
+                        },
+                    ]
+                }
             )
         raise AssertionError(f"Unexpected muse-cli command: {args}")
 
@@ -181,7 +199,7 @@ def test_reopening_a_side_chat_does_not_load_main_first(monkeypatch, tmp_path):
             frame._resume_history(entry)
             _wait(lambda: frame.notebook.GetCurrentPage()._session_id == "side")
             assert frame.notebook.GetCurrentPage()._session_id == "side"
-            assert calls == [["history", "--thread", "side", "--limit", "300"]]
+            assert calls == [["history", "--thread", "side", "--limit", "300", "--raw"]]
         finally:
             frame.Destroy()
 
