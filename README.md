@@ -282,7 +282,7 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - Ctrl+/: slash commands. Ctrl+Shift+P: saved prompts. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
 - Ctrl+. or Shift+Escape: stop the running task.
 - Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send. Ctrl+Up or Alt+Up: into the newest answer.
-- In the answers: Enter reads a row in full. Shift+Enter opens the whole answer as a web page, so you can jump by heading, list, table and link; Escape comes back. C copies a row, Shift+C the whole answer, and Ctrl+Shift+C its last code block. Tab goes back to the prompt.
+- In the answers: Enter reads a row in full. Shift+Enter opens the whole answer as a web page, so you can jump by heading, list, table and link; Escape comes back. C copies the whole answer, Shift+C one row, and Ctrl+Shift+C its last code block. Tab goes back to the prompt.
 - While helper agents are running, a Subagents running list appears above the answers. Enter on one follows what it's doing, live.
 
 On a Mac, Ctrl is Cmd. Two keys are different so macOS doesn't eat them: Recent Conversations is Cmd+Shift+H (Cmd+H hides the app), and Model and Effort is Cmd+Shift+E (Cmd+M minimizes). Use Cmd+Shift+] and Cmd+Shift+[ to change tabs, since Cmd+Tab belongs to macOS.

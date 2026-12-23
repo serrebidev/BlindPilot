@@ -471,7 +471,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.5"
+APP_VERSION = "0.79.6"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -14881,8 +14881,9 @@ class SessionPanel(wx.Panel):
             self._announce(f"No {'previous' if backwards else 'next'} {name}")
             return
 
-        # Plain 'c' copies the row; Shift+C copies the whole response. Modifier
-        # combos (Cmd/Ctrl/Alt + C) fall through to the platform default.
+        # Plain 'c' copies the whole response the row belongs to; Shift+C
+        # copies just the row. Modifier combos (Cmd/Ctrl/Alt + C) fall
+        # through to the platform default.
         if (
             key == ord("C")
             and not event.CmdDown()
@@ -14891,9 +14892,9 @@ class SessionPanel(wx.Panel):
         ):
             if sel != wx.NOT_FOUND:
                 if event.ShiftDown():
-                    self._copy_response(sel)
-                else:
                     self._copy_row(sel)
+                else:
+                    self._copy_response(sel)
             return
 
         event.Skip()

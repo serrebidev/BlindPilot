@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.6 - 2026-12-23
+
+C in the responses list copies the whole response the row belongs to. It used to copy only the paragraph under the cursor, which is not what anyone reaching for a copy key wants; the single row is still available on Shift+C.
+
 ## v0.79.5 - 2026-12-23
 
 A voice call fills the responses list while it happens. 0.79.4 looked for the words in the chat's history, but muse.ai puts nothing of an answer there until it has finished speaking it, and BlindPilot did not look at the chat until then either. So what you said arrived late, together with the answer. Now the open main chat follows the call from start to end through muse.ai's live stream: your words appear when you stop speaking, and the answer appears phrase by phrase as it is spoken. The answer's last row grows in place, and your position in the list does not move.

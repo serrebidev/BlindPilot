@@ -1,3 +1,7 @@
+# BlindPilot 0.79.6
+
+**C in the responses list now copies the whole response.** It used to copy only the paragraph under the cursor. Shift+C copies just the row, as before but swapped.
+
 # BlindPilot 0.79.5
 
 **A voice call with Muse now fills the responses list while you talk.** Before, nothing appeared until Muse had finished speaking, and what you said came late or not at all.
