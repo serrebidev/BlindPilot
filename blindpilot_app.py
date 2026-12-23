@@ -10995,6 +10995,8 @@ class SessionPanel(wx.Panel):
         if not self:
             return None
         backend = self._session_backend or self.selected_backend()
+        if museai_call.engine_running():
+            return self._question_during_call(questions, backend)
         self._announce(f"{backend_label(backend)} is asking a question")
         _notify_if_away(self, f"{backend_label(backend)} is asking you a question")
         # The progress loop means "still working", and it is not: the run is
@@ -11038,6 +11040,53 @@ class SessionPanel(wx.Panel):
                 self._show_working()
         self._announce("Answer sent")
         return answers
+
+    def _question_during_call(
+        self, questions: Sequence[Question], backend: str
+    ) -> Optional[list[list[str]]]:
+        """Put a question in the list instead of a dialog, during a call.
+
+        A modal dialog would steal the call's window and its focus, and
+        leave the person dismissing boxes instead of talking. So while a
+        voice call is running the question is announced, written into the
+        responses as one notice row per question with its options spelled
+        out, and recorded with the decisions. Nothing is answered: the
+        return is the None every adapter already reports as a question
+        gone unanswered, which is what dismissing the dialog gives, so the
+        run the question was holding can carry on rather than wait out
+        the call.
+        """
+        label = backend_label(backend)
+        number = self._stream_response or self._response_count + 1
+        for question in questions:
+            lines = [question.question]
+            for option in question.options:
+                lines.append(
+                    f"Option: {option.label}"
+                    if not option.description
+                    else f"Option: {option.label}: {option.description}"
+                )
+            if question.allow_custom:
+                lines.append("Option: type your own answer")
+            self._rows.append(
+                Row(
+                    kind="notice",
+                    label=f"{label} asked: {question.question}",
+                    payload="\n".join(lines),
+                    response_number=number,
+                )
+            )
+            self.decisions.append(
+                (
+                    f"{label} asked: {question.question}",
+                    "Left unanswered (asked during your call)",
+                )
+            )
+        self._refresh_list()
+        self._announce(
+            f"{label} is asking a question. It is in the list; no dialog during your call."
+        )
+        return None
 
     def _ask_question_left_in_the_answer(self, question: str | Sequence[Question]) -> None:
         """Put a question the turn only wrote down in front of the person.
@@ -13979,6 +14028,14 @@ class SessionPanel(wx.Panel):
         the list and it is under the review cursor.
         """
         self._set_status(text[:99] + "…" if len(text) > 100 else text)
+        if kind != "assistant" and museai_call.engine_running():
+            # A voice call owns the ear while it lasts. The event stream -
+            # notices, tool steps, results, thinking - would only talk over
+            # the conversation, so it waits in the list and on the status
+            # bar. The assistant's own words are the conversation, and the
+            # call's own announcements (the greeting, the farewell) travel
+            # the frame's path rather than this one, so neither is quieted.
+            return False
         if not SETTINGS.speak_live:
             return False
         if self._stopping:
