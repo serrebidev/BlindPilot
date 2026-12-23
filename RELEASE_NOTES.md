@@ -1,3 +1,7 @@
+# BlindPilot 0.78.14
+
+**The newest muse.ai question now sits at the bottom of the list, and the list holds messages only.** When Muse asked a question with options and more messages arrived after it, the question and its options stayed above them, while the bottom of the list is where the newest message is read. The newest question and its options now move to the very bottom, in a live chat and in a reopened one; older questions stay with their messages, and a waiting question's options are still answered with Enter. Connection and progress lines (Connecting to muse.ai, Waiting for its reply, and the like) are announcements only now, not rows in the list. And a response's header row now begins with the response's own words instead of only its number, updating in place as the text arrives, so the newest message at the bottom is its actual text.
+
 # BlindPilot 0.78.13
 
 **muse.ai answers posted to an open chat arrive sooner.** When muse.ai posted an answer or follow-up work in a conversation you had open (for example, work started on your phone), it could take five to ten seconds to appear here after other devices already showed it. The open tab now checks for new work every three seconds, and once it notices, a finished answer is taken at once instead of after two more slow checks.

@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.14 - 2026-12-22
+
+The newest muse.ai decision now sits at the bottom of the message list, after the latest message, in live chats and reopened ones: its rows were appended under the message that carried it, so later messages landed below the question and its options. Older decisions stay with their messages. The muse.ai connection and progress lines (Connecting to muse.ai., Waiting for its reply., and their like) are spoken announcements only now, not rows in the list. A response's header row now announces the words the response begins with instead of only its number, and a streamed response's header updates in place as its text lands.
+
 ## v0.78.13 - 2026-12-22
 
 A muse.ai answer posted while its chat sits open (sent from the phone or the browser, or follow-up work after an answer) now reaches the conversation within a few seconds instead of five to ten. The open tab checks for new work every three seconds instead of ten, a follow takes an already-finished answer on its first read instead of spending two poll cycles agreeing on it, and a follow ends at once when the live stream has already delivered the answer.
