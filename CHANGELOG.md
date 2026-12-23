@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.11 - 2026-12-22
+
+muse.ai decisions are now choices you can pick in the conversation. When muse.ai asks a question with options, the options appear in the list after its message, and pressing Enter on one sends it as your reply. A decision answered on the phone or the web shows as answered here, and opening a chat muse.ai is waiting on shows its question.
+
 ## v0.78.10 - 2026-12-22
 
 muse.ai content reaches the conversation sooner. While the agent works, the chat is read every two seconds instead of five, so a status update lands a few seconds after muse.ai posts it instead of up to ten. After an answer, an open tab checks for follow-up work every ten seconds instead of thirty. Approval checks no longer run before every read: they run on a turn's first read and every fifteen seconds after that.

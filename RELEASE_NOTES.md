@@ -1,3 +1,7 @@
+# BlindPilot 0.78.11
+
+**muse.ai questions with options are now answerable in BlindPilot.** When Muse asks you to choose, its message is followed in the list by one row per option. Press Enter on an option to send it as your reply, the same answer a tap sends in the muse.ai app. If you answered on your phone or in the browser instead, the option shows as answered here. Typing your own reply works as always and replaces the choice.
+
 # BlindPilot 0.78.10
 
 **muse.ai content shows up sooner.** BlindPilot used to read a working muse.ai chat every five seconds, and take a message only once two reads agreed on it, so an update could sit for ten seconds after muse.ai posted it, long after it showed in the browser. The chat is now read every two seconds, so updates land within a few seconds. Work muse.ai posts after its answer is noticed within ten seconds instead of thirty. Nothing about what is shown changes, only how soon it gets here.
