@@ -628,7 +628,7 @@ class MuseAiWorker(_TurnWorker):
                 self._chat_seq = max(self._chat_seq, newest)
                 if not self._connected_said:
                     self._connected_said = True
-                    self._on_activity("tool", "Connected to muse.ai.")
+                    self._on_activity("notice", "Connected to muse.ai.")
             self._steps = steps
             if steps:
                 self.last_seq = max(self.last_seq, max(seq for seq, _when in steps))
@@ -667,7 +667,7 @@ class MuseAiWorker(_TurnWorker):
             return
         session = self._session_id or ""
         if self._prompt:
-            self._on_activity("tool", "Connecting to muse.ai.")
+            self._on_activity("notice", "Connecting to muse.ai.")
         if not session:
             title = " ".join((self._prompt or "").split())[:_TITLE_CHARS] or "BlindPilot"
             code, out, err = self._run(binary, ["session-start", "--title", title], 120)
@@ -688,7 +688,7 @@ class MuseAiWorker(_TurnWorker):
         # turn: its status updates while it works as well as the answer.
         baseline = max((m[0] for m in self._messages(binary, session)), default=0)
         self._baseline = baseline
-        self._on_activity("tool", "Sent to muse.ai. Waiting for its reply.")
+        self._on_activity("notice", "Sent to muse.ai. Waiting for its reply.")
         self._start_status(binary, session)
         if self._cancelled:
             return
@@ -775,7 +775,7 @@ class MuseAiWorker(_TurnWorker):
         turn ends once it has answered.
         """
         self._on_started()
-        self._on_activity("tool", "muse.ai is still working on this. Following it.")
+        self._on_activity("notice", "muse.ai is still working on this. Following it.")
         messages = self._messages(binary, session)
         # This read is the two-read rule's first look: prime it, so the
         # follow's first `_steady` is the agreeing second read for a message

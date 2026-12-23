@@ -25,7 +25,7 @@ def test_header_is_first_and_carries_full_text():
     text = "Hello there."
     rows = parse_response(text, 1)
     assert rows[0].kind == "header"
-    assert rows[0].label == "Response 1"
+    assert rows[0].label == "Response 1: Hello there."
     assert rows[0].payload == "Hello there."
     assert rows[0].response_number == 1
 

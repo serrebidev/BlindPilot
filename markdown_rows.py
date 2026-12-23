@@ -372,12 +372,23 @@ def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
         i += 1
 
 
+def response_header_label(response_number: int, first: str = "") -> str:
+    """What a response's header row announces: its number and, once any of
+    the response's text exists, the words it begins with. A header that
+    announced only its number left a reader arrowing to it with nothing but
+    "Response 12" for the newest message in the list."""
+    first = " ".join((first or "").split())
+    if not first:
+        return f"Response {response_number}"
+    return f"Response {response_number}: {first}"
+
+
 def parse_response(text: str, response_number: int) -> List[Row]:
     """Segment one assistant response into an ordered list of rows.
 
-    The first row is always the header (``"Response N"``), whose payload is the
-    full response text (emoji-stripped) so quick-copy on the header yields the
-    whole response.
+    The first row is always the header (``"Response N"`` plus the words the
+    response begins with), whose payload is the full response text
+    (emoji-stripped) so quick-copy on the header yields the whole response.
     """
     full = _strip_noise((text or "").strip())
     header = Row(
@@ -394,6 +405,7 @@ def parse_response(text: str, response_number: int) -> List[Row]:
     _emit(tokens, rows, response_number)
     if len(rows) > 1:
         rows[1].message_start = True
+        header.label = response_header_label(response_number, rows[1].label)
     return rows
 
 

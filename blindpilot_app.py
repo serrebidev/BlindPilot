@@ -208,6 +208,7 @@ from markdown_rows import (
     message_preview,
     _strip_noise,
     parse_response,
+    response_header_label,
     spoken_text,
     reassemble,
     markdown_page,
@@ -2863,6 +2864,34 @@ _ROW_JUMPS: dict[int, tuple[str, Callable[[Row], bool]]] = {
     ord("I"): ("list item", lambda row: row.item_start),
     ord("L"): ("list", lambda row: row.list_start),
 }
+
+
+def _response_first_words(rows: List[Row], number: int, speaker: str) -> str:
+    """The words a response begins with, from its first answer row,
+    without the speaker prefix the list puts on that row."""
+    for row in rows:
+        if row.response_number != number or row.kind not in _ANSWER_KINDS:
+            continue
+        label = row.label
+        prefix = f"{speaker}: "
+        if label.startswith(prefix):
+            label = label[len(prefix) :]
+        return label
+    return ""
+
+
+def _name_response_header(
+    rows: List[Row], number: int, first: str, *, only_if_bare: bool = False
+) -> None:
+    """Put a response's opening words on its header row, in place, so the
+    row a reader lands on for the newest message says what the message
+    says. Without this the header announced only "Response N" while its
+    text sat in the rows that followed it."""
+    for row in rows:
+        if row.kind == "header" and row.response_number == number:
+            if first and (not only_if_bare or row.label == f"Response {number}"):
+                row.label = response_header_label(number, first)
+            return
 
 
 def _newest_message(rows: List[Row]) -> Optional[Row]:
@@ -13716,6 +13745,27 @@ class SessionPanel(wx.Panel):
         if refresh:
             self._refresh_list()
 
+    def _move_newest_decision_to_bottom(self) -> None:
+        """Keep the newest decision's rows at the bottom of the list.
+
+        A decision's rows are appended under the message that carried it,
+        so anything said afterwards lands below them, while a reader
+        working from the bottom of the list (where the newest message is)
+        was told the question and its options are at the bottom. Moving
+        the newest decision's block -- lead row, then one row per option --
+        to the end keeps that promise; older decisions stay attached to
+        their own messages."""
+        rows = getattr(self, "_rows", None)
+        if not rows:
+            return
+        newest = next((row.decision_id for row in reversed(rows) if row.decision_id), "")
+        if not newest:
+            return
+        block = [row for row in rows if row.decision_id == newest]
+        if rows[-len(block) :] == block:
+            return
+        self._rows = [row for row in rows if row.decision_id != newest] + block
+
     def _on_decision(self, text: str, *, refresh: bool = True) -> None:
         """Put a muse.ai decision in the list: a lead row, then one row per
         option, the options being the rows the user picks from. A decision
@@ -13748,6 +13798,7 @@ class SessionPanel(wx.Panel):
                         row.label = f"Option: {picked} (answered)"
                 if getattr(self, "_pending_decision", "") == widget_id:
                     self._pending_decision = ""
+                self._move_newest_decision_to_bottom()
                 if refresh:
                     self._refresh_list()
                 self._say(f"That choice was answered: {picked}", "notice")
@@ -13777,10 +13828,11 @@ class SessionPanel(wx.Panel):
         if not picked:
             self._pending_decision = widget_id
             self._say(
-                f"Decision needed. {len(options)} options are in the list after the message. "
+                f"Decision needed. {len(options)} options are at the bottom of the list. "
                 "Press Enter on one to send it.",
                 "notice",
             )
+        self._move_newest_decision_to_bottom()
         if refresh:
             self._refresh_list()
 
@@ -13854,6 +13906,13 @@ class SessionPanel(wx.Panel):
             if row.message_start and row.kind != "code":
                 row.label = f"{speaker}: {row.label}"
             self._rows.append(row)
+        started = next((row for row in rows if row.message_start), None)
+        if started is not None:
+            first = started.label
+            prefix = f"{speaker}: "
+            if first.startswith(prefix):
+                first = first[len(prefix) :]
+            _name_response_header(self._rows, n, first, only_if_bare=True)
         live[3] = offset + split
         live[4] = done + len(rows)
 
@@ -14020,6 +14079,13 @@ class SessionPanel(wx.Panel):
                 if i == 0 and row.kind != "code":
                     row.label = f"{speaker}: {row.label}"
                 self._rows.append(row)
+        _name_response_header(
+            self._rows,
+            self._stream_response,
+            _response_first_words(
+                self._rows, self._stream_response, backend_label(self._session_backend)
+            ),
+        )
         n = self._response_count
         self._stream_response = None
         self._refresh_list()
@@ -14116,6 +14182,7 @@ class SessionPanel(wx.Panel):
         self._replay_done = False
         SessionPanel._note_context(self, getattr(self._worker, "context_tokens", None))
         SessionPanel._drop_step_rows(self)
+        SessionPanel._move_newest_decision_to_bottom(self)
         if getattr(self, "_session_backend", "") == BACKEND_MUSEAI:
             # muse.ai may keep working after its answer: watch past the
             # newest thing this turn saw.

@@ -523,15 +523,21 @@ def _snapshot_decision_text(choice: dict) -> str:
     return "\n".join(lines)
 
 
-def _snapshot_message_text(body: dict) -> str:
+def _snapshot_message_text(body: dict, skip: frozenset = frozenset()) -> str:
     """One finished agent message as transcript text: its words, with any
     inline-widget placeholder replaced by what the widget carries, so a
     decision reads as its question and options instead of the raw token the
-    web app swaps for them."""
+    web app swaps for them. Choices whose index is in `skip` are left out:
+    the snapshot moves the chat's newest decision to the very end (see
+    `museai_chat_snapshot`), so it is not also said here."""
     from museai_worker import message_choices, strip_widget_tokens
 
     text = strip_widget_tokens(str(body.get("content") or body.get("display_text") or "")).strip()
-    blocks = [_snapshot_decision_text(choice) for choice in message_choices(body)]
+    blocks = [
+        _snapshot_decision_text(choice)
+        for index, choice in enumerate(message_choices(body))
+        if index not in skip
+    ]
     return "\n\n".join(part for part in [text, *blocks] if part)
 
 
@@ -549,9 +555,28 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
     """
     found = _cli_json(["history", "--thread", session_id, "--limit", str(limit), "--raw"])
     events = found.get("chat_events") if isinstance(found, dict) else None
+    events = events if isinstance(events, list) else []
+    # The newest decision in the chat is presented at the very end of the
+    # transcript, after the latest message: a reader working from the
+    # bottom of the list (where the newest message is) finds the question
+    # and its options there, not buried above whatever was said after it.
+    # Older decisions stay attached to their own messages.
+    from museai_worker import message_choices
+
+    newest: tuple[int, int, dict] | None = None
+    for position, event in enumerate(events):
+        if not isinstance(event, dict) or event.get("event_name") != "message.assistant":
+            continue
+        raw = event.get("payload")
+        body: dict = raw if isinstance(raw, dict) else {}
+        if not body.get("status"):
+            continue
+        for index, choice in enumerate(message_choices(body)):
+            newest = (position, index, choice)
+    moved = _snapshot_decision_text(newest[2]) if newest else ""
     turns: list[tuple[str, list[str]]] = []
     sequence = 0
-    for event in events if isinstance(events, list) else []:
+    for position, event in enumerate(events):
         if not isinstance(event, dict):
             continue
         raw = event.get("payload")
@@ -568,13 +593,18 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
             # No status yet means the agent is still writing it.
             if not body.get("status"):
                 continue
-            text = _snapshot_message_text(body)
+            skip = frozenset({newest[1]}) if newest and newest[0] == position else frozenset()
+            text = _snapshot_message_text(body, skip)
             if not text:
                 continue
             if not turns:
                 turns.append(("", []))
             turns[-1][1].append(text)
-    return [(prompt, "\n\n".join(said)) for prompt, said in turns], sequence
+    pairs = [(prompt, "\n\n".join(said)) for prompt, said in turns]
+    if moved and pairs:
+        prompt, said = pairs[-1]
+        pairs[-1] = (prompt, "\n\n".join(part for part in [said, moved] if part))
+    return pairs, sequence
 
 
 def museai_chat_turns(session_id: str, limit: int = 300) -> list[tuple[str, str]]:

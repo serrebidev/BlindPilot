@@ -148,7 +148,7 @@ def test_agent_scope_uses_each_original_message_once(monkeypatch):
     rows += parse_response("Another response", 2)
     panel = SimpleNamespace(_rows=rows)
     app.SessionPanel.open_items(panel, "links", 1)
-    assert calls[0][1] == [("You", "https://example.net"), ("Response 1", rows[1].payload)]
+    assert calls[0][1] == [("You", "https://example.net"), (rows[1].label, rows[1].payload)]
 
 
 def test_agent_browser_keeps_symbols_removed_from_spoken_rows(monkeypatch):

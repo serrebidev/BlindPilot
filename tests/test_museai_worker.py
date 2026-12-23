@@ -484,12 +484,15 @@ def test_a_turn_says_connecting_and_connected_before_it_sends(monkeypatch):
         session_id="chat-9",
     )
     worker.run()
-    rows = [e[2] for e in events if e[0] == "activity" and e[1] == "tool"]
+    # Connection and progress lines are notices: spoken, and never rows in
+    # the list, where they sat between the user's message and the answer.
+    rows = [e[2] for e in events if e[0] == "activity" and e[1] == "notice"]
     assert rows[:3] == [
         "Connecting to muse.ai.",
         "Connected to muse.ai.",
         "Sent to muse.ai. Waiting for its reply.",
     ]
+    assert not [e for e in events if e[0] == "activity" and e[1] == "tool"]
     assert _said(events) == ["Done"]
 
 

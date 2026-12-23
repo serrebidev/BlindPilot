@@ -44,6 +44,9 @@ class _Panel:
         self._begin_stream_response = MethodType(app.SessionPanel._begin_stream_response, self)
         self._on_activity = MethodType(app.SessionPanel._on_activity, self)
         self._on_decision = MethodType(app.SessionPanel._on_decision, self)
+        self._move_newest_decision_to_bottom = MethodType(
+            app.SessionPanel._move_newest_decision_to_bottom, self
+        )
         self._pick_option = MethodType(app.SessionPanel._pick_option, self)
         self._open_row = MethodType(app.SessionPanel._open_row, self)
         self._add_your_message = MethodType(app.SessionPanel._add_your_message, self)
@@ -131,3 +134,73 @@ def test_decisions_show_in_the_conversation_and_responses_views():
     views = dict(app._ROW_VIEWS)
     assert {"decision", "option"} <= views["Conversation"]
     assert {"decision", "option"} <= views["Responses"]
+
+
+def _later_message(panel, text="A later message"):
+    panel._rows.append(app.Row(kind="prose", label=text, payload=text, response_number=9))
+
+
+def test_a_notice_is_spoken_and_never_a_row():
+    panel = _Panel()
+    panel._on_activity("notice", "Connecting to muse.ai.")
+    assert panel._rows == []
+    assert ("notice", "Connecting to muse.ai.") in panel.said
+
+
+def test_a_decision_followed_by_later_messages_moves_to_the_bottom():
+    panel = _Panel()
+    panel._on_activity("decision", _decision())
+    _later_message(panel)
+    panel._move_newest_decision_to_bottom()
+
+    assert [row.kind for row in panel._rows] == ["header", "prose", "decision", "option", "option"]
+    assert [row.label for row in panel._rows[-2:]] == ["Option: Red", "Option: Blue"]
+
+
+def test_an_unanswered_decision_at_the_bottom_still_sends_on_enter():
+    panel = _Panel()
+    panel._on_activity("decision", _decision())
+    _later_message(panel)
+    panel._move_newest_decision_to_bottom()
+    panel._displayed = panel._rows
+
+    panel._open_row(len(panel._rows) - 1)
+    assert panel.sent == ["Blue"]
+
+
+def test_an_answered_decision_at_the_bottom_is_marked_and_not_sendable():
+    panel = _Panel()
+    panel._on_activity("decision", _decision())
+    _later_message(panel)
+    # The pick arriving from elsewhere moves the block below the later
+    # message as it marks it.
+    panel._on_activity("decision", _decision(selected="Blue"))
+
+    assert [row.kind for row in panel._rows] == ["header", "prose", "decision", "option", "option"]
+    assert panel._rows[-1].label == "Option: Blue (answered)"
+    panel._displayed = panel._rows
+    panel._open_row(len(panel._rows) - 1)
+    assert panel.sent == []
+
+
+def test_a_decision_already_at_the_bottom_is_unchanged():
+    panel = _Panel()
+    panel._on_activity("decision", _decision())
+    before = list(panel._rows)
+    panel._move_newest_decision_to_bottom()
+    assert panel._rows == before
+
+
+def test_only_the_newest_of_two_decisions_moves():
+    panel = _Panel()
+    panel._on_activity("decision", _decision("w1"))
+    _later_message(panel, "Between the two")
+    panel._on_activity("decision", _decision("w2", ("Up", "Down")))
+    _later_message(panel, "After the second")
+    panel._move_newest_decision_to_bottom()
+
+    tail = [(row.decision_id, row.kind) for row in panel._rows[-3:]]
+    assert tail == [("w2", "decision"), ("w2", "option"), ("w2", "option")]
+    first = next(i for i, row in enumerate(panel._rows) if row.decision_id == "w1")
+    between = next(i for i, row in enumerate(panel._rows) if row.label == "Between the two")
+    assert first < between
