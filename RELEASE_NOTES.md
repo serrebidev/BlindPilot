@@ -1,3 +1,7 @@
+# BlindPilot 0.78.12
+
+**muse.ai decisions in a reopened chat now read normally.** Reopening a muse.ai conversation showed a raw placeholder code wherever Muse had asked a question with options, because the history the chat was loaded from carried the code and not the choices. The chat is now loaded from the full history: a decision shows its question and its options, and one you answered on your phone or in the browser shows which option you picked.
+
 # BlindPilot 0.78.11
 
 **muse.ai questions with options are now answerable in BlindPilot.** When Muse asks you to choose, its message is followed in the list by one row per option. Press Enter on an option to send it as your reply, the same answer a tap sends in the muse.ai app. If you answered on your phone or in the browser instead, the option shows as answered here. Typing your own reply works as always and replaces the choice.

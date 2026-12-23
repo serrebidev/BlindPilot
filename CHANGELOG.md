@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.12 - 2026-12-22
+
+A muse.ai decision in a reopened chat now reads as its question and options instead of the raw placeholder token. Loading a chat used the flattened history, which carries the token and not the choices; it now reads the raw history, so the options are spelled out under the message, and a decision that was answered shows its pick marked as answered.
+
 ## v0.78.11 - 2026-12-22
 
 muse.ai decisions are now choices you can pick in the conversation. When muse.ai asks a question with options, the options appear in the list after its message, and pressing Enter on one sends it as your reply. A decision answered on the phone or the web shows as answered here, and opening a chat muse.ai is waiting on shows its question.
