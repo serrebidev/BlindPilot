@@ -355,6 +355,7 @@ class LindaOutput:
                 capture_output=True,
                 text=True,
                 timeout=15,
+                **_no_window_kwargs(),
             )
         except (OSError, subprocess.TimeoutExpired):
             return []
