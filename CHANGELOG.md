@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.0 - 2026-12-23
+
+Call Muse. Ctrl+Shift+G, or Projects, Call Muse, starts a voice call to muse.ai from any tab, and the same key hangs up. BlindPilot says when it is calling, connected, and why a call ended. The first call installs voice support for muse-cli. Voice Input is off during a call, and closing BlindPilot hangs up. On Windows, muse-cli 0.3.35 hangs at "connecting" because its input blocks numpy from loading; BlindPilot starts it so that it doesn't.
+
 ## v0.78.18 - 2026-12-23
 
 A muse.ai question you answered in your own words no longer keeps its options at the bottom of the message list. muse.ai never marks such a question as answered, so BlindPilot took it for one still waiting. It now stays with its message and says you answered in your own words. This also covers answers typed in the muse.ai app, and reopened chats.

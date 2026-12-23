@@ -79,6 +79,7 @@ import claude_fable
 import claude_mcp
 import claude_session
 import project_launcher
+import museai_call
 import voice_assistant
 import codex_browser
 import codex_browsers
@@ -470,7 +471,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.18"
+APP_VERSION = "0.79.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -19317,6 +19318,12 @@ class MainFrame(wx.Frame):
             "Speak to a tab or the Assistant",
             lambda: voice_assistant.show_settings(self),
         )
+        self._muse_call_item = self._menu_item(
+            menu,
+            f"Call M&use\t{museai_call.SHORTCUT}",
+            "Talk to muse.ai through your microphone, or hang up",
+            lambda: museai_call.toggle(self),
+        )
         self._menu_item(
             menu,
             "Project &Launcher…",
@@ -22442,6 +22449,9 @@ class MainFrame(wx.Frame):
             thread = page.cancel_worker(wait=False)
             if thread is not None:
                 cancelling.append(thread)
+        muse_call = museai_call.shutdown(self)
+        if muse_call is not None:
+            cancelling.append(muse_call)
 
         def finish_shutdown() -> None:
             deadline = time.monotonic() + _CANCEL_JOIN_SECONDS
@@ -22559,6 +22569,7 @@ Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
 Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
+Ctrl+Shift+G: call Muse (muse.ai), or hang up.
 Ctrl+Shift+H: Recent Conversations (Ctrl+Shift+V filters sessions, Ctrl+F selects the search text). In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.

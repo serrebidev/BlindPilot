@@ -66,3 +66,7 @@ Checked on 2026-12-23 against muse-cli 0.3.35 with read-only history of 18 chats
 - `chat.history` returns at most 200 events, whatever `limit` says.
 - muse-cli percent-encodes `--param` values itself.
 - An outgoing message is one Noise frame, so at most 65,535 bytes. Messages too long for a Windows command line go through standard input with `BLINDPILOT_MUSEAI_STDIN` set.
+
+## Voice calls
+
+`museai_call.py` runs muse-cli's own bridge (`muse_cli.bridge`) for one call, through the compatibility hook: `muse-cli watch` with `BLINDPILOT_MUSEAI_CALL=1`. It sends `voice_call_start` and `voice_call_stop` as JSON lines and reads `voice_call` events. The bridge opens only the call connection; it does not read or change chats. Closing its input hangs up. The hook moves requests off standard input first, because a blocking read there keeps numpy from loading on Windows. Checked on 2026-12-23 against muse-cli 0.3.35 with its local loopback (`MUSE_CLI_VOICE_COSMOS=0`) and a silent sound card, not with a call to Muse.

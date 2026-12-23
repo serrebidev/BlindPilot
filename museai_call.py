@@ -1,0 +1,217 @@
+"""Voice calls to Muse, carried by muse-cli's own call engine.
+
+The engine runs in one muse-cli process per call and owns the microphone, the
+speaker and the connection. BlindPilot only starts it, hangs up, and says what
+it reports. Closing the engine's input also hangs up, so a BlindPilot that goes
+away cannot leave a call running.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+from typing import Callable, Optional
+
+import wx
+
+import agent_backends
+from owned_process import owned_popen
+from process_utils import end_process_group, no_window_kwargs, own_group_kwargs
+
+_ATTEMPT = "blindpilot"
+# The engine allows itself about 15 seconds to close the audio and hang up.
+_HANG_UP_SECONDS = 25.0
+SHORTCUT = "Ctrl+Shift+G"
+
+
+class MuseCall:
+    """One call. ``on_state(state, message)`` arrives through ``post``.
+
+    States are "installing", "connecting" and "active", then "ended" once.
+    """
+
+    def __init__(
+        self, on_state: Callable[[str, str], None], post: Callable[..., object] = wx.CallAfter
+    ) -> None:
+        self._on_state = on_state
+        self._post = post
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen] = None
+        self.hanging_up = False
+        self.thread = threading.Thread(target=self._run, name="muse-call", daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def hang_up(self, closing: bool = False) -> None:
+        """Ask the engine to end the call; never waits."""
+        with self._lock:
+            first, self.hanging_up = not self.hanging_up, True
+            proc = self._proc
+            if proc is None:
+                return  # The worker sees the flag once the engine is up.
+            if first:
+                self._send(proc, "voice_call_stop")
+            if closing:
+                self._close_input(proc)
+        if first:
+            timer = threading.Timer(_HANG_UP_SECONDS, end_process_group, (proc,))
+            timer.daemon = True
+            timer.start()
+
+    @staticmethod
+    def _send(proc: subprocess.Popen, method: str) -> None:
+        request = {"id": 1, "method": method, "params": {"attempt_id": _ATTEMPT}}
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            pass  # The engine is gone; the reader reports it.
+
+    @staticmethod
+    def _close_input(proc: subprocess.Popen) -> None:
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+        except OSError:
+            pass
+
+    def _run(self) -> None:
+        try:
+            message = self._talk()
+        except Exception as error:  # the engine could not be started or read
+            message = f"Call failed. {error}"
+        self._post(self._on_state, "ended", message)
+
+    def _talk(self) -> str:
+        binary = agent_backends.find_backend_cli(agent_backends.BACKEND_MUSEAI)
+        if not binary:
+            return "Call failed. muse.ai is not installed. Choose Model, Manage Backends."
+        env = agent_backends.subprocess_env(binary)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["BLINDPILOT_MUSEAI_CALL"] = "1"
+        proc = owned_popen(  # noqa: S603 - fixed argv, no shell
+            [binary, "watch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            **own_group_kwargs(),
+            **no_window_kwargs(),
+        )
+        try:
+            with self._lock:
+                self._proc = proc
+                if self.hanging_up:
+                    return "Call ended."
+                self._send(proc, "voice_call_start")
+            for line in proc.stdout:
+                message = self._heard(line)
+                if message:
+                    return message
+            if self.hanging_up:
+                return "Call ended."
+            return "Call failed. muse-cli stopped. Update muse.ai in Model, Manage Backends."
+        finally:
+            with self._lock:
+                self._close_input(proc)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            end_process_group(proc)
+            if proc.stdout is not None:
+                proc.stdout.close()
+
+    def _heard(self, line: str) -> str:
+        """The closing words once ``line`` ends the call, else ""."""
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return ""
+        if not isinstance(message, dict):
+            return ""
+        refused = message.get("error")
+        if isinstance(refused, dict):
+            return _failure(refused)
+        data = message.get("data")
+        if message.get("event") != "voice_call" or not isinstance(data, dict):
+            return ""
+        state = data.get("state")
+        if state == "error":
+            return _failure(data)
+        if state == "ended":
+            reason = str(data.get("reason") or "")
+            return "Call ended." if reason in ("", "hung up", "ended") else f"Call ended: {reason}."
+        if state in ("installing", "connecting", "active") and not self.hanging_up:
+            self._post(self._on_state, state, "")
+        return ""
+
+
+def _failure(error: dict) -> str:
+    text = str(error.get("message") or "The call could not be made.").strip()
+    # muse-cli expects to run in a terminal; here macOS asks about BlindPilot.
+    text = text.replace("for your terminal", "for BlindPilot")
+    if text[-1] not in ".!?":
+        text += "."
+    if error.get("kind") == "auth":
+        text += " Sign in to muse.ai again in Model, Manage Backends."
+    return f"Call failed. {text}"
+
+
+def in_call(frame) -> bool:
+    return getattr(frame, "_muse_call", None) is not None
+
+
+def toggle(frame) -> None:
+    """Call Muse, or hang up."""
+    call = getattr(frame, "_muse_call", None)
+    if call is not None:
+        frame._announce_setting("Hanging up.")
+        call.hang_up()
+        return
+    # Dictation would type both sides of the call into a prompt.
+    voice = getattr(frame, "_voice_controller", None)
+    listening = False
+    if voice is not None and voice.engine is not None and voice.engine.mode:
+        listening = True
+        voice.stop()
+    installed = False
+
+    def changed(state: str, message: str) -> None:
+        nonlocal installed
+        if not frame or getattr(frame, "_muse_call", None) is not call:
+            return
+        if state == "ended":
+            frame._muse_call = None
+            frame._muse_call_item.SetItemLabel(f"Call M&use\t{SHORTCUT}")
+            frame._announce_setting(message)
+        elif state == "installing":
+            installed = True
+            frame._announce_setting("Installing voice support. This can take a few minutes.")
+        elif state == "active":
+            keys = SHORTCUT.replace("Ctrl", "Command") if sys.platform == "darwin" else SHORTCUT
+            frame._announce_setting(f"Connected to Muse. {keys} hangs up.")
+        elif installed:
+            frame._announce_setting("Voice support installed. Calling Muse.")
+
+    call = frame._muse_call = MuseCall(changed)
+    frame._muse_call_item.SetItemLabel(f"Hang &Up Muse\t{SHORTCUT}")
+    frame._announce_setting("Voice Input off. Calling Muse." if listening else "Calling Muse.")
+    call.start()
+
+
+def shutdown(frame) -> Optional[threading.Thread]:
+    """Hang up without waiting; the thread to join, if a call was running."""
+    call = getattr(frame, "_muse_call", None)
+    if call is None:
+        return None
+    frame._muse_call = None
+    call.hang_up(closing=True)
+    return call.thread

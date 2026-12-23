@@ -7,6 +7,7 @@ from pathlib import Path
 
 import wx
 
+import museai_call
 from agent_backends import BACKEND_CLAUDE, BACKEND_CODEX, BACKENDS, backend_label
 from dialog_tasks import TaskSlot
 
@@ -69,6 +70,8 @@ class _Controller:
         if self.engine.mode:
             self.stop()
             self.report("Microphone off.")
+        elif museai_call.in_call(self.frame):
+            self.report("Voice Input is off during a call to Muse.")
         elif self.frame and self.frame.IsEnabled():
             if mode != "wake" and (local or self.frame.IsActive()):
                 if self.frame._active_book() is not self.frame.notebook:

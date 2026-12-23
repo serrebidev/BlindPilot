@@ -44,7 +44,33 @@ def install():
     if installed == "0.3.2":
         _reassemble_chunks(gateway)
     _stream_watch()
+    _voice_call()
     _long_send()
+
+
+def _voice_call():
+    from muse_cli import cli
+
+    plain_watch = cli.cmd_watch
+
+    # Calls live in the bridge behind muse-cli's full-screen app. Started here,
+    # it runs in muse-cli's own Python without BlindPilot having to find it.
+    def watch(args):
+        if not os.environ.get("BLINDPILOT_MUSEAI_CALL"):
+            return plain_watch(args)
+        from muse_cli import bridge
+
+        # The bridge waits on its input in a blocking read, and on Windows that
+        # stops any library that looks at standard input while it loads: numpy
+        # did, and the call never connected. Requests move to another handle.
+        requests = os.dup(0)
+        empty = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(empty, 0)
+        os.close(empty)
+        sys.stdin = os.fdopen(requests)
+        return bridge.main([])
+
+    cli.cmd_watch = watch
 
 
 def _long_send():
