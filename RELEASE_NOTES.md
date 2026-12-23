@@ -1,3 +1,7 @@
+# BlindPilot 0.78.10
+
+**muse.ai content shows up sooner.** BlindPilot used to read a working muse.ai chat every five seconds, and take a message only once two reads agreed on it, so an update could sit for ten seconds after muse.ai posted it, long after it showed in the browser. The chat is now read every two seconds, so updates land within a few seconds. Work muse.ai posts after its answer is noticed within ten seconds instead of thirty. Nothing about what is shown changes, only how soon it gets here.
+
 # BlindPilot 0.78.9
 
 **The message list opens at the latest message, and keeps your place after that.** In muse.ai and every other agent backend, moving into the responses list with the keyboard now puts you at the start of the latest message instead of the top of the list. That happens on your first visit, and again when a message has arrived since you left. Otherwise you come back to the row you were on. The Chat list follows the same rule with your latest sent message; in 0.78.8 it moved you there every time. Nothing moves you while you are in the list, including messages arriving or switching to another window and back.

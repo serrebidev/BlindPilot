@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.10 - 2026-12-22
+
+muse.ai content reaches the conversation sooner. While the agent works, the chat is read every two seconds instead of five, so a status update lands a few seconds after muse.ai posts it instead of up to ten. After an answer, an open tab checks for follow-up work every ten seconds instead of thirty. Approval checks no longer run before every read: they run on a turn's first read and every fifteen seconds after that.
+
 ## v0.78.9 - 2026-12-22
 
 Moving into the responses list of an agent session, muse.ai and every other backend, now lands on the start of the latest message on the first visit, and again when a message has arrived since you left. Otherwise it returns you to the row you left. It used to start on the top row. The Chat list, which 0.78.8 moved to your latest sent message on every entry, now keeps your place by the same rule, and switching to another window and back no longer moves you.
