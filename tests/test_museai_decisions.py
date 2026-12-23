@@ -44,6 +44,7 @@ class _Panel:
         self._begin_stream_response = MethodType(app.SessionPanel._begin_stream_response, self)
         self._on_activity = MethodType(app.SessionPanel._on_activity, self)
         self._on_decision = MethodType(app.SessionPanel._on_decision, self)
+        self._replace_decision = MethodType(app.SessionPanel._replace_decision, self)
         self._move_newest_decision_to_bottom = MethodType(
             app.SessionPanel._move_newest_decision_to_bottom, self
         )
@@ -168,18 +169,16 @@ def test_an_unanswered_decision_at_the_bottom_still_sends_on_enter():
     assert panel.sent == ["Blue"]
 
 
-def test_an_answered_decision_at_the_bottom_is_marked_and_not_sendable():
+def test_a_decision_answered_elsewhere_is_marked_where_it_stands():
     panel = _Panel()
     panel._on_activity("decision", _decision())
     _later_message(panel)
-    # The pick arriving from elsewhere moves the block below the later
-    # message as it marks it.
     panel._on_activity("decision", _decision(selected="Blue"))
 
-    assert [row.kind for row in panel._rows] == ["header", "prose", "decision", "option", "option"]
-    assert panel._rows[-1].label == "Option: Blue (answered)"
+    assert [row.kind for row in panel._rows] == ["header", "decision", "option", "option", "prose"]
+    assert panel._rows[-2].label == "Option: Blue (answered)"
     panel._displayed = panel._rows
-    panel._open_row(len(panel._rows) - 1)
+    panel._open_row(len(panel._rows) - 2)
     assert panel.sent == []
 
 
@@ -214,3 +213,25 @@ def test_a_settled_decision_is_not_announced_again_by_later_turns():
     panel._on_activity("decision", json.dumps(again))
     panel._on_activity("decision", json.dumps({**again, "id": "never-shown"}))
     assert panel.said == [] and len(panel._rows) == 4
+
+
+def test_a_question_answered_by_typing_stays_behind_and_stops_asking():
+    """muse.ai marks a question answered only when an option was picked."""
+    panel = _Panel()
+    panel._on_activity("decision", _decision(options=["Submit it for me"]))
+    panel._add_your_message("No, I'll submit it later")
+    _later_message(panel, "Understood")
+    panel._move_newest_decision_to_bottom()
+    assert [row.kind for row in panel._rows] == ["header", "decision", "option", "you", "prose"]
+    assert "own words" in panel._rows[1].label
+
+
+def test_a_question_answered_by_typing_on_the_phone_stops_asking():
+    panel = _Panel()
+    panel._on_activity("decision", _decision())
+    _later_message(panel)
+    old = {**json.loads(_decision()), "replaced": True, "earlier": True}
+    panel._on_activity("decision", json.dumps(old))
+    panel._move_newest_decision_to_bottom()
+    assert panel._pending_decision == "" and panel._rows[-1].kind == "prose"
+    assert "own words" in panel._rows[1].label

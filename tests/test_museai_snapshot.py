@@ -136,31 +136,41 @@ def test_snapshot_keeps_a_token_the_user_quoted_and_skips_unfinished_messages(mo
     assert turns == [(quoted, "Finished reply.")]
 
 
-def test_snapshot_moves_the_newest_decision_after_the_latest_message(monkeypatch):
-    picked = "Push blind-designer's Dependabot config to GitHub now and check why the sync lagged"
+def _answer(seq, content):
+    return _event("message.assistant", seq, role="assistant", status="completed", content=content)
+
+
+def test_snapshot_moves_a_waiting_decision_after_the_latest_message(monkeypatch):
     turns, _sequence = _snapshot(
         monkeypatch,
         [
-            _event(
-                "message.user", 1, role="user", content="Make sure dependabot is on for all repos"
-            ),
-            _decision_event(2, picked=picked),
-            _event("message.user", 3, role="user", content="What happened next?"),
-            _event(
-                "message.assistant",
-                4,
-                role="assistant",
-                status="completed",
-                content="The sync is repaired.",
-            ),
+            _event("message.user", 1, role="user", content="Make sure dependabot is on"),
+            _decision_event(2),
+            _answer(3, "The sync is repaired."),
         ],
     )
-    assert len(turns) == 2
-    assert "to choose" not in turns[0][1]
-    last = turns[1][1]
-    assert last.index("The sync is repaired.") < last.index("Muse asked you to choose:")
-    assert f"Option: {picked} (answered)" in last
+    last = turns[-1][1]
+    assert last.index("The sync is repaired.") < last.index("Muse asks you to choose:")
     assert last.count("Option:") == 2
+
+
+@pytest.mark.parametrize(
+    "picked", [None, "Leave blind-designer's Dependabot config to the Forgejo mirror"]
+)
+def test_snapshot_leaves_an_answered_decision_with_its_message(monkeypatch, picked):
+    """Answered by a pick, or in the user's own words, which muse.ai does not mark."""
+    turns, _sequence = _snapshot(
+        monkeypatch,
+        [
+            _event("message.user", 1, role="user", content="Make sure dependabot is on"),
+            _decision_event(2, picked=picked),
+            _event("message.user", 3, role="user", content="No, I'll do it later"),
+            _answer(4, "Understood."),
+        ],
+    )
+    assert "Muse asked you to choose:" in turns[0][1]
+    assert ("own words" in turns[0][1]) is (picked is None)
+    assert turns[1][1] == "Understood."
 
 
 def test_snapshot_keeps_older_decisions_with_their_messages(monkeypatch):
@@ -180,7 +190,7 @@ def test_snapshot_keeps_older_decisions_with_their_messages(monkeypatch):
             ),
         ],
     )
-    assert "Muse asks you to choose:" in turns[0][1]
+    assert "Muse asked you to choose:" in turns[0][1]
     assert turns[0][1].count("Option:") == 2
     second = turns[1][1]
     assert "to choose" not in second.split("All done.")[0]

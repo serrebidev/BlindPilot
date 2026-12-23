@@ -768,7 +768,7 @@ def test_an_old_question_the_user_wrote_past_does_not_hide_new_messages(monkeypa
     chat = [asked, _user(6), _event(7, "Sure."), _quoting(_event(8, "All finished."))]
     worker, _calls, events = _followed(monkeypatch, [chat], after=7)
     assert _said(events) == ["All finished."]
-    assert _decisions(events) == []
+    assert [(d["earlier"], d["replaced"]) for d in _decisions(events)] == [(True, True)]
     assert worker.last_seq == 8
 
 
@@ -839,7 +839,7 @@ def test_sending_does_not_ask_the_chats_old_questions_again(monkeypatch):
         session_id="chat-9",
     )
     worker.run()
-    assert _decisions(events) == []
+    assert all(d["earlier"] for d in _decisions(events))
 
 
 def test_a_message_that_arrived_is_not_reported_as_refused(monkeypatch):

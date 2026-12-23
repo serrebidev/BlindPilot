@@ -1,3 +1,7 @@
+# BlindPilot 0.78.18
+
+When Muse asks you to choose and you type an answer instead of picking an option, the question and its options no longer stay at the bottom of the message list. They stay with the message that asked, which now says "You answered in your own words." This also works when you answered in the muse.ai app, and when you reopen the chat. Only a question that is still waiting for you sits at the bottom.
+
 # BlindPilot 0.78.17
 
 This release goes through everything in muse.ai, Hermes and opencode.

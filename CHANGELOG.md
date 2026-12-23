@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.18 - 2026-12-23
+
+A muse.ai question you answered in your own words no longer keeps its options at the bottom of the message list. muse.ai never marks such a question as answered, so BlindPilot took it for one still waiting. It now stays with its message and says you answered in your own words. This also covers answers typed in the muse.ai app, and reopened chats.
+
 ## v0.78.17 - 2026-12-23
 
 An audit of muse.ai, Hermes and opencode.

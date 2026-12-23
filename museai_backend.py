@@ -512,20 +512,23 @@ def museai_decide(approval_id: str, decision: str, reason: str = "") -> None:
     museai_result(_cli_json(museai_decision_args(approval_id, decision, reason)))
 
 
-def _snapshot_decision_text(choice: dict) -> str:
+def _snapshot_decision_text(choice: dict, past: bool = False) -> str:
     """One decision as transcript lines, in the panel's own words: the
-    choices spelled out, with the pick marked when the decision has one."""
+    choices spelled out, with the pick marked when the decision has one.
+    `past` means the user wrote something after it instead of picking."""
     picked = choice.get("selected")
-    lines = ["Muse asked you to choose:" if picked else "Muse asks you to choose:"]
+    lines = ["Muse asked you to choose:" if picked or past else "Muse asks you to choose:"]
     for option in choice.get("options") or []:
         line = f"Option: {option}"
         if picked == option:
             line += " (answered)"
         lines.append(line)
+    if past and not picked:
+        lines.append("You answered in your own words.")
     return "\n".join(lines)
 
 
-def _snapshot_message_text(body: dict, skip: frozenset = frozenset()) -> str:
+def _snapshot_message_text(body: dict, skip: frozenset = frozenset(), past: bool = False) -> str:
     """One finished agent message as transcript text: its words, with any
     inline-widget placeholder replaced by what the widget carries, so a
     decision reads as its question and options instead of the raw token the
@@ -536,7 +539,7 @@ def _snapshot_message_text(body: dict, skip: frozenset = frozenset()) -> str:
 
     text = strip_widget_tokens(str(body.get("content") or body.get("display_text") or "")).strip()
     blocks = [
-        _snapshot_decision_text(choice)
+        _snapshot_decision_text(choice, past)
         for index, choice in enumerate(message_choices(body))
         if index not in skip
     ]
@@ -563,15 +566,20 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
         global _MAIN_SESSION
         _MAIN_SESSION = None
         raise ValueError("muse.ai's chat could not be read. Check your connection and sign-in.")
-    # The newest decision in the chat is presented at the very end of the
+    # A decision still waiting for its answer is presented at the very end of the
     # transcript, after the latest message: a reader working from the
     # bottom of the list (where the newest message is) finds the question
     # and its options there, not buried above whatever was said after it.
-    # Older decisions stay attached to their own messages.
+    # Answered and older decisions stay attached to their own messages: muse.ai
+    # marks one answered only when an option was picked, so anything the user
+    # wrote after it counts as the answer too.
     from museai_worker import is_finished, message_choices, seen_seq, sent_file
 
     newest: tuple[int, int, dict] | None = None
+    last_user = -1
     for position, event in enumerate(events):
+        if isinstance(event, dict) and event.get("event_name") == "message.user":
+            newest, last_user = None, position
         if not isinstance(event, dict) or event.get("event_name") != "message.assistant":
             continue
         raw = event.get("payload")
@@ -579,7 +587,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
         if not is_finished(body):
             continue
         for index, choice in enumerate(message_choices(body)):
-            newest = (position, index, choice)
+            newest = None if choice.get("selected") else (position, index, choice)
     moved = _snapshot_decision_text(newest[2]) if newest else ""
     turns: list[tuple[str, list[str]]] = []
     for position, event in enumerate(events):
@@ -599,17 +607,13 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
             if not is_finished(body):
                 continue
             skip = frozenset({newest[1]}) if newest and newest[0] == position else frozenset()
-            text = _snapshot_message_text(body, skip)
+            text = _snapshot_message_text(body, skip, position < last_user)
             if not text:
                 continue
             if not turns:
                 turns.append(("", []))
             turns[-1][1].append(text)
     pairs = [(prompt, "\n\n".join(said)) for prompt, said in turns]
-    if moved and pairs and not pairs[-1][1]:
-        # The user has written past it, and that message has no answer yet:
-        # with the old question under it, it would look answered.
-        moved = ""
     if moved and pairs:
         prompt, said = pairs[-1]
         pairs[-1] = (prompt, "\n\n".join(part for part in [said, moved] if part))

@@ -559,8 +559,13 @@ class MuseAiWorker(_TurnWorker):
         Of the messages from before this turn only the picks are news, for the
         decisions already in the list."""
         seq, message_id, text, _answers, choices = message
+        if seq < self._user_seq:
+            # Answered in the user's own words, here or on another client:
+            # muse.ai never marks such a question answered.
+            choices = [c if c.get("selected") else {**c, "replaced": True} for c in choices]
         if self._baseline is None or seq <= self._baseline:
-            self._relay_choices([{**c, "earlier": True} for c in choices if c.get("selected")])
+            settled = [c for c in choices if c.get("selected") or c.get("replaced")]
+            self._relay_choices([{**c, "earlier": True} for c in settled])
             return
         if text:
             self._relay(seq, message_id, text)
@@ -577,9 +582,10 @@ class MuseAiWorker(_TurnWorker):
                 continue
             selected = choice.get("selected")
             selected = selected if isinstance(selected, str) and selected else None
-            if widget_id in self._choice_state and self._choice_state[widget_id] == selected:
+            state = selected or ("" if choice.get("replaced") else None)
+            if widget_id in self._choice_state and self._choice_state[widget_id] == state:
                 continue
-            self._choice_state[widget_id] = selected
+            self._choice_state[widget_id] = state
             self._on_activity("decision", json.dumps({**choice, "selected": selected}))
 
     def _relay_done(self, body: dict) -> None:

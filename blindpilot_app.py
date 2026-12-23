@@ -470,7 +470,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.17"
+APP_VERSION = "0.78.18"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -3931,6 +3931,9 @@ class ReadView(wx.Dialog):
             self._save()
             return
         event.Skip()
+
+
+_DECISION_REPLACED = "Muse asked you to choose. You answered in your own words."
 
 
 def _museai_key(item: dict) -> str:
@@ -12950,8 +12953,7 @@ class SessionPanel(wx.Panel):
         """
         # Sending anything answers or replaces a waiting decision: its
         # options stop being sendable either way.
-        if getattr(self, "_pending_decision", ""):
-            self._pending_decision = ""
+        SessionPanel._replace_decision(self)
         if not SETTINGS.live_rows:
             return
         n = self._stream_response or self._response_count + 1
@@ -13756,25 +13758,33 @@ class SessionPanel(wx.Panel):
             self._refresh_list()
 
     def _move_newest_decision_to_bottom(self) -> None:
-        """Keep the newest decision's rows at the bottom of the list.
+        """Keep a waiting decision's rows at the bottom of the list.
 
         A decision's rows are appended under the message that carried it,
         so anything said afterwards lands below them, while a reader
         working from the bottom of the list (where the newest message is)
         was told the question and its options are at the bottom. Moving
-        the newest decision's block -- lead row, then one row per option --
-        to the end keeps that promise; older decisions stay attached to
-        their own messages."""
+        the waiting decision's block -- lead row, then one row per option --
+        to the end keeps that promise; answered and older decisions stay
+        with their own messages."""
         rows = getattr(self, "_rows", None)
         if not rows:
             return
-        newest = next((row.decision_id for row in reversed(rows) if row.decision_id), "")
-        if not newest:
+        newest = getattr(self, "_pending_decision", "")
+        if not newest or not any(row.decision_id == newest for row in rows):
             return
         block = [row for row in rows if row.decision_id == newest]
         if rows[-len(block) :] == block:
             return
         self._rows = [row for row in rows if row.decision_id != newest] + block
+
+    def _replace_decision(self) -> None:
+        """The waiting decision was answered in the user's own words."""
+        widget_id = getattr(self, "_pending_decision", "")
+        self._pending_decision = ""
+        for row in self._rows:
+            if row.kind == "decision" and widget_id and row.decision_id == widget_id:
+                row.label = row.payload = _DECISION_REPLACED
 
     def _on_decision(self, text: str, *, refresh: bool = True) -> None:
         """Put a muse.ai decision in the list: a lead row, then one row per
@@ -13802,6 +13812,13 @@ class SessionPanel(wx.Panel):
         if choice.get("earlier") and not existing:
             # Settled before this turn, and in the list as text.
             return
+        replaced = bool(choice.get("replaced"))
+        if existing and replaced:
+            if getattr(self, "_pending_decision", "") == widget_id:
+                self._replace_decision()
+                if refresh:
+                    self._refresh_list()
+            return
         if existing:
             # Already in the list; the only news a decision can still bring
             # is its pick, and every turn reads the chat's older picks again.
@@ -13823,6 +13840,8 @@ class SessionPanel(wx.Panel):
         lead = (
             "Muse asked you to choose:"
             if picked
+            else _DECISION_REPLACED
+            if replaced
             else "Muse asks you to choose. Press Enter on an option to send it."
         )
         self._rows.append(
@@ -13841,7 +13860,7 @@ class SessionPanel(wx.Panel):
                     decision_id=widget_id,
                 )
             )
-        if not picked:
+        if not picked and not replaced:
             self._pending_decision = widget_id
             self._say(
                 f"Decision needed. {len(options)} options are at the bottom of the list. "
