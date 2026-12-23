@@ -179,6 +179,7 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
             self.save.Bind(wx.EVT_BUTTON, self._save)
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
+            self._rows[0][1].SetFocus()
             self.CentreOnParent()
 
         def _choose(self, field) -> None:

@@ -213,6 +213,59 @@ def name_controls_when_created(app) -> None:
     app.Bind(wx.EVT_WINDOW_CREATE, on_create)
 
 
+def move_list_cursor(widget: int, index: int) -> None:
+    """Put the keyboard cursor of a wx.ListBox's GtkTreeView on a row."""
+    try:
+        gtk = ctypes.CDLL(ctypes.util.find_library("gtk-3") or "libgtk-3.so.0")
+        gobject = ctypes.CDLL(ctypes.util.find_library("gobject-2.0") or "libgobject-2.0.so.0")
+        gtk.gtk_bin_get_child.argtypes = [ctypes.c_void_p]
+        gtk.gtk_bin_get_child.restype = ctypes.c_void_p
+        gtk.gtk_tree_view_get_type.restype = ctypes.c_size_t
+        gobject.g_type_check_instance_is_a.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        gobject.g_type_check_instance_is_a.restype = ctypes.c_int
+        gtk.gtk_tree_path_new_from_string.argtypes = [ctypes.c_char_p]
+        gtk.gtk_tree_path_new_from_string.restype = ctypes.c_void_p
+        gtk.gtk_tree_path_free.argtypes = [ctypes.c_void_p]
+        gtk.gtk_tree_path_free.restype = None
+        gtk.gtk_tree_view_set_cursor.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        gtk.gtk_tree_view_set_cursor.restype = None
+        tree = gtk.gtk_bin_get_child(widget)
+        if not tree or not gobject.g_type_check_instance_is_a(tree, gtk.gtk_tree_view_get_type()):
+            return
+        path = gtk.gtk_tree_path_new_from_string(str(index).encode())
+        gtk.gtk_tree_view_set_cursor(tree, path, None, 0)
+        gtk.gtk_tree_path_free(path)
+    except Exception:
+        pass  # Accessibility must never make BlindPilot itself unstable.
+
+
+def list_cursor_follows_selection() -> None:
+    """Make SetSelection on a list move the arrow keys' starting row too.
+
+    wxGTK selects the row but leaves GTK's cursor where it was, so after a jump
+    the next arrow key went on from the old row, and Linda said only
+    "not selected".
+    """
+    import wx
+
+    if platform.system() != "Linux" or hasattr(wx.ListBox, "_plain_set_selection"):
+        return
+    plain = wx.ListBox.SetSelection
+
+    def set_selection(self, *args) -> None:
+        plain(self, *args)
+        if len(args) == 1 and 0 <= args[0] < self.GetCount() and not self.HasMultipleSelection():
+            move_list_cursor(int(self.GetGtkWidget()), args[0])
+
+    setattr(wx.ListBox, "_plain_set_selection", plain)  # noqa: B010 - mypy knows no such name
+    setattr(wx.ListBox, "SetSelection", set_selection)  # noqa: B010
+
+
 # Kept alive for the life of the process: GTK calls it on every widget shown.
 _SHOW_HOOK: object = None
 

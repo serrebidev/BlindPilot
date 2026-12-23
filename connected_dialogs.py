@@ -327,6 +327,7 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
             for label, session_id, running in rows:
                 suffix = ", running" if running else ""
                 self.list.Append(f"{label}, {session_id or 'no session yet'}{suffix}")
+            self.list.SetSelection(0)
             outer.Add(
                 wx.StaticText(
                     self,

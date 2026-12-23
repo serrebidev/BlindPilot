@@ -12,6 +12,8 @@ Fixes found by reading the files the last audit had not reached:
 - Sessions: a cancelled GitHub clone is not taken for a finished one, a worktree of a big repository has ten minutes instead of failing early, and the model picked for a worktree session is used. A model you typed survives a refresh of the list.
 - Windows: leaving a muse.ai approval opened from the list leaves it unanswered instead of denying it. Setup does not jump forward when sign-in finishes after you pressed Back. The desktop shortcut goes to the real Desktop folder.
 - Sign-in: paths with spaces work on a Mac, and Linux uses a terminal Orca can read, such as mate-terminal, before xterm.
+- Linux, checked with Linda: after a jump in any list, the arrow keys go on from the row jumped to, not from the old one, and the row is read. A question opens on its choices, not on Send answer. API Credits no longer freezes the window while a locked keyring asks for its password. Open Sessions, Custom Cue Sounds and Run as agent read their first item or name.
+- Model and Effort opens again for Claude accounts whose plan does not include Fable. It failed without a word.
 - Chat: the model order applies to every tab, and installing an update asks first when a Chat tab is answering or holds unsent text.
 
 ## v0.79.2 - 2026-12-23

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Sequence
 
+import sys
+
 import wx
 
 from questions import Question, QuestionOption
@@ -221,7 +223,14 @@ class QuestionDialog(wx.Dialog):
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         if self._pickers:
             self._picker_or_text(0).SetFocus()
+            if sys.platform.startswith("linux"):
+                # GTK opens on the default button unless radio buttons get focus once shown.
+                wx.CallAfter(self._focus_first)
         self.CentreOnParent()
+
+    def _focus_first(self) -> None:
+        if self:
+            self._picker_or_text(0).SetFocus()
 
     def _picker_or_text(self, index: int) -> wx.Window:
         """The control that answers question `index`: its picker, or its box."""

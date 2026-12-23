@@ -5201,6 +5201,8 @@ class ModelDialog(wx.Dialog):
             # lists it, so OK does not quietly drop it.
             known.append(claude_session.Agent(selected))
         self._agents: list[Optional[claude_session.Agent]] = [None, *known]
+        # Before the list: GTK names a list after the label made just before it.
+        agent_label = wx.StaticText(self, label="Run as &agent:")
         self.agent_box = wx.Choice(
             self, choices=[AGENT_NONE_LABEL, *(agent.label() for agent in known)]
         )
@@ -5213,7 +5215,7 @@ class ModelDialog(wx.Dialog):
         self.agent_about.SetName("Agent description")
         self.agent_box.Bind(wx.EVT_CHOICE, lambda _event: self._show_agent_about())
         self._show_agent_about()
-        grid.Add(wx.StaticText(self, label="Run as &agent:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(agent_label, 0, wx.ALIGN_CENTER_VERTICAL)
         grid.Add(self.agent_box, 1, wx.EXPAND)
         grid.Add(wx.StaticText(self, label="Agent descri&ption:"), 0, wx.ALIGN_TOP)
         grid.Add(self.agent_about, 1, wx.EXPAND)
@@ -8998,6 +9000,13 @@ class SessionPanel(wx.Panel):
         self._seen_message = _newest_message(self._rows)
         self._responses_ctrl().SetFocus()
 
+    def _jump_to_row(self, index: int, text: str, say: Callable[[str], object]) -> None:
+        """Focus a row and say it, unless the Linux screen reader already does."""
+        moved = index != self._selected_row()
+        self._focus_row(index)
+        if platform.system() != "Linux" or SETTINGS.text_view or not moved:
+            say(text)
+
     def _on_text_view_focus(self, event: wx.FocusEvent) -> None:
         event.Skip()
         if _MAC_ANNOUNCE:
@@ -9284,7 +9293,11 @@ class SessionPanel(wx.Panel):
 
     def _offered_models(self, provider: str, options: "ModelOptions") -> "ModelOptions":
         """The models this tab can use: Fable only where the plan or API credits cover it."""
-        if provider != BACKEND_CLAUDE or options.fable_in_plan or self.api_credits:
+        if (
+            provider != BACKEND_CLAUDE
+            or options.fable_in_plan
+            or getattr(self, "api_credits", False)
+        ):
             return options
         names = [name for name in options.models if not claude_fable.is_fable(name)]
         return replace(options, models=names)
@@ -9985,9 +9998,21 @@ class SessionPanel(wx.Panel):
                 "API credits are for Claude Code and Codex tabs. Switch this tab to one of them."
             )
             return
+
+        def work() -> None:
+            # A locked keyring asks for its password here, for as long as that takes.
+            has_key = bool(api_credits.get_key(provider))
+            _call_after_alive(self._show_api_credits, provider, has_key)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_api_credits(self, provider: str, has_key: bool) -> None:
+        import api_credits
+
+        if not self or SessionPanel._credits_provider(self) != provider:
+            return
         company = "Anthropic" if provider == "claude" else "OpenAI"
         on = getattr(self, "api_credits", False)
-        has_key = bool(api_credits.get_key(provider))
         choices = [
             "Charge this tab to my subscription again" if on else "Charge this tab to API credits",
             f"Change the {company} API key" if has_key else f"Add an {company} API key",
@@ -14740,8 +14765,7 @@ class SessionPanel(wx.Panel):
             for index in indices:
                 row = self._displayed[index]
                 if matches(row):
-                    self._focus_row(index)
-                    self._announce(message_preview(row.label))
+                    self._jump_to_row(index, message_preview(row.label), self._announce)
                     return
             self._announce(f"No {'previous' if backwards else 'next'} {name}")
             return
@@ -15080,21 +15104,18 @@ class SessionPanel(wx.Panel):
         else:
             # Not on a header — jump to latest first
             nxt = headers[-1]
-        self._focus_row(nxt)
-        announce(self._displayed[nxt].label)
+        self._jump_to_row(nxt, self._displayed[nxt].label, announce)
 
     def _jump_to_prev_response(self, current_sel: int) -> None:
         for i in range(current_sel - 1, -1, -1):
             if self._displayed[i].kind == "header":
-                self._focus_row(i)
-                announce(self._displayed[i].label)
+                self._jump_to_row(i, self._displayed[i].label, announce)
                 return
 
     def _jump_to_next_response(self, current_sel: int) -> None:
         for i in range(current_sel + 1, len(self._displayed)):
             if self._displayed[i].kind == "header":
-                self._focus_row(i)
-                announce(self._displayed[i].label)
+                self._jump_to_row(i, self._displayed[i].label, announce)
                 return
 
     # ----- Cleanup hook -----
@@ -22794,6 +22815,7 @@ Applications key: the row's actions.
 Left and Right in a list: switch message groups. Enter reads the full message.
 Ctrl+Shift+F: attach files. In Chat, Alt+N focuses attachments and Delete removes selected files.
 In Chat Recent Conversations, F2 renames and Ctrl+P pins or unpins.
+With Linda on Linux, letters and numbers here need First-letter navigation off in Linda's keyboard settings, or Options, Responses as a read-only text field.
 C: copy the row. Shift+C: copy the whole response. Ctrl+Shift+C: copy its last code block.
 Ctrl+F: search. F3, Shift+F3: next and previous match.
 Ctrl+R: latest response, then back through the earlier ones.
@@ -22900,6 +22922,7 @@ def main() -> int:
     app.SetAppDisplayName(APP_NAME)
     linux_accessibility.name_controls_when_created(app)
     linux_accessibility.readable_message_dialogs()
+    linux_accessibility.list_cursor_follows_selection()
     # One copy per user. A second one shares the config, the history and
     # Codex's app server with the first and fights it over all three; starting
     # it again is almost always somebody looking for the window they lost.

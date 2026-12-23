@@ -98,3 +98,12 @@ def test_chat_model_list_uses_the_chosen_order_and_keeps_the_selected_model(tmp_
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_a_tab_never_put_on_api_credits_can_open_the_model_list():
+    """Heard with Linda: Model and Effort said it was reading the list, then nothing."""
+    import blindpilot_app as app
+
+    options = app.ModelOptions(models=["opus"], efforts=[])
+    tab = type("Tab", (), {})()
+    assert app.SessionPanel._offered_models(tab, app.BACKEND_CLAUDE, options).models == ["opus"]

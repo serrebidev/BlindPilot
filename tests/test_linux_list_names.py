@@ -47,3 +47,20 @@ def test_a_choice_dialog_list_takes_its_question(wx_app, monkeypatch):
         return wx.SingleChoiceDialog(frame, "What should Codex review?", "Review", ["a", "b"])
 
     assert _names(monkeypatch, build) == ["What should Codex review?"]
+
+
+def test_an_arrow_key_after_a_jump_starts_at_the_row_jumped_to(monkeypatch, wx_app):
+    """Heard with Linda: after a jump to row 1, Down read the row after the old one."""
+    moved: list[int] = []
+    linux_accessibility.list_cursor_follows_selection()
+    monkeypatch.setattr(
+        linux_accessibility, "move_list_cursor", lambda _widget, index: moved.append(index)
+    )
+    frame = wx.Frame(None)
+    try:
+        box = wx.ListBox(frame, choices=["a", "b", "c"])
+        box.SetSelection(2)
+        box.SetSelection(wx.NOT_FOUND)
+        assert moved == [2]
+    finally:
+        frame.Destroy()

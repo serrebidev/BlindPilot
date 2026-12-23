@@ -16,8 +16,16 @@ This release fixes bugs found by reading the parts of BlindPilot the last check 
 - If one agent's history is damaged, you still see the conversations of all the others.
 - What Agents Know no longer overwrites or deletes from a file that changed after you opened it.
 
+**Linux with Linda**
+
+- After you jump to another response, the arrow keys go on from there. Before, they went on from the row you left.
+- A question from an agent opens on its choices, so you hear the question first.
+- API Credits no longer freezes BlindPilot while the keyring asks for its password.
+- Linda uses letters to search in lists, so H, C, 2 and the other single keys do not reach the responses list. Turn off First-letter navigation in Linda's keyboard settings, or choose Options, Responses as a read-only text field.
+
 **Sessions and windows**
 
+- Model and Effort opens for every Claude account. If your plan did not include Fable, it could fail without saying anything.
 - If you cancel a GitHub clone, BlindPilot no longer treats the half-finished folder as complete.
 - Worktrees work for big repositories, and use the model you picked.
 - A model name you typed yourself stays when you refresh the model list.

@@ -131,6 +131,7 @@ def test_quick_navigation_moves_the_caret_to_message_and_list_boundaries(monkeyp
         app.Row("error", "Timeout", "Timeout", 1),
     ]
     panel._focus_row = panel._select_row
+    panel._jump_to_row = app.SessionPanel._jump_to_row.__get__(panel)
     app.SessionPanel._refresh_list(panel)
 
     def press(key, expected, shift=False):
