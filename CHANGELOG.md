@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.10 - 2026-12-23
+
+On Linux, BlindPilot's own voice speaks through Linda. With no voice chosen in BlindPilot, its announcements and spoken responses go to `linda say`, the command Linda offers other programs, so they are heard in Linda's voice at Linda's rate, the same speech as everything else on the machine, following Linda's settings as they change. When Linda is not there, or reports that nothing was heard (its exit codes 2, 3 and 4), Speech Dispatcher speaks that utterance instead, as before. A voice chosen in BlindPilot is a Speech Dispatcher voice and still chooses Speech Dispatcher, with BlindPilot's rate and volume. Speech failures are written to the log now instead of being swallowed silently; the words themselves are never logged.
+
+A muse.ai voice call that produced no sound left no trace anywhere: the call engine's stderr went to DEVNULL and nothing about the call was logged, so the failure could not be diagnosed after the fact. The engine's output now appends to muse-call.log in the log folder, and the main log records the call's states, how it ended and the engine's exit code. The call audio path itself (the engine's ALSA player into the session's default sink, through its echo-cancellation devices) was exercised on the laptop and verified to reach the output at full level, so the next silent call will arrive with the engine's own account of itself.
+
+One Linda-side finding, not fixed here: on the laptop, `linda say` currently exits 3 because the reloqC synthesizer module is not importable in the say mode's process, although the running Linda speaks with it. Until that is fixed in Linda, the Speech Dispatcher fallback (whose default module is reloq, at Linda's rate) is what actually speaks on that machine.
+
 ## v0.79.8 - 2026-12-23
 
 JAWS users hear live announcements again. The screen-reader speaker is built on BlindPilot's announcement worker thread, and that thread never initialized COM. The COM-based outputs (JAWS, SAPI, Window-Eyes) cannot be created on such a thread, so accessible_output2 dropped them while scanning for a reader, and only the DLL-based outputs survived the scan. NVDA's controller client is a plain DLL, so NVDA users heard everything; a JAWS user, with NVDA not running, heard nothing at all while work was happening. The announcement worker now initializes COM on its own thread before the first line is spoken. Not yet heard with a real JAWS: there is no JAWS on the test machine, so the fix is proven with SAPI, the other COM output, which failed the same way on a bare worker thread and works once the thread initializes COM.

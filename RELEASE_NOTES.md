@@ -1,3 +1,9 @@
+# BlindPilot 0.79.10
+
+**On Linux, BlindPilot now speaks through Linda.** Its own voice (announcements and spoken responses) uses Linda's voice and rate, like everything else on the machine, and follows Linda's settings as they change. If Linda is unavailable, or reports that nothing could be heard, Speech Dispatcher speaks instead. A voice you pick in BlindPilot still uses Speech Dispatcher. One thing to know: on the laptop this was tested with, `linda say` currently fails to load its reloqC synthesizer (a Linda-side problem, reported with evidence), so until Linda is fixed the Speech Dispatcher fallback, which speaks with the same reloq voice at Linda's rate, is what you will hear.
+
+**A voice call that goes wrong now leaves evidence.** The call engine's errors are kept in a muse-call.log file beside BlindPilot's log, and the log records how each call went (its states, how it ended, the engine's exit code), so a silent call can be diagnosed instead of guessed at. The call audio path itself was checked on the laptop and plays correctly.
+
 # BlindPilot 0.79.8
 
 **JAWS users hear live announcements again.** BlindPilot builds its screen-reader speaker on a background thread that never initialized COM, and the JAWS output is a COM object: it could not be created there, so it was silently left out, and JAWS users heard nothing while work was happening. NVDA was unaffected because its connection is a plain DLL. The background thread now initializes COM before speaking. This has not yet been heard with a real JAWS (the test machine has none); it is proven with the SAPI voice, the other COM output, which failed the same way and now works.
