@@ -11471,9 +11471,7 @@ class SessionPanel(wx.Panel):
         self._attachments = []
         self._earcons.play_send(self._session_backend)
         if steering:
-            stopped = (
-                self._worker is not None and self._worker.is_alive() and not self._stopping
-            )
+            stopped = self._worker is not None and self._worker.is_alive() and not self._stopping
             if stopped:
                 self._on_stop()
             self._queue_paused = False

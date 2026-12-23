@@ -424,10 +424,7 @@ class MuseAiWorker(_TurnWorker):
         except ValueError as exc:
             self._approval_failures += 1
             self._approval_error_detail = self._failure_detail(code, err, exc)
-            if (
-                self._approval_failures >= APPROVAL_FAILURE_LIMIT
-                and not self._approval_error_said
-            ):
+            if self._approval_failures >= APPROVAL_FAILURE_LIMIT and not self._approval_error_said:
                 self._on_activity(
                     "tool",
                     "muse.ai approvals could not be checked "

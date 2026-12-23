@@ -124,11 +124,7 @@ def _approvals_only_worker(monkeypatch, run):
 
 
 def _approval_rows(events):
-    return [
-        e[2]
-        for e in events
-        if e[0] == "activity" and "approvals could not be checked" in e[2]
-    ]
+    return [e[2] for e in events if e[0] == "activity" and "approvals could not be checked" in e[2]]
 
 
 def test_failed_approvals_checks_are_reported_only_after_the_limit(monkeypatch):
