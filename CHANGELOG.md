@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.4 - 2026-12-23
+
+A voice call is quieter, and its list is complete. Two speech paths the 0.79.2 call gate did not cover are closed: status announcements such as Receiving response were spoken over the call, and the responses list was read out as it updated, including through the separate system voice for finished responses. While a call runs, only the conversation itself speaks: the assistant's replies in the call, the greeting, and the farewell. Everything else waits in the list and on the status line, and normal speech resumes when the call ends.
+
+Both sides of a call now reach the responses list. What you say in a call appears as your own messages, in order, including the first thing you said; before, only the assistant's responses ever landed. And an assistant response enters the list as it is spoken and grows in place as the turn goes on, instead of appearing only once the speech finishes.
+
 ## v0.79.3 - 2026-12-23
 
 Fixes found by reading the files the last audit had not reached:

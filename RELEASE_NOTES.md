@@ -1,3 +1,9 @@
+# BlindPilot 0.79.4
+
+**On a voice call, only the conversation speaks, and the list now holds both sides of it.** Two speech paths slipped past the quiet that 0.79.2 put around a call: status announcements such as "Receiving response" were still spoken over the conversation, and the responses list was read out as it updated, including through the separate system voice that reads finished responses. While a call runs, all of that is silent now; it waits in the list and on the status line, and normal speech resumes when the call ends. The assistant's replies in the call, the greeting and the farewell speak as before.
+
+What you say in a call also reaches the responses list now, as your own messages, in order, including the first thing you said; before, only the assistant's responses ever landed there. And an assistant response enters the list as it starts speaking and grows in place while the turn goes on, instead of appearing only once the speech has finished.
+
 # BlindPilot 0.79.3
 
 This release fixes bugs found by reading the parts of BlindPilot the last check had not reached.
