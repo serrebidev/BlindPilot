@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from connected_dialogs import (
     _parse_codex_mcp_servers,
@@ -198,3 +199,30 @@ def test_open_sessions_dialog_opens_lists_and_closes(wx_app, monkeypatch):
     finally:
         window.Destroy()
     assert seen == [["No sessions are open."]]
+
+
+def test_open_config_folder_opens_the_chosen_servers_folder(wx_app, tmp_path, monkeypatch):
+    import blindpilot_app
+    import connected_dialogs
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    project = tmp_path / "project"
+    for path, text in (
+        (project / ".mcp.json", '{"mcpServers": {"one": {"command": "x"}}}'),
+        (tmp_path / "codex" / "config.toml", "broken = ["),
+    ):
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+    opened = []
+    monkeypatch.setattr(blindpilot_app, "_open_path", lambda path: not opened.append(path))
+
+    def show(dialog):
+        for row in range(dialog.list.GetCount()):
+            dialog.list.SetSelection(row)
+            dialog._reveal(None)
+        return 0
+
+    monkeypatch.setattr("wx.Dialog.ShowModal", show)
+    connected_dialogs.show_connected_tools_dialog(None, str(project), lambda _text: None)
+    assert opened == [project, tmp_path / "codex"]

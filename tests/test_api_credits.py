@@ -193,3 +193,22 @@ def test_a_price_unknown_codex_reply_uses_up_the_per_message_limit(monkeypatch):
     worker._charge_turn()
     assert said == ["Cost: unknown, 12,400 tokens"]
     assert api_credits.spent("codex") == pytest.approx(2.0)
+
+
+def test_a_locked_total_is_not_reset(tmp_path, monkeypatch):
+    api_credits.set_overall_limit(50)
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError("locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api_credits.Path, "read_text", locked)
+        with pytest.raises(PermissionError):
+            api_credits.add(1.0, "codex")
+    assert api_credits.overall_limit() == 50
+
+
+def test_the_5_6_models_have_their_own_prices():
+    usage = {"input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}
+    assert api_credits.claude_cost("claude-opus-5-6", usage) == pytest.approx(4.2)
+    assert api_credits.claude_cost("claude-sonnet-5-6", usage) == pytest.approx(2.1)

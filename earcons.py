@@ -47,6 +47,16 @@ CUE_SECONDS_MIN = 2
 CUE_SECONDS_MAX = 120
 
 
+def cue_suffixes() -> tuple[str, ...]:
+    """The sound files this platform's own player can play, best first.
+
+    Windows' plays WAV and nothing else, and says nothing when handed an MP3.
+    """
+    if platform.system() == "Windows":
+        return (".wav",)
+    return (".wav", ".ogg", ".aiff", ".aif", ".mp3")
+
+
 def _valid_progress_cue(value: object) -> str:
     """One of the three cue behaviours, whatever the config file holds.
 
@@ -110,9 +120,8 @@ class Earcons:
         # Sound-pack folder (optional) and per-cue custom files (optional).
         self._pack_folder: Optional[str] = None
         self._overrides: dict[str, str] = {}
-        self.send = self._resolve("send")
-        self.received = self._resolve("received", "Recieved")
-        self.in_progress = self._resolve("in-progress", "in_progress")
+        self.per_backend_send = False
+        self._resolve_cues()
         self._loop_stop = threading.Event()
         self._loop_thread: Optional[threading.Thread] = None
         self._loop_proc: Optional[subprocess.Popen] = None
@@ -126,15 +135,19 @@ class Earcons:
         # that raises an unraisable exception, which CI's `-W error` turns
         # into a failed build.
         self._reaping: list[subprocess.Popen] = []
-        self.per_backend_send = False
+
+    def _resolve_cues(self) -> None:
+        self.send = self._resolve("send")
+        self.received = self._resolve("received", "Recieved")
+        self.in_progress = self._resolve("in-progress", "in_progress")
+        self.error = self._resolve("error")
+        # Made from the send cue, so they go with the one they were made from.
         self._send_variants: dict[str, Optional[str]] = {}
 
     def set_pack(self, pack_folder: Optional[str]) -> None:
         """Resolve cues against a sound-pack folder before the built-in one."""
         self._pack_folder = pack_folder
-        self.send = self._resolve("send")
-        self.received = self._resolve("received", "Recieved")
-        self.in_progress = self._resolve("in-progress", "in_progress")
+        self._resolve_cues()
 
     def set_override(self, cue: str, path: Optional[str]) -> None:
         """One cue's own file, chosen ahead of any pack or built-in sound."""
@@ -142,19 +155,17 @@ class Earcons:
             self._overrides[cue] = path
         else:
             self._overrides.pop(cue, None)
-        self.send = self._resolve("send")
-        self.received = self._resolve("received", "Recieved")
-        self.in_progress = self._resolve("in-progress", "in_progress")
+        self._resolve_cues()
 
     def _resolve(self, *basenames: str) -> Optional[str]:
         for name in basenames:
             override = self._overrides.get(name, "")
-            if override and os.path.isfile(override):
+            if override.lower().endswith(cue_suffixes()) and os.path.isfile(override):
                 return override
         folders = [folder for folder in (self._pack_folder, self._folder) if folder]
         for folder in folders:
             for name in basenames:
-                for ext in (".wav", ".ogg", ".aiff", ".aif", ".mp3"):
+                for ext in cue_suffixes():
                     path = os.path.join(folder, name + ext)
                     if os.path.isfile(path):
                         return path
@@ -273,6 +284,9 @@ class Earcons:
         other applications' speech. A sound costs nobody else anything.
         """
         if not self._wanted("error"):
+            return
+        if self.error:
+            self._play_once(self.error)
             return
         try:
             self._play_system_error()

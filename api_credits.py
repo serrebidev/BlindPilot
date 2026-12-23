@@ -69,10 +69,12 @@ CLAUDE_PRICES: dict[str, tuple[float, float, float, float]] = {
     "claude-mythos-5-1": (10, 50, 0.25, 12.5),
     "claude-fable-5": (10, 50, 1, 12.5),
     "claude-mythos-5": (10, 50, 1, 12.5),
+    "claude-opus-5-6": (4, 20, 0.2, 5),
     "claude-opus-5-5": (4, 20, 0.2, 5),
     "claude-opus-5": (5, 25, 0.5, 6.25),
     "claude-opus-4": (5, 25, 0.5, 6.25),
     "claude-opus-4-1": (15, 75, 1.5, 18.75),
+    "claude-sonnet-5-6": (2, 10, 0.1, 2.5),
     "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
     "claude-sonnet-5": (2, 10, 0.2, 2.5),
     "claude-sonnet-4": (3, 15, 0.3, 3.75),
@@ -188,10 +190,16 @@ def _state_path() -> Path:
     return app_data_dir() / "api_credits.json"
 
 
-def _read() -> dict[str, Any]:
+def _read(writing: bool = False) -> dict[str, Any]:
     try:
         data = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
+        return {}
+    except OSError:
+        # Locked for a moment. Writing back from nothing would zero the total
+        # and the limits, so a write fails instead.
+        if writing:
+            raise
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -248,7 +256,7 @@ def _limit(provider: str, name: str, default: float) -> float:
 
 def _store(provider: str, name: str, value: float) -> None:
     with _lock:
-        data = _read()
+        data = _read(writing=True)
         _section(data, provider)[name] = value
         _write(data)
 
@@ -280,7 +288,7 @@ def limit_reached(provider: str = "claude") -> bool:
 def add(amount: float, provider: str = "codex") -> None:
     """Count a cost that is not a running total, such as a Codex estimate."""
     with _lock:
-        data = _read()
+        data = _read(writing=True)
         section = _section(data, provider)
         section["spent"] = float(section.get("spent") or 0.0) + max(0.0, float(amount))
         _write(data)
@@ -295,7 +303,7 @@ def record(session_id: str, total_cost: Any, provider: str = "claude") -> float 
     if total < 0:
         return None
     with _lock:
-        data = _read()
+        data = _read(writing=True)
         section = _section(data, provider)
         totals = section.get("session_totals")
         totals = totals if isinstance(totals, dict) else {}

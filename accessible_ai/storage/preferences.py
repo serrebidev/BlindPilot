@@ -133,6 +133,16 @@ def update_config(path: Path, changes: Mapping) -> bool:
     False if the file refused the write, the way `save_config` says it.
     """
     with _WRITE_LOCK:
+        try:
+            with open(path, "rb"):
+                pass
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # There but locked or refused: `load_config` answers that with an
+            # empty dict, and saving on top of it would cost every setting.
+            logging.getLogger("blindpilot").warning("could not read the settings in %s", path)
+            return False
         cfg = load_config((path,))
         for key, value in changes.items():
             if value is None:

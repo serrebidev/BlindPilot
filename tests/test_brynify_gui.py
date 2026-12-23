@@ -256,3 +256,19 @@ def test_new_text_does_not_move_a_reader_off_their_line(wx_app):
         assert window._messages.GetInsertionPoint() == window._messages.GetLastPosition()
     finally:
         window.Destroy()
+
+
+def test_a_remote_resend_keeps_the_draft_and_files_here(tmp_path, monkeypatch):
+    import types
+
+    turn = types.SimpleNamespace(prompt="old", response="done", attachments=("sent.txt",))
+    panel = _Panel("one", [turn])
+    panel.truncate_turns = lambda keep: panel._turns.__delitem__(slice(keep, None))
+    panel.text, panel._attachments = "my draft", ["mine.txt"]
+    backend = _backend(tmp_path, monkeypatch, [panel])
+    (entry,) = backend.conversations()
+    assert (
+        backend.edit_conversation(entry["id"], {"op": "edit_resend", "id": 1, "text": "new"}) == ""
+    )
+    assert panel.sent == [["sent.txt"]] and panel._pending_messages == ["new"]
+    assert (panel.text, panel._attachments) == ("my draft", ["mine.txt"])

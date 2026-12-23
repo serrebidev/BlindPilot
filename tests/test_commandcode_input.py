@@ -1,6 +1,7 @@
 """Queue and steering use the GUI's drained turn boundary, including late Enter."""
 
-from types import MethodType
+import threading
+from types import MethodType, SimpleNamespace
 
 import pytest
 
@@ -277,3 +278,23 @@ def test_session_alias_uses_frontend_history(monkeypatch):
     tab._on_send()
     assert opened == [True]
     assert not tab._pending_messages
+
+
+def test_a_failure_with_nothing_queued_leaves_later_messages_free_to_go():
+    tab = panel()
+    tab._earcons.play_error = lambda: None
+    tab._announce = lambda text, **_kwargs: tab.announced.append(text)
+    app.SessionPanel._on_failed(tab, "Network failed")
+    assert not tab._queue_paused
+
+
+def test_stop_silences_the_independent_voice_after_the_turn():
+    """The engines speak in the background, so only silencing them stops it."""
+    silenced = threading.Event()
+    tab = panel()
+    tab._worker = None
+    tab._speech = SimpleNamespace(silence=silenced.set)
+    tab._speech_cancel = threading.Event()
+    app.SessionPanel._on_stop(tab)
+    assert silenced.wait(2)
+    assert tab.announced[-1] == "Speech stopped"

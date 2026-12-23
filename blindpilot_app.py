@@ -10642,7 +10642,9 @@ class SessionPanel(wx.Panel):
                     if files:
                         self._add_attachments(files)
                         return True
-            if wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_BITMAP)):
+            # Excel and Word put a picture of the text beside the text itself.
+            has_text = wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_UNICODETEXT))
+            if not has_text and wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_BITMAP)):
                 bmp_data = wx.BitmapDataObject()
                 if wx.TheClipboard.GetData(bmp_data):
                     bmp = bmp_data.GetBitmap()
@@ -13008,6 +13010,8 @@ class SessionPanel(wx.Panel):
         speech_cancel: Optional[threading.Event] = getattr(self, "_speech_cancel", None)
         if speech_cancel is not None:
             speech_cancel.set()
+            # The voice speaks on after the call that started it has returned.
+            threading.Thread(target=self._speech.silence, daemon=True).start()
         self._speech_cancel: Optional[threading.Event] = None
         held = getattr(self, "_limit_hold", None)
         if held is not None:
@@ -13026,6 +13030,9 @@ class SessionPanel(wx.Panel):
         if worker is None or not worker.is_alive():
             if claude_session.waiting_status(self):
                 self._disconnect_claude()
+                return
+            if speech_cancel is not None:
+                self._announce("Speech stopped")
                 return
             self._announce("Error: Nothing is running to stop")
             return
@@ -14025,6 +14032,7 @@ class SessionPanel(wx.Panel):
             speech.speak(spoken_text(text) or text.strip(), cancel)
 
         threading.Thread(target=work, daemon=True).start()
+        self._speech = speech
         self._speech_cancel = cancel
 
     def _narrate_completed_response(self, text: str) -> None:
@@ -14140,7 +14148,10 @@ class SessionPanel(wx.Panel):
         hold_for_limit = getattr(self, "_hold_for_limit", None)
         if callable(hold_for_limit):
             hold_for_limit(message)
-        self._queue_paused = True
+        # Only what is waiting now is held back. Pausing an empty queue left the
+        # messages queued behind a later, healthy turn waiting for good.
+        if getattr(self, "_pending_messages", []):
+            self._queue_paused = True
         self._flush_live_answer()
         self._earcons.stop_progress()
         self._hide_working()
@@ -14206,7 +14217,8 @@ class SessionPanel(wx.Panel):
             self._hold_for_limit(partial_error)
             if self._limit_hold:
                 self._turn_failed = True
-                self._queue_paused = True
+                if self._pending_messages:
+                    self._queue_paused = True
         answered = not self._stopping and not getattr(self, "_turn_failed", False)
         started = getattr(self, "_turn_started_at", None)
         if started is not None:
@@ -22509,7 +22521,11 @@ def hand_over_link(link: str) -> bool:
     try:
         folder = _links_dir()
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{uuid.uuid4().hex}.link").write_text(link, encoding="utf-8")
+        # Moved into place whole: the other copy looks every moment, and would
+        # take a file still being written as an empty link.
+        part = folder / f"{uuid.uuid4().hex}.part"
+        part.write_text(link, encoding="utf-8")
+        part.rename(part.with_suffix(".link"))
     except OSError:
         return False
     return True

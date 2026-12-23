@@ -159,6 +159,11 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
     return servers, notes
 
 
+def config_folder(source: str) -> Path:
+    """The folder of the config file named in a row's "Backend: path"."""
+    return Path(source.split(": ", 1)[1]).parent
+
+
 def empty_tools_lines() -> list[str]:
     """What an empty Connected Tools list says: why, and how to add one.
 
@@ -244,20 +249,25 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             servers, notes = list_connected_tools(cwd)
             lines: list[str] = []
             keys: list[str] = []
+            folders: list[Path] = []
             if not servers:
                 empty = empty_tools_lines()
                 lines += empty
                 keys += [f"empty:{number}" for number in range(len(empty))]
+                folders += [Path(cwd) if cwd else Path.home()] * len(empty)
             for server in servers:
                 line = f"{server.name} ({server.transport}), in {server.source}"
                 if server.note:
                     line += f", {server.note}"
                 lines.append(line)
                 keys.append(f"{server.name}\0{server.source}")
+                folders.append(config_folder(server.source))
             for note in notes:
                 lines.append(note)
                 keys.append(f"note:{note}")
+                folders.append(config_folder(note.rsplit(": ", 1)[0]))
             self._keys = keys
+            self._folders = folders
             self.list.Clear()
             for line in lines:
                 self.list.Append(line)
@@ -271,15 +281,11 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             speak(f"Connected tools refreshed. {count} rows.")
 
         def _reveal(self, _event) -> None:
-            import os
+            import blindpilot_app
 
-            target = (
-                Path.home() / ".copilot" if (Path.home() / ".copilot").is_dir() else Path.home()
-            )
-            try:
-                os.startfile(target)  # type: ignore[attr-defined]
-            except AttributeError:
-                speak("Open the config folder from your file manager.")
+            folder = self._folders[max(self.list.GetSelection(), 0)]
+            if not blindpilot_app._open_path(folder):
+                speak(f"Could not open {folder}.")
 
         def _close(self, _event) -> None:
             self.EndModal(wx.ID_CLOSE)

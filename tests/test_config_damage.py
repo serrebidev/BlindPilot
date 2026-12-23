@@ -106,3 +106,21 @@ def test_each_outcome_says_something_different(tmp_path: Path, monkeypatch) -> N
     assert kept_copy.name in spoken[0]
     assert "could not be kept" in spoken[1]
     assert "broken-" not in spoken[1]
+
+
+def test_a_file_that_cannot_be_read_is_not_replaced(tmp_path: Path, monkeypatch) -> None:
+    import builtins
+
+    path = tmp_path / "config.json"
+    path.write_text('{"kept": 1}', encoding="utf-8")
+    real = builtins.open
+
+    def locked(file, mode="r", *args, **kwargs):
+        if Path(file) == path and "r" in mode:
+            raise PermissionError("locked")
+        return real(file, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "open", locked)
+        assert preferences.update_config(path, {"new": 2}) is False
+    assert path.read_text(encoding="utf-8") == '{"kept": 1}'

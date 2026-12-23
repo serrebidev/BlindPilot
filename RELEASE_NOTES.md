@@ -8,6 +8,39 @@ You can now call Muse. Press Ctrl+Shift+G in any tab, or choose Projects, Call M
 
 Fixed on the Mac: after you closed the backup window, Command+Q and Quit did nothing. The same happened after eight other windows, such as Import Conversation, Kept Transcripts and Usage.
 
+This release also goes through the rest of BlindPilot.
+
+**Speech and sounds**
+
+- Stop, Shift+Escape, now silences the independent voice that reads responses. Before, it kept talking to the end.
+- Test voice, voice replies and conversations set to "Speak here" use the voice, rate and volume you chose, even when the general switch is off.
+- Your own Error sound is played, whether you picked a file or it comes with a sound pack. A new Message sent sound now works in all tabs.
+- On Windows, sounds have to be WAV files. Other kinds could be chosen but were silent. If you had picked one, you now hear the normal sound instead.
+- A damaged or password-protected sound pack says what is wrong.
+
+**Agent tabs**
+
+- After a turn failed, messages you queued later could wait forever. They are sent now.
+- Removing a message from the queue removes the one you selected, even if the queue moved on while the window was open.
+- Pasting from Excel or Word pastes the text instead of attaching a picture. This also applies to Chat.
+- API credits count Opus 5.6 and Sonnet 5.6 at their own prices.
+- Open config folder in Connected Tools opens the folder of the selected server, also on Mac and Linux.
+
+**Chat**
+
+- Compacting a conversation keeps your profile's instructions, and the summary from an earlier compacting.
+- OpenAI answers that were cut off because they got too long say so.
+- Saved Conversations shows all of them. It stopped at 500.
+- If you changed a ChatGPT plan account into a custom server without entering a key, your ChatGPT sign-in was sent to that server as the key. This no longer happens. If you did that, disconnect BlindPilot in ChatGPT's settings and sign in again.
+
+**Settings**
+
+- If another program had the settings file locked when BlindPilot saved, all your other settings could be lost. The save now fails and tells you instead.
+
+**BlindPilot remote**
+
+- Redoing or editing a message from another computer no longer deletes what you were typing here.
+
 # BlindPilot 0.78.18
 
 When Muse asks you to choose and you type an answer instead of picking an option, the question and its options no longer stay at the bottom of the message list. They stay with the message that asked, which now says "You answered in your own words." This also works when you answered in the muse.ai app, and when you reopen the chat. Only a question that is still waiting for you sits at the bottom.

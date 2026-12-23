@@ -94,3 +94,55 @@ def test_deleting_the_last_account_does_not_promise_a_selection(
     finally:
         dialog.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_an_edit_refused_for_its_name_leaves_the_list_as_saved(tmp_path: Path, monkeypatch) -> None:
+    app = _app()
+    db = _database(tmp_path)
+    dialog = AccountsDialog(
+        None, db, CredentialStore(), ModelService(db, CredentialStore()), speak=lambda _text: None
+    )
+
+    def refused(editor) -> int:
+        editor.account.name = "Alpha"  # what a refused save leaves behind
+        return wx.ID_CANCEL
+
+    try:
+        monkeypatch.setattr(wx.Dialog, "ShowModal", refused)
+        dialog.listbox.SetSelection(1)
+        dialog.on_edit(wx.CommandEvent())
+        selected = dialog.selected()
+        assert selected is not None and selected.name == "Beta"
+    finally:
+        dialog.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_a_chatgpt_sign_in_is_not_left_as_another_services_key(tmp_path: Path, monkeypatch) -> None:
+    from accessible_ai.models import PROVIDER_CHATGPT, PROVIDER_OPENAI_COMPATIBLE
+    from accessible_ai.ui.accounts import PROVIDER_ORDER, AccountEditorDialog
+
+    app = _app()
+    db = _database(tmp_path)
+    account = Account(name="Plan", provider=PROVIDER_CHATGPT)
+    db.save_account(account)
+
+    class Store:
+        deleted: list[int] = []
+
+        def get_api_key(self, _account_id: int) -> str:
+            return '{"refresh_token": "secret"}'
+
+        def delete_api_key(self, account_id: int) -> None:
+            self.deleted.append(account_id)
+
+    editor = AccountEditorDialog(None, db, Store(), account)  # type: ignore[arg-type]
+    try:
+        monkeypatch.setattr(editor, "EndModal", lambda _code: None)
+        editor.provider.SetSelection(PROVIDER_ORDER.index(PROVIDER_OPENAI_COMPATIBLE))
+        editor.base_url.SetValue("https://example.test")
+        editor.on_ok(wx.CommandEvent())
+        assert Store.deleted == [account.id]
+    finally:
+        editor.Destroy()
+        app.ProcessPendingEvents()

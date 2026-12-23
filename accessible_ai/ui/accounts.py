@@ -652,6 +652,7 @@ class AccountEditorDialog(wx.Dialog):
             )
             return
 
+        was_chatgpt = self.account.provider == PROVIDER_CHATGPT
         self.account.name = name
         self.account.provider = provider
         self.account.default_model = self.default_model.GetValue().strip()
@@ -688,6 +689,10 @@ class AccountEditorDialog(wx.Dialog):
             # Blank means keep whatever key is stored, as the field's label says.
             if api_key:
                 self.credentials.set_api_key(account_id, api_key)
+            elif was_chatgpt and provider != PROVIDER_CHATGPT:
+                # What is stored is the ChatGPT sign-in, and the new service
+                # would be sent it as its key.
+                self.credentials.delete_api_key(account_id)
             if provider == PROVIDER_CHATGPT and self.chatgpt_pending:
                 chatgpt.store_sign_in(self.credentials, account_id, self.chatgpt_pending)
                 self.chatgpt_pending = None
@@ -1010,14 +1015,12 @@ class AccountsDialog(wx.Dialog):
             return
         dialog = AccountEditorDialog(self, self.db, self.credentials, account)
         try:
-            if dialog.ShowModal() == wx.ID_OK:
-                self.reload(dialog.account.id)
-            else:
-                # A sign-out inside the editor happens whether or not the
-                # Account is kept, and it can take the Account Codex was set to
-                # use with it. The choice has to say what is actually saved
-                # either way rather than only when the editor was saved.
-                self._sync_codex_account()
+            dialog.ShowModal()
+            # Cancelled as well. A sign-out inside the editor happens whether or
+            # not the Account is kept, and can take the Account Codex was set to
+            # use with it; and a save refused for its name has already changed
+            # the Account held here. The list has to say what is saved.
+            self.reload(account.id)
         finally:
             dialog.Destroy()
 

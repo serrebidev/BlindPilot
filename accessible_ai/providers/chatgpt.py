@@ -50,7 +50,7 @@ from accessible_ai.models import (
 )
 from accessible_ai.providers.base import BaseProvider, ProviderError, iter_sse_json
 from accessible_ai.providers.protocols import (
-    LENGTH_LIMIT_NOTICE,
+    incomplete_notice,
     TEXT_EXTENSIONS,
     SourceCollector,
     attachment_text,
@@ -1158,14 +1158,7 @@ class ChatGPTProvider(BaseProvider):
                 finished = True
             elif kind == "response.incomplete":
                 finished = True
-                reason = ((data.get("response") or {}).get("incomplete_details") or {}).get(
-                    "reason"
-                )
-                notice = (
-                    LENGTH_LIMIT_NOTICE
-                    if reason == "max_output_tokens"
-                    else f"Response incomplete: {reason}"
-                )
+                notice = incomplete_notice(data.get("response") or {})
                 yield StreamEvent("status", text=notice, metadata={"record": True})
             elif kind == "response.failed":
                 raise plan_error((data.get("response") or {}).get("error"))

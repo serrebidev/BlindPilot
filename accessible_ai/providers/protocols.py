@@ -51,6 +51,15 @@ TEXT_EXTENSIONS = {
 
 LENGTH_LIMIT_NOTICE = "Response cut off at the model's length limit"
 
+
+def incomplete_notice(response: dict[str, Any]) -> str:
+    """Why a Responses answer ended early."""
+    reason = (response.get("incomplete_details") or {}).get("reason")
+    if reason == "max_output_tokens":
+        return LENGTH_LIMIT_NOTICE
+    return f"Response incomplete: {reason}"
+
+
 # (base URL, model) pairs that refused Responses reasoning options this run,
 # so a model without thinking is not sent them, refused and retried each turn.
 _REASONING_REFUSED: set[tuple[str, str]] = set()
@@ -733,6 +742,12 @@ class ProtocolMixin(BaseProvider):
                             item = data.get("item")
                             if isinstance(item, dict) and item.get("type") == "function_call":
                                 yield StreamEvent("_call", metadata=_responses_call(item))
+                        elif event_type == "response.incomplete":
+                            yield StreamEvent(
+                                "status",
+                                text=incomplete_notice(data.get("response") or {}),
+                                metadata={"record": True},
+                            )
                         elif event_type in {"response.failed", "error"}:
                             response_data = data.get("response")
                             error = (
@@ -774,6 +789,10 @@ class ProtocolMixin(BaseProvider):
                 text = self._responses_text(payload)
                 if text:
                     yield StreamEvent("text", text=text)
+                if isinstance(payload, dict) and payload.get("status") == "incomplete":
+                    yield StreamEvent(
+                        "status", text=incomplete_notice(payload), metadata={"record": True}
+                    )
 
     @staticmethod
     def _responses_text(payload: Any) -> str:
@@ -831,7 +850,7 @@ class ProtocolMixin(BaseProvider):
                 {
                     "model": settings.model,
                     "messages": messages,
-                    "max_tokens": settings.max_output_tokens or 4096,
+                    "max_tokens": settings.max_output_tokens or body.get("max_tokens") or 4096,
                     "stream": bool(settings.streaming),
                 }
             )

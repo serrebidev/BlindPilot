@@ -232,3 +232,14 @@ def test_openrouter_balance_is_credits_bought_less_credits_spent(tmp_path, monke
     queue = [{"data": {"usage": 1.5}}, {"data": {"total_credits": 20.0, "total_usage": 7.5}}]
     monkeypatch.setattr(provider_reports.httpx, "Client", lambda **kwargs: FakeClient(queue))
     assert openrouter_report(_account(tmp_path), FakeCredentials()).balance == 12.5
+
+
+def test_compaction_keeps_the_instructions_and_an_earlier_summary(tmp_path):
+    db = Database(tmp_path / "chat.sqlite3")
+    source = db.create_conversation(Conversation(title="T", system_prompt_snapshot="Be brief."))
+    db.add_message(Message(conversation_id=source, role="user", content="one"))
+    once = db.compact_conversation(source, 0, "FIRST", "T (compacted)")
+    twice = db.get_conversation(db.compact_conversation(once, 0, "SECOND", "T again"))
+    assert twice is not None
+    prompt = twice.system_prompt_snapshot
+    assert prompt.startswith("Be brief.") and "FIRST" in prompt and prompt.endswith("SECOND")

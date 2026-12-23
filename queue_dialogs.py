@@ -51,7 +51,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             return list(getattr(self._panel, "_pending_messages", []))
 
         def _refresh(self) -> None:
-            pending = self._pending()
+            pending = self._shown = self._pending()
             self.list.Clear()
             for text, _files, _backend in pending:
                 self.list.Append(text if text and text.strip() else "Attached files")
@@ -68,10 +68,15 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             if not selections:
                 speak("Select a queued message to remove.")
                 return
-            pending = list(getattr(self._panel, "_pending_messages", []))
-            kept = [item for index, item in enumerate(pending) if index not in selections]
+            # The queue moves on while this window is open, so the rows chosen are
+            # found by the message itself, not by where they stood.
+            chosen = [self._shown[index] for index in selections]
+            pending = self._pending()
+            kept = [item for item in pending if not any(item is one for one in chosen)]
             self._panel._pending_messages = kept
-            speak(f"Removed {len(selections)} queued messages.")
+            if not kept:
+                self._panel._queue_paused = False
+            speak(f"Removed {len(pending) - len(kept)} queued messages.")
             self._refresh()
 
         def _clear(self, _event) -> None:

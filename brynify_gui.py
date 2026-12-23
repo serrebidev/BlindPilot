@@ -21,13 +21,14 @@ SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import shutil
 import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import wx
 
@@ -44,6 +45,19 @@ _SERIALS = itertools.count(1)
 
 class _GuiFailed(Exception):
     pass
+
+
+@contextlib.contextmanager
+def _borrowed_prompt(panel: Any, text: str, files: list[str]) -> Iterator[None]:
+    """Send from a tab's own prompt, then give back what was being written there."""
+    draft, draft_files = panel.prompt.GetValue(), list(panel._attachments)
+    panel.prompt.SetValue(text)
+    panel._attachments = files
+    try:
+        yield
+    finally:
+        panel.prompt.SetValue(draft)
+        panel._attachments = draft_files
 
 
 class BrynifyGuiBackend:
@@ -245,18 +259,12 @@ class BrynifyGuiBackend:
             panel = self._panel_for(conversation)
             was_running = bool(panel._run_in_progress())
             waiting = len(getattr(panel, "_pending_messages", []))
-            draft, draft_files = panel.prompt.GetValue(), list(panel._attachments)
-            panel.prompt.SetValue(text)
-            panel._attachments = staged
-            try:
+            with _borrowed_prompt(panel, text, staged):
                 panel.send_now()
                 if was_running:
                     sent = len(getattr(panel, "_pending_messages", [])) > waiting
                 else:
                     sent = panel._worker is not None
-            finally:
-                panel.prompt.SetValue(draft)
-                panel._attachments = draft_files
             return sent, was_running
 
         try:
@@ -450,10 +458,9 @@ class BrynifyGuiBackend:
             if op == "regenerate":
                 if not turns:
                     return "There is nothing to redo in that conversation."
-                prompt = turns[-1].prompt
                 panel.truncate_turns(len(turns) - 1)
-                panel.prompt.SetValue(prompt)
-                panel.send_now()
+                with _borrowed_prompt(panel, turns[-1].prompt, list(turns[-1].attachments)):
+                    panel.send_now()
                 return ""
             message_id = data.get("id")
             message_id = message_id if isinstance(message_id, int) else 0
@@ -471,8 +478,8 @@ class BrynifyGuiBackend:
             if op == "edit_resend":
                 text = str(data.get("text") or "")
                 panel.truncate_turns(target)
-                panel.prompt.SetValue(text)
-                panel.send_now()
+                with _borrowed_prompt(panel, text, list(turns[target].attachments)):
+                    panel.send_now()
                 return ""
             return "This BlindPilot does not know that edit."
 

@@ -974,6 +974,9 @@ class ChatPanel(wx.Panel):
             ) and wx.TheClipboard.GetData(files):
                 self._attach_paths(files.GetFilenames())
                 return True
+            # Excel and Word put a picture of the text beside the text itself.
+            if wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_UNICODETEXT)):
+                return False
             bitmap = wx.BitmapDataObject()
             if not wx.TheClipboard.IsSupported(
                 wx.DataFormat(wx.DF_BITMAP)
@@ -1298,6 +1301,11 @@ class ChatPanel(wx.Panel):
             if account.id == conversation.account_id:
                 self.account_choice.SetSelection(index)
                 break
+        else:
+            # Its account was deleted, so the account selected here answers next.
+            selected = self.selected_account()
+            if selected is not None:
+                models = self.model_service.cached_models(selected, self.model_order)
         self.load_cached_models(conversation.model, models=models)
         self.regenerating_message_id = None
         self.pending_attachments.clear()

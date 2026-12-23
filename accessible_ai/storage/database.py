@@ -420,7 +420,6 @@ class Database:
                 LEFT JOIN profiles p ON p.id = c.profile_id
                 LEFT JOIN accounts a ON a.id = c.account_id
                 ORDER BY c.pinned DESC, c.updated_at DESC, c.id DESC
-                LIMIT 500
                 """
             ).fetchall()
         return [
@@ -533,6 +532,11 @@ class Database:
             ).fetchone()
             if source is None:
                 raise ValueError("The source conversation no longer exists.")
+            # The instructions stay in force, and so does an earlier summary:
+            # the new one is made from the messages alone.
+            prompt, summary = source["system_prompt_snapshot"] or "", summary.strip()
+            if prompt.strip() and summary:
+                prompt = f"{prompt}\n\nSummary of the conversation so far:\n{summary}"
             result = conn.execute(
                 "INSERT INTO conversations (title, profile_id, account_id, model, system_prompt_snapshot) "
                 "VALUES (?, ?, ?, ?, ?)",
@@ -541,7 +545,7 @@ class Database:
                     source["profile_id"],
                     source["account_id"],
                     source["model"],
-                    summary.strip() or source["system_prompt_snapshot"],
+                    prompt if prompt.strip() else summary,
                 ),
             )
             new_id = int(result.lastrowid)

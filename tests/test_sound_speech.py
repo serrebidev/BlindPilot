@@ -18,7 +18,8 @@ def _write_pack(path, files):
             bundle.writestr(name, data)
 
 
-def test_pack_import_installs_known_cues(tmp_path):
+def test_pack_import_installs_known_cues(tmp_path, monkeypatch):
+    monkeypatch.setattr("earcons.platform.system", lambda: "Linux")
     pack = tmp_path / "pack.zip"
     _write_pack(pack, {"send.wav": b"send", "received.ogg": b"recv", "bonus.txt": b"?"})
     result = soundpacks.import_sound_pack(pack, tmp_path / "packs")
@@ -115,3 +116,62 @@ def test_speech_settings_round_trip(monkeypatch, tmp_path):
     loaded = json.loads(path.read_text(encoding="utf-8"))
     assert loaded["system_speech"]["voice"] == "Voice A"
     assert loaded["system_speech"]["rate"] == 3
+
+
+def test_a_custom_error_sound_is_played(tmp_path):
+    player = Earcons(str(tmp_path))
+    played = []
+    player._play_once = played.append
+    custom = tmp_path / "mine.wav"
+    custom.write_bytes(b"x")
+    player.set_override("error", str(custom))
+    player.play_error()
+    assert played == [str(custom)]
+
+
+def test_a_new_send_sound_also_replaces_the_per_backend_ones(tmp_path):
+    (tmp_path / "send.wav").write_bytes(b"not a real wav")
+    player = Earcons(str(tmp_path), enabled=False)
+    assert player._send_for("codex") == player.send
+    custom = tmp_path / "mine.wav"
+    custom.write_bytes(b"x")
+    player.set_override("send", str(custom))
+    assert player._send_for("codex") == str(custom)
+
+
+def test_windows_only_takes_the_sounds_it_can_play(tmp_path, monkeypatch):
+    (tmp_path / "send.wav").write_bytes(b"x")
+    monkeypatch.setattr("earcons.platform.system", lambda: "Windows")
+    player = Earcons(str(tmp_path), enabled=False)
+    custom = tmp_path / "mine.mp3"
+    custom.write_bytes(b"x")
+    player.set_override("send", str(custom))
+    assert player.send == str(tmp_path / "send.wav")
+    pack = tmp_path / "pack.zip"
+    _write_pack(pack, {"send.mp3": b"s", "received.wav": b"r"})
+    assert soundpacks.import_sound_pack(pack, tmp_path / "packs").unknown == ("send.mp3",)
+
+
+def test_a_damaged_pack_says_so(tmp_path):
+    pack = tmp_path / "pack.zip"
+    _write_pack(pack, {"send.wav": b"sound sound sound"})
+    data = pack.read_bytes()
+    pack.write_bytes(data.replace(b"sound sound", b"sOund sound", 1))
+    with pytest.raises(ValueError, match="damaged"):
+        soundpacks.import_sound_pack(pack, tmp_path / "packs")
+
+
+def test_the_chosen_voice_is_used_while_the_general_switch_is_off():
+    from types import SimpleNamespace
+
+    from system_speech import SystemSpeech
+
+    seen = []
+    speech = SystemSpeech()
+    speech._output = SimpleNamespace(
+        set_voice=lambda value: seen.append(value),
+        set_rate=lambda value: seen.append(value),
+        set_volume=lambda value: seen.append(value),
+    )
+    speech.apply(SpeechSettings(enabled=False, voice="Voice A", rate=3, volume=80))
+    assert seen == ["Voice A", 3, 80]

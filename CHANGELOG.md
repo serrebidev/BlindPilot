@@ -8,6 +8,19 @@ Call Muse. Ctrl+Shift+G, or Projects, Call Muse, starts a voice call to muse.ai 
 
 On a Mac, BlindPilot could not be quit after closing the backup window: Command+Q and Quit did nothing. The windows for importing a conversation, kept transcripts, usage, tools, the queue, sound packs, cue sounds and system speech had the same fault. They removed themselves without ending their modal state, which macOS then kept.
 
+An audit of the rest of the application:
+
+- Speech: Stop now silences the independent voice, which kept talking because every engine speaks in the background. Test voice, voice replies and "Speak here" use the chosen voice, rate and volume when the general switch is off.
+- Queue: a failed turn with nothing queued no longer holds back messages queued later. Removing a queued message removes the one you chose, even if another was sent while the window was open.
+- Sounds: a custom or sound pack Error sound is played. A new send sound also applies while tabs use different backends. On Windows only WAV files are offered, since nothing else ever played. Damaged and password-protected packs say so.
+- Settings: a settings file locked by another program is no longer replaced by one holding only the last change, and the API credit totals and limits are not reset.
+- API credits: Opus 5.6 and Sonnet 5.6 have their own prices.
+- Chat: compacting keeps the profile's system prompt and any earlier summary. Pasting from Excel or Word pastes the text, not a picture, in agent tabs too. OpenAI answers cut off at the length limit say so. Saved Conversations lists more than 500. A conversation whose account was deleted offers the models of the account that takes over. max_tokens in custom request fields works for Claude.
+- Accounts: turning a ChatGPT plan account into a custom server no longer sends the ChatGPT sign-in there as its key. A cancelled edit no longer leaves an unsaved name in the list.
+- BlindPilot remote: redoing or editing a message from another computer keeps the draft and files in the tab here, and sends the message's own files.
+- Connected Tools: Open config folder opens the selected server's folder, on every platform.
+- Session links opened on macOS and Linux could be lost while BlindPilot was running.
+
 ## v0.78.18 - 2026-12-23
 
 A muse.ai question you answered in your own words no longer keeps its options at the bottom of the message list. muse.ai never marks such a question as answered, so BlindPilot took it for one still waiting. It now stays with its message and says you answered in your own words. This also covers answers typed in the muse.ai app, and reopened chats.

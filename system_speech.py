@@ -636,17 +636,29 @@ class SystemSpeech:
         return self._output
 
     def apply(self, settings: SpeechSettings) -> None:
-        """Store settings; push voice/rate/volume when the voice is live."""
+        """Store settings and push voice, rate and volume to the engine.
+
+        Whatever ``enabled`` says: a preview, a voice reply and a conversation
+        set to speak all speak while the general switch is off.
+        """
         with self._lock:
             self._settings = settings
-            if settings.enabled and settings.voice:
-                try:
-                    output = self._ensure_output()
+            try:
+                output = self._ensure_output()
+                if settings.voice:
                     output.set_voice(settings.voice)
-                    output.set_rate(settings.rate)
-                    output.set_volume(settings.volume)
-                except Exception:
-                    pass
+                output.set_rate(settings.rate)
+                output.set_volume(settings.volume)
+            except Exception:
+                pass
+
+    def silence(self) -> None:
+        """Stop what this voice is saying; the engines speak in the background."""
+        try:
+            if self._output is not None:
+                self._output.silence()
+        except Exception:
+            pass
 
     def voices(self) -> list[str]:
         """Voices SAPI reports; empty when speech is unavailable."""
@@ -656,27 +668,13 @@ class SystemSpeech:
             return []
 
     def speak(self, text: str, cancel) -> None:
-        """Speak on the caller's thread; cancel stops it promptly."""
+        """Start speaking, unless cancelled. ``silence`` stops it once begun."""
         if not text or cancel.is_set():
             return
         try:
             output = self._ensure_output()
-            stop = threading.Event()
-
-            def watch() -> None:
-                while not stop.wait(0.05):
-                    if cancel.is_set():
-                        try:
-                            output.silence()
-                        except Exception:
-                            pass
-                        return
-
-            watcher = threading.Thread(target=watch, daemon=True)
-            watcher.start()
-            try:
-                output.speak(text)
-            finally:
-                stop.set()
+            output.speak(text)
+            if cancel.is_set():  # Stop came while the engine was starting.
+                output.silence()
         except Exception:
             pass

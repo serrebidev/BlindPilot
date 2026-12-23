@@ -76,22 +76,27 @@ class FakePanel:
         self.sent += 1
 
 
-def test_queue_dialog_removes_and_clears_without_touching_other_state(wx_app):
+def test_queue_dialog_removes_the_chosen_message_though_the_queue_moved_on(wx_app, monkeypatch):
     import queue_dialogs
 
     panel = FakePanel()
+    panel._pending_messages.append(("third", [], "claude"))
     spoken = []
-    dialog = queue_dialogs.show_queue_dialog  # noqa: F841 - existence check
-    # Build the dialog class directly through the public opener is modal, so
-    # instead exercise the same list mutations the dialog performs.
-    pending = list(panel._pending_messages)
-    panel._pending_messages = [item for index, item in enumerate(pending) if index != 0]
-    assert panel._pending_messages == [("second", [], "claude")]
-    panel._pending_messages = []
-    panel._queue_paused = False
-    assert panel._pending_messages == []
-    spoken.append("cleared")
-    assert spoken == ["cleared"]
+
+    def show(dialog) -> int:
+        dialog.list.SetSelection(1)
+        panel._pending_messages.pop(0)  # "first" is sent while the window is open
+        dialog._remove(None)
+        assert [text for text, _files, _backend in panel._pending_messages] == ["third"]
+        panel._queue_paused = True
+        dialog.list.SetSelection(0)
+        dialog._remove(None)
+        return wx.ID_CLOSE
+
+    monkeypatch.setattr(wx.Dialog, "ShowModal", show)
+    queue_dialogs.show_queue_dialog(None, panel, spoken.append)
+    assert panel._pending_messages == [] and not panel._queue_paused
+    assert spoken == ["Removed 1 queued messages."] * 2
 
 
 def test_fallback_model_note_is_announced(monkeypatch):

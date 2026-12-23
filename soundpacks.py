@@ -12,11 +12,13 @@ from __future__ import annotations
 import shutil
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from earcons import cue_suffixes
+
 CUE_NAMES = ("send", "received", "in_progress", "error")
-AUDIO_SUFFIXES = (".wav", ".ogg", ".aiff", ".aif", ".mp3")
 _MAX_PACK_BYTES = 64 * 1024 * 1024
 
 
@@ -61,18 +63,26 @@ def import_sound_pack(zip_path: Path, packs_dir: Path) -> ImportPackResult:
                     raise ValueError(f"Pack entry {info.filename!r} is a link.")
                 if info.is_dir():
                     continue
-                data = bundle.read(info.filename)
-                total += len(data)
+                total += info.file_size
                 if total > _MAX_PACK_BYTES:
                     raise ValueError("The pack is too large.")
+                try:
+                    data = bundle.read(info)
+                except RuntimeError as exc:  # a password, or a compression zipfile lacks
+                    raise ValueError(
+                        "This pack has a password or an unsupported compression."
+                    ) from exc
+                except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                    raise ValueError("This pack is damaged.") from exc
                 target_name = parts[-1]
                 cue = _cue_name(target_name)
-                if not cue or Path(target_name).suffix.lower() not in AUDIO_SUFFIXES:
+                if not cue or Path(target_name).suffix.lower() not in cue_suffixes():
                     unknown.append(target_name)
                     continue
                 staged.joinpath(f"{cue}{Path(target_name).suffix.lower()}").write_bytes(data)
         if not any(staged.iterdir()):
-            raise ValueError("The pack has no recognizable cue sounds.")
+            kinds = ", ".join(suffix[1:].upper() for suffix in cue_suffixes())
+            raise ValueError(f"The pack has no recognizable cue sounds of these kinds: {kinds}.")
         if destination.is_dir():
             shutil.rmtree(destination)
         # The temp folder may be on another filesystem (tmpfs /tmp on Linux),

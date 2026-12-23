@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 from threading import Event
 from typing import Callable
@@ -9,7 +10,7 @@ from typing import Callable
 from accessible_ai.storage.paths import app_data_dir
 
 import soundpacks
-from earcons import Earcons
+from earcons import Earcons, cue_suffixes
 from system_speech import SystemSpeech
 
 PAD = 8
@@ -113,7 +114,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
                 dialog.Destroy()
             try:
                 result = soundpacks.import_sound_pack(path, packs_dir())
-            except ValueError as exc:
+            except (ValueError, OSError, zipfile.BadZipFile) as exc:
                 self.status.SetLabel(str(exc))
                 speak(str(exc))
                 return
@@ -124,6 +125,8 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             speak(f"Pack {result.folder.name} imported.{note}")
             earcons.set_pack(str(result.folder))
             _save({"sound_pack": result.folder.name})
+            # Listed and chosen, or Use this pack would go back to the old one.
+            self.choice.SetSelection(self.choice.Append(result.folder.name))
 
         def _close(self, _event) -> None:
             self.EndModal(wx.ID_CLOSE)
@@ -179,12 +182,13 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
             self.CentreOnParent()
 
         def _choose(self, field) -> None:
+            wanted = ";".join(f"*{suffix}" for suffix in cue_suffixes())
             dialog = wx.FileDialog(
                 self,
                 "Choose a sound file",
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard="Audio files (*.wav;*.ogg;*.aiff;*.aif;*.mp3)|*.wav;*.ogg;*.aiff;*.aif;*.mp3",
+                wildcard=f"Audio files ({wanted})|{wanted}",
             )
             try:
                 if dialog.ShowModal() == wx.ID_OK and dialog.GetPath():
@@ -194,6 +198,13 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
 
         def _save(self, _event) -> None:
             saved = {}
+            for _cue, field in self._rows:
+                value = str(field.GetValue()).strip()
+                if value and not value.lower().endswith(cue_suffixes()):
+                    kinds = ", ".join(suffix[1:].upper() for suffix in cue_suffixes())
+                    speak(f"Not saved. {field.GetName()} must be one of these kinds: {kinds}.")
+                    field.SetFocus()
+                    return
             for cue, field in self._rows:
                 value = str(field.GetValue()).strip()
                 if value:
