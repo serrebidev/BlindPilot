@@ -261,3 +261,20 @@ def test_the_remote_sign_in_stays_out_of_a_backup_and_survives_a_restore(live_db
         assert b"tok-1" not in bundle.read("settings.json")
     backup.restore_backup(archive, db_path, settings, None)
     assert json.loads(settings.read_text("utf-8"))["brynify"]["token"] == "tok-1"
+
+
+@pytest.mark.parametrize("leftover", [False, True], ids=["no database", "empty file"])
+def test_backup_works_before_chat_was_ever_opened(tmp_path, leftover):
+    """Only the Chat tab made the database, so agent-only users had none."""
+    db_path = tmp_path / "live" / "chat.sqlite3"
+    if leftover:  # What the failed backup of 0.78.14 and earlier left behind.
+        db_path.parent.mkdir()
+        db_path.touch()
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
+    archive = tmp_path / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    settings.write_text("{}", encoding="utf-8")
+    preview = backup.restore_backup(archive, db_path, settings, None)
+    assert (preview.accounts, preview.conversations, preview.messages) == (0, 0, 0)
+    assert json.loads(settings.read_text("utf-8")) == {"theme": "dark"}

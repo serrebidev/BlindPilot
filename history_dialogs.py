@@ -165,6 +165,9 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
             include = bool(self.include.GetValue())
 
             def work() -> str:
+                from chat_integration import ensure_legacy_import
+
+                ensure_legacy_import()
                 backup.create_backup(
                     destination,
                     database_path(),

@@ -225,6 +225,8 @@ def create_backup(
     entries: list[tuple[str, bytes]] = []
     with tempfile.TemporaryDirectory(prefix="blindpilot-backup-") as tmp:
         temp = Path(tmp)
+        # Only Chat makes the database: without this, a backup before its first use fails.
+        Database(db_path)
         counts = _db_counts(db_path)
         _copy_db_consistent(db_path, temp / "chat.sqlite3")
         _check_cancelled(cancel)

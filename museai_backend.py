@@ -580,7 +580,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
         if not isinstance(event, dict):
             continue
         raw = event.get("payload")
-        body: dict = raw if isinstance(raw, dict) else {}
+        body = raw if isinstance(raw, dict) else {}
         try:
             sequence = max(sequence, int(body.get("seq") or event.get("seq") or 0))
         except (TypeError, ValueError):

@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.15 - 2026-12-23
+
+Back Up BlindPilot now works when Chat mode was never used. The backup expected Chat's database, which only Chat created, so it failed with "no such table: accounts" for anyone who had only used the agents. It now creates the empty database first, which also repairs the empty file a failed backup left behind.
+
 ## v0.78.14 - 2026-12-22
 
 The newest muse.ai decision now sits at the bottom of the message list, after the latest message, in live chats and reopened ones: its rows were appended under the message that carried it, so later messages landed below the question and its options. Older decisions stay with their messages. The muse.ai connection and progress lines (Connecting to muse.ai., Waiting for its reply., and their like) are spoken announcements only now, not rows in the list. A response's header row now announces the words the response begins with instead of only its number, and a streamed response's header updates in place as its text lands.

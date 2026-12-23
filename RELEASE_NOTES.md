@@ -1,3 +1,7 @@
+# BlindPilot 0.78.15
+
+**Backups work even if you have never used Chat mode.** Back Up BlindPilot stopped with "Backup failed: no such table: accounts" for anyone who had only used the coding agents, because the Chat history it saves did not exist yet. The backup now goes through, with your settings and, if you choose, your kept transcripts. If it failed for you before, just run it again; there is nothing to clean up.
+
 # BlindPilot 0.78.14
 
 **The newest muse.ai question now sits at the bottom of the list, and the list holds messages only.** When Muse asked a question with options and more messages arrived after it, the question and its options stayed above them, while the bottom of the list is where the newest message is read. The newest question and its options now move to the very bottom, in a live chat and in a reopened one; older questions stay with their messages, and a waiting question's options are still answered with Enter. Connection and progress lines (Connecting to muse.ai, Waiting for its reply, and the like) are announcements only now, not rows in the list. And a response's header row now begins with the response's own words instead of only its number, updating in place as the text arrives, so the newest message at the bottom is its actual text.
