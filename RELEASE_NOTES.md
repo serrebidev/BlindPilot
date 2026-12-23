@@ -1,3 +1,7 @@
+# BlindPilot 0.79.2
+
+**A voice call is yours now: no dialogs over it, and no event chatter under it.** If a backend asks a question while you are on a call, BlindPilot no longer opens the question dialog on top of the call. The question is announced and put in the responses list with its options spelled out, and the backend is told it went unanswered, so nothing waits on a dialog you never saw; read it and answer in words after you hang up. While a call lasts, BlindPilot also stops reading out the event stream (notices, tool steps, results, thinking) over the conversation. Those lines still land in the list and on the status line. What Muse says to you, and the call's own announcements, still speak as before.
+
 # BlindPilot 0.79.1
 
 **muse.ai's activity lines are announcements now, not rows in the list.** While muse.ai worked, lines about what it was doing (a web search reporting how many results it found, a task starting, a command running) landed in the message list under the answer. They are spoken as announcements now and never become rows; the list holds messages only, and the status line still follows the work as it happens.

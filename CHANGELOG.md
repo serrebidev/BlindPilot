@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.2 - 2026-12-23
+
+A voice call is no longer interrupted by BlindPilot itself. A question a backend asks while a call is running does not open its dialog over the call: it is announced, written into the responses as a notice with its options spelled out, recorded with the decisions, and left unanswered for the backend, so it can be read and answered in words once the call is over. And while a call lasts, the event stream (notices, tool steps, results, thinking) is not read out over the conversation; it waits in the list and on the status line. The assistant's own words, and the call's own announcements (the greeting that says how to hang up, the farewell), still speak as before.
+
 ## v0.79.1 - 2026-12-23
 
 muse.ai's activity lines (what it says it is doing, such as a web search's Found 19 web results for ..., the task it started, and each command as it runs and finishes) are spoken announcements only now, not rows in the message list: one sat under the answer it belonged to, where only messages belong. The status line still follows the work while it runs.
