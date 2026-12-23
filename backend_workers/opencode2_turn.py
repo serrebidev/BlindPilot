@@ -246,10 +246,17 @@ class Opencode2Turn:
             self._fail(ab.opencode_error_text(exc, "Could not start an opencode conversation."))
             return
         self._on_session(self._session_id)
+        # Stop pressed while the conversation was being opened had nothing to
+        # interrupt yet, and opencode runs on alone whatever it is sent.
+        if self._cancelled:
+            return
         try:
             self._v2_start()
         except (OSError, ValueError) as exc:
             self._fail(ab.opencode_error_text(exc, "opencode would not accept the message."))
+            return
+        if self._cancelled:
+            self._v2_interrupt()
             return
         self._accepting_input.set()
         self._on_started()

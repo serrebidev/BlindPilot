@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -65,6 +66,8 @@ def test_list_and_clone_start_after_the_button_callback(frame, tmp_path, monkeyp
     def run(_self, command, _timeout, _cancelled):
         commands.append(command)
         output = "owner/repo\n" if command[2] == "list" else ""
+        if command[2] == "clone":
+            os.mkdir(command[-1])
         return subprocess.CompletedProcess(command, 0, output, ""), ""
 
     class Choice:
@@ -100,6 +103,8 @@ def test_list_and_clone_start_after_the_button_callback(frame, tmp_path, monkeyp
         workers.pop(0)()
         _deliver(callbacks)
         assert commands[1][:3] == ["gh", "repo", "clone"]
+        # Only a finished clone gets the name; nothing partial is left beside it.
+        assert os.listdir(tmp_path) == ["repo"]
         assert dialog.folder_box.GetValue() == str(tmp_path / "repo")
         assert dialog.github_btn.IsEnabled() and not dialog.github_cancel.IsShown()
         assert spoken[-1] == f"Folder set to {tmp_path / 'repo'}"

@@ -57,7 +57,11 @@ class DiagnosticsDialog(wx.Dialog):
     def on_refresh(self, event) -> None:
         path = log_path()
         try:
-            value = path.read_text(encoding="utf-8") if path.exists() else "No log entries yet."
+            value = (
+                path.read_text(encoding="utf-8", errors="replace")
+                if path.exists()
+                else "No log entries yet."
+            )
         except OSError as exc:
             value = f"Could not read log: {exc}"
         self.text.SetValue(value)

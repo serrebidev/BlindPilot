@@ -65,6 +65,7 @@ from agent_backends import (
     BACKEND_ANTIGRAVITY,
     BACKEND_GEMINI,
     SUBAGENT_COMPLETED,
+    SUBAGENT_FAILED,
     SUBAGENT_RUNNING,
     _tool_use_label,
     _TurnWorker,
@@ -692,6 +693,14 @@ class AntigravityWorker(_GoogleTurnWorker):
         if outcome == "error":
             self._release_all()
             self._fail(detail[:600])
+        if outcome != "eof" and proc.stdin is not None:
+            # The server runs until its input ends, and the turn is not over
+            # until the server is.
+            try:
+                with self._write_lock:
+                    proc.stdin.close()
+            except (OSError, ValueError):
+                pass
         # "eof" keeps _finish's stderr reading: agy died mid-turn, and its
         # last stderr lines are the only account of why.
         self._finish(proc)
@@ -759,7 +768,11 @@ class AntigravityWorker(_GoogleTurnWorker):
                 # A stored id agy no longer knows (print mode's conversation
                 # ids included) opens fresh rather than failing the turn;
                 # the new session id replaces it through _remember_session.
-                pass
+                self._on_activity(
+                    "tool",
+                    "Antigravity could not reopen this conversation, so this message starts a "
+                    "new one. It does not know what was said before.",
+                )
         return self._call("session/new", params)
 
     def _apply_options(self, opened: dict) -> None:
@@ -970,7 +983,7 @@ class AntigravityWorker(_GoogleTurnWorker):
             self._on_subagent(
                 tool_id,
                 "",
-                SUBAGENT_COMPLETED,
+                SUBAGENT_COMPLETED if status == "completed" else SUBAGENT_FAILED,
                 "Finished" if status == "completed" else "Failed",
             )
         output = _chunk_text(update.get("content")) or _output_text(update.get("rawOutput"))
@@ -1019,7 +1032,7 @@ class AntigravityWorker(_GoogleTurnWorker):
                 chosen = pick("allow_always", "allow_once")
             elif mode in ("acceptEdits", "auto"):
                 chosen = pick("allow_once", "allow_always")
-            elif mode == "plan":
+            elif mode in ("plan", "dontAsk"):
                 chosen = pick("reject_once", "reject_always")
             elif self._on_permission is not None:
                 tool_call = params.get("toolCall")

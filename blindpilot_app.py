@@ -1727,14 +1727,14 @@ def _context_line(used: int, window: int) -> str:
     return f"Context {round(100 * used / window)}% full: {used:,} of {window:,} tokens"
 
 
-def _git(cwd: str, *args: str) -> "subprocess.CompletedProcess[str]":
+def _git(cwd: str, *args: str, timeout: float = 15) -> "subprocess.CompletedProcess[str]":
     return subprocess.run(
         ["git", "-C", cwd, *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=15,
+        timeout=timeout,
         **no_window_kwargs(),
     )
 
@@ -1757,9 +1757,9 @@ def create_worktree(folder: str, branch: str) -> tuple[str, str]:
             return "", f"That folder already exists:\n{path}"
         known = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
         if known.returncode == 0:
-            done = _git(root, "worktree", "add", path, branch)
+            done = _git(root, "worktree", "add", path, branch, timeout=600)
         else:
-            done = _git(root, "worktree", "add", "-b", branch, path)
+            done = _git(root, "worktree", "add", "-b", branch, path, timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         return "", f"git could not make the worktree: {exc}"
     if done.returncode:
@@ -2132,10 +2132,16 @@ _DIFF_HEADERS = (
 def readable_diff(diff: str) -> str:
     """A unified diff as lines that say what they are when read aloud."""
     out = []
+    # A removed "-- comment" reads "--- comment", so past the first @@ of a file
+    # only what a changed line cannot start with is a header.
+    changes = False
     for line in diff.splitlines():
-        if line.startswith(_DIFF_HEADERS):
+        if line.startswith("diff --git"):
+            changes = False
+        if line.startswith("\\" if changes else _DIFF_HEADERS):
             continue
         if line.startswith("@@"):
+            changes = True
             match = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", line)
             out.append(f"At line {match.group(1) if match else '?'}:")
         elif line.startswith("+"):
@@ -2746,7 +2752,8 @@ def create_desktop_shortcut() -> str:
         # Explorer cannot start a Store app by its executable, only by its app id.
         target = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
         arguments = f"shell:AppsFolder\\{app_id}"
-    desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
+    # Asked of Windows: OneDrive moves the desktop out of the profile folder.
+    desktop = Path(wx.StandardPaths.Get().GetUserDir(wx.StandardPaths.Dir_Desktop))
     if not desktop.is_dir():
         raise OSError("The desktop folder could not be found.")
     link = desktop / f"{APP_NAME}.lnk"
@@ -4461,6 +4468,7 @@ class MuseAiDialog(wx.Dialog):
             "Perform an action",
             {"Request": request},
             False,
+            later=True,
         )
         dialog.FindWindow(PermissionDialog.ALLOW).SetLabel("&Allow once")
         dialog.FindWindow(PermissionDialog.ALLOW).Enable("allow_once" in allowed)
@@ -4470,6 +4478,8 @@ class MuseAiDialog(wx.Dialog):
             reason = dialog.reason()
         finally:
             dialog.Destroy()
+        if choice == wx.ID_CANCEL:
+            return
         decision = "allow_once" if choice == PermissionDialog.ALLOW else "deny"
         if decision not in allowed:
             announce("This approval needs a different choice in the muse.ai app.")
@@ -5121,6 +5131,7 @@ class ModelDialog(wx.Dialog):
         if not self:
             return
         previous_model = self._underlying_model()
+        kept = previous_model in ("", DEFAULT_CHOICE, self._model_keep)
         previous_effort = _without_now(self.effort_box.GetStringSelection().strip())
         self._options = options
         self._model_keep = _keep_choice(options.current_model)
@@ -5136,7 +5147,8 @@ class ModelDialog(wx.Dialog):
             self._model_by_choice[AUTO_MODEL_CHOICE] = AUTO_MODEL
         self.model_box.SetItems([self._model_keep, *self._model_by_choice])
         shown = next((c for c, m in self._model_by_choice.items() if m == previous_model), "")
-        self.model_box.SetValue(shown or self._model_keep)
+        # A model typed in by hand is in no list, and stays what was asked for.
+        self.model_box.SetValue(self._model_keep if kept else shown or previous_model)
         self._apply_model_efforts()
         self._select_effort(
             "" if previous_effort in (DEFAULT_CHOICE, self._effort_keep) else previous_effort
@@ -5360,6 +5372,7 @@ class PermissionDialog(wx.Dialog):
         payload: dict,
         offer_session: bool,
         always: str = "",
+        later: bool = False,
     ):
         plan = tool == "ExitPlanMode"
         label = backend_label(backend)
@@ -5403,6 +5416,8 @@ class PermissionDialog(wx.Dialog):
                 shown = always if len(always) <= 60 else f"{always[:59]}…"
                 choices.append((self.ALWAYS, f"Al&ways allow {shown.replace('&', '&&')}"))
             choices.append((self.DENY, "De&ny"))
+            if later:
+                choices.append((wx.ID_CANCEL, "Decide &later"))
         for button_id, text in choices:
             button = wx.Button(self, button_id, text)
 
@@ -5414,7 +5429,8 @@ class PermissionDialog(wx.Dialog):
             if button_id == self.DENY:
                 button.SetDefault()
         sizer.Add(buttons, 0, wx.ALL, pad)
-        self.SetEscapeId(self.DENY)
+        # Nothing waits on a request opened from a list, so leaving it answers nothing.
+        self.SetEscapeId(wx.ID_CANCEL if later else self.DENY)
         self.SetSizerAndFit(sizer)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self._details.SetFocus()
@@ -6820,7 +6836,23 @@ class NewSessionDialog(wx.Dialog):
         serial, cancelled = self._start_github(f"Cloning {repo}...")
 
         def work() -> None:
-            cloned, error = self._run_github(["gh", "repo", "clone", repo, target], 900, cancelled)
+            # Into a folder of its own first: a clone that is cancelled or cut off
+            # would otherwise be taken for a finished one the next time.
+            parent, name = os.path.split(target)
+            cloned, error = None, ""
+            try:
+                os.makedirs(parent, exist_ok=True)
+                with tempfile.TemporaryDirectory(
+                    prefix=f".{name}-", dir=parent, ignore_cleanup_errors=True
+                ) as partial:
+                    fresh = os.path.join(partial, name)
+                    cloned, error = self._run_github(
+                        ["gh", "repo", "clone", repo, fresh], 900, cancelled
+                    )
+                    if cloned is not None and not cloned.returncode:
+                        os.rename(fresh, target)
+            except OSError as exc:
+                cloned, error = None, str(exc)
             _call_after_alive(self._github_cloned, serial, repo, target, cloned, error)
 
         threading.Thread(target=work, daemon=True).start()
@@ -9250,16 +9282,19 @@ class SessionPanel(wx.Panel):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _offered_models(self, provider: str, options: "ModelOptions") -> "ModelOptions":
+        """The models this tab can use: Fable only where the plan or API credits cover it."""
+        if provider != BACKEND_CLAUDE or options.fable_in_plan or self.api_credits:
+            return options
+        names = [name for name in options.models if not claude_fable.is_fable(name)]
+        return replace(options, models=names)
+
     def _show_model_dialog(self, options: "ModelOptions", backend: Optional[str] = None) -> None:
         if not self:  # tab closed while the probe was running
             return
         provider = normalize_backend(backend or self.selected_backend())
         self._remember_cli_model(options, provider)
-        if provider == BACKEND_CLAUDE and not (options.fable_in_plan or self.api_credits):
-            options = replace(
-                options,
-                models=[name for name in options.models if not claude_fable.is_fable(name)],
-            )
+        options = self._offered_models(provider, options)
         dlg = ModelDialog(
             self,
             options,
@@ -9306,7 +9341,7 @@ class SessionPanel(wx.Panel):
             return
         setter = getattr(dialog, "set_options", None)
         if setter is not None:
-            setter(options)
+            setter(self._offered_models(normalize_backend(backend), options))
 
     def open_connect_dialog(self) -> None:
         """/connect — opencode's provider list, as its own command offers it."""
@@ -11868,7 +11903,7 @@ class SessionPanel(wx.Panel):
         self._attachments = []
         self._on_send(worker_extra={"request": (method, params)}, manual=True)
         self._attachments = draft_files
-        typed = draft.strip().lower().startswith(("/goal", "/review"))
+        typed = draft.strip().lower().startswith(("/goal", "/review", "!"))
         if not typed or self._worker is None:
             self.prompt.SetValue(draft)
 
@@ -13287,6 +13322,10 @@ class SessionPanel(wx.Panel):
         self.decisions = []
         self._turns = []
         self._rows = []
+        self._search_term = ""
+        # The new conversation is not the one on claude.ai.
+        self.remote_bridge = ""
+        self.remote_url = ""
         self._displayed = []
         self._response_count = 0
         self._stream_response = None
@@ -14387,6 +14426,8 @@ class SessionPanel(wx.Panel):
         if last_is_step and shown_last and not self._search_term:
             self._rows[-1] = row
             self._displayed[-1] = row
+            if getattr(self, "_shown_labels", None):
+                self._shown_labels[-1] = row.label
             if SETTINGS.text_view:
                 if self._row_starts:
                     start = self._row_starts[-1]
@@ -14436,13 +14477,16 @@ class SessionPanel(wx.Panel):
         self._row_filters = filters
         incremental = append_only and trustworthy and same_filters and start <= len(self._rows)
         candidates = self._rows[start:] if incremental else self._rows
+        # A row can be given a new label in place (an answered option, a named
+        # response), so what the control was told is kept apart from the rows.
+        known: list[str] | None = getattr(self, "_shown_labels", None)
         visible = []
         hidden = TOOL_DETAIL[SETTINGS.tool_detail][1]
         for row in candidates:
             if kinds is not None and row.kind not in kinds:
                 continue
             if name == "Commands" and not row.label.lower().startswith(
-                ("bash", "shell", "command", "run ", "powershell", "exec")
+                ("bash", "shell", "command", "run ", "running", "powershell", "exec")
             ):
                 continue
             if term:
@@ -14457,13 +14501,20 @@ class SessionPanel(wx.Panel):
             if visible:
                 self._displayed.extend(visible)
                 self._append_rows(visible)
+                if known is not None:
+                    known.extend(row.label for row in visible)
             return
 
         previous = [row.label for row in self._displayed]
         keep = self._selected_row()
         self._displayed = visible
         labels = [row.label for row in visible]
+        self._shown_labels = list(labels)
         if trustworthy and labels[: len(previous)] == previous:
+            if known is not None and len(known) == len(previous):
+                for index, label in enumerate(known):
+                    if label != labels[index]:
+                        self._relabel_row(index)
             added_rows = self._displayed[len(previous) :]
             if added_rows:
                 self._append_rows(added_rows)
@@ -14480,6 +14531,24 @@ class SessionPanel(wx.Panel):
             self.responses.Set([_list_row(row) for row in self._displayed])
         if keep != wx.NOT_FOUND and labels:
             self._select_row(keep)
+
+    def _relabel_row(self, index: int) -> None:
+        """Show a row's new label without a rebuild, which would lose the reader's place."""
+        row = self._displayed[index]
+        if not SETTINGS.text_view:
+            self.responses.ReplaceRow(index, _list_row(row))
+            return
+        starts = self._row_starts
+        last = index == len(starts) - 1
+        end = self.responses_text.GetLastPosition() if last else starts[index + 1] - 1
+        line = _one_line(row.label)
+        moved = len(line) - (end - starts[index])
+        was_at = self.responses_text.GetInsertionPoint()
+        self.responses_text.Replace(starts[index], end, line)
+        starts[index + 1 :] = [start + moved for start in starts[index + 1 :]]
+        if was_at > end:
+            was_at += moved
+        self.responses_text.SetInsertionPoint(min(was_at, self.responses_text.GetLastPosition()))
 
     def _append_rows(self, rows: List[Row]) -> None:
         """Add rows to the end, leaving the reader exactly where they are."""
@@ -16687,19 +16756,30 @@ class SetupWizard(wx.Dialog):
         code worth waiting for here: the wizard says what to do and re-checks
         afterwards rather than declaring a result it cannot know.
         """
-        command = subprocess.list2cmdline(args)
+        windows = platform.system() == "Windows"
+        command = subprocess.list2cmdline(args) if windows else shlex.join(args)
         try:
-            if platform.system() == "Windows":
+            if windows:
                 # start opens a console window of its own; the empty title
                 # argument is what keeps a quoted path from being read as one.
                 subprocess.Popen(["cmd", "/c", "start", "", *args], close_fds=True)
             elif platform.system() == "Darwin":
-                script = f'tell application "Terminal" to do script "{command}"'
+                quoted = command.replace("\\", "\\\\").replace('"', '\\"')
+                script = f'tell application "Terminal" to do script "{quoted}"'
                 subprocess.Popen(["osascript", "-e", script], close_fds=True)
             else:
-                for terminal in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm"):
+                # xterm is last: a screen reader cannot read it.
+                for terminal, *how in (
+                    ("x-terminal-emulator", "-e", *args),
+                    ("gnome-terminal", "--", *args),
+                    ("ptyxis", "--", *args),
+                    ("mate-terminal", "-e", command),
+                    ("xfce4-terminal", "-e", command),
+                    ("konsole", "-e", *args),
+                    ("xterm", "-e", *args),
+                ):
                     if shutil.which(terminal):
-                        subprocess.Popen([terminal, "-e", *args], close_fds=True)
+                        subprocess.Popen([terminal, *how], close_fds=True)
                         break
                 else:
                     raise OSError("no terminal emulator found")
@@ -16832,6 +16912,8 @@ class SetupWizard(wx.Dialog):
         self._next_btn.Enable()
         if ok:
             self._signin_status.SetLabel("Signed in successfully.")
+            if self._step != 2:
+                return  # Back was pressed meanwhile: stay where the reader is.
             self._go(+1)
         else:
             trouble = f"{failure} " if failure else ""
@@ -18848,8 +18930,10 @@ class MainFrame(wx.Frame):
         self._chat_model_order = _valid_chat_model_order(order)
         for value, item in self._chat_model_order_items.items():
             item.Check(value == self._chat_model_order)
-        if self.chat_panel is not None:
-            self.chat_panel.set_model_order(self._chat_model_order)
+        book = self.chat_book
+        if book is not None:
+            for index in range(book.GetPageCount()):
+                cast(Any, book.GetPage(index)).set_model_order(self._chat_model_order)
         cfg = _load_config()
         cfg["chat_model_order"] = self._chat_model_order
         saved = _save_config(cfg)
@@ -19173,6 +19257,11 @@ class MainFrame(wx.Frame):
         panels = self._session_panels()
         running = sum(1 for p in panels if p._worker is not None)
         unsent = sum(1 for p in panels if p.prompt.GetValue().strip())
+        book = getattr(self, "chat_book", None)
+        for index in range(book.GetPageCount() if book is not None else 0):
+            chat = cast(Any, book.GetPage(index))
+            running += bool(chat.generating)
+            unsent += bool(chat.message_input.GetValue().strip())
         if not running and not unsent:
             return True
         lost = []
@@ -20889,6 +20978,12 @@ class MainFrame(wx.Frame):
                     == wx.YES
                 ):
                     try:
+                        if "\n" in key and " ".join(
+                            entry_text(key, group.editable)[1].split()
+                        ) not in " ".join(label.split()):
+                            raise OSError(
+                                "the file changed since it was listed. Open the list again"
+                            )
                         delete_entry(key, group.editable)
                         announce("Deleted")
                         self._load_agent_files(cwd, page, group_at, (backend, kind))
@@ -20904,8 +20999,16 @@ class MainFrame(wx.Frame):
                     continue
                 saved = False
 
-                def save(text: str, entry_key: str = key, editable: str = group.editable) -> None:
+                def save(
+                    text: str,
+                    entry_key: str = key,
+                    editable: str = group.editable,
+                    opened: str = text,
+                ) -> None:
                     nonlocal saved
+                    # Entries are counted, so one added above moves this one.
+                    if "\n" in entry_key and entry_text(entry_key, editable)[1] != opened:
+                        raise ValueError("the file changed since you opened it. Open it again")
                     save_entry(entry_key, editable, text)
                     saved = True
 
@@ -21397,7 +21500,7 @@ class MainFrame(wx.Frame):
             # means "wherever that Hermes runs".
             return
         if worktree is not None:
-            self._open_worktree_session(worktree[0], worktree[1], title)
+            self._open_worktree_session(worktree[0], worktree[1], title, about_model)
             return
         if not remote_label:
             _remember_folder(cwd)
@@ -21412,17 +21515,19 @@ class MainFrame(wx.Frame):
             spoken = f"New session on {remote_label}"
         wx.CallAfter(announce, spoken)
 
-    def _open_worktree_session(self, folder: str, branch: str, title: str) -> None:
+    def _open_worktree_session(self, folder: str, branch: str, title: str, model: str = "") -> None:
         """Make the worktree off the window's thread, then open its session."""
         announce(f"Creating a worktree for {branch}.")
 
         def work() -> None:
             path, why = create_worktree(folder, branch)
-            _call_after_alive(self._worktree_ready, path, why, branch, title)
+            _call_after_alive(self._worktree_ready, path, why, branch, title, model)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _worktree_ready(self, path: str, why: str, branch: str, title: str) -> None:
+    def _worktree_ready(
+        self, path: str, why: str, branch: str, title: str, model: str = ""
+    ) -> None:
         """Open the session git just made, or say why it could not."""
         if not self:
             return
@@ -21431,7 +21536,9 @@ class MainFrame(wx.Frame):
             announce(why)
             return
         _remember_folder(path)
-        self._add_session(path, session_title=title)
+        panel = self._add_session(path, session_title=title)
+        if model:
+            panel.set_model(model, "")
         spoken = f"New session: {title}" if title else f"New session: {_short_label(path)}"
         # Mirrored so the review cursor can reach words nobody heard, which is
         # what every other announcement in this window does.

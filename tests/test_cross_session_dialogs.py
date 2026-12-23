@@ -191,3 +191,17 @@ def test_a_kind_of_conversation_fills_in_the_roles_and_turns_the_relay_on(frame)
         assert dlg.relay.IsChecked()
     finally:
         dlg.Destroy()
+
+
+def test_a_model_picked_for_a_worktree_session_is_used(monkeypatch):
+    picked: list = []
+    panel = type("Panel", (), {"set_model": lambda _self, *args: picked.append(args)})()
+    stub = type("FrameStub", (), {})()
+    stub._add_session = lambda cwd, session_title="": panel
+    stub._set_status_text = lambda text: None
+    monkeypatch.setattr(blindpilot_app, "announce", lambda *a, **k: None)
+    monkeypatch.setattr(blindpilot_app, "_remember_folder", lambda path: None)
+
+    blindpilot_app.MainFrame._worktree_ready(stub, "C:/proj-fix", "", "fix", "", "opus")
+
+    assert picked == [("opus", "")]

@@ -144,3 +144,15 @@ def test_hermes_reader_reads_the_conversation_it_was_given() -> None:
     finally:
         session_history._hermes_turns_for = original
     assert seen == ["20260901_120000_abcdef"]
+
+
+def test_one_unreadable_history_does_not_hide_the_others(monkeypatch):
+    kept = session_history.HistoryEntry("claude", "s", "Kept", "", 1)
+
+    def damaged(_cwd):
+        raise KeyError("damaged")
+
+    monkeypatch.setattr(
+        session_history, "_LISTERS", {"claude": lambda _cwd: [kept], "codex": damaged}
+    )
+    assert session_history.list_history() == [kept]

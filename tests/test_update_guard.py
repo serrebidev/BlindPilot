@@ -65,3 +65,16 @@ def test_a_running_turn_and_unsent_text_are_named_and_no_is_the_answer(asked):
 
     assert app.MainFrame._confirm_update_install(frame) is False
     assert "running in 1 tab" in asked[0] and "not sent" in asked[0]
+
+
+def test_a_chat_tab_with_an_answer_running_or_text_unsent_is_counted(asked):
+    from types import SimpleNamespace
+
+    chat = SimpleNamespace(
+        generating=True, message_input=SimpleNamespace(GetValue=lambda: "half a thought")
+    )
+    frame = _frame(_panel())
+    frame.chat_book = SimpleNamespace(GetPageCount=lambda: 1, GetPage=lambda _index: chat)
+
+    assert app.MainFrame._confirm_update_install(frame) is False
+    assert "running in 1 tab" in asked[0] and "not sent" in asked[0]

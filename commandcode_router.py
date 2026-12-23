@@ -55,6 +55,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from certificates import open_url
+
 # The capability tiers, cheapest first. A tier is a human judgement; only the
 # price ranking inside it is automatic.
 QUICK = "quick"
@@ -1501,7 +1503,7 @@ def _read_commandcode_leaderboard_source() -> str:
         request = urllib.request.Request(
             url, headers={"User-Agent": "BlindPilot/commandcode-router"}
         )
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with open_url(request, timeout=10) as response:
             return response.read().decode("utf-8", "replace")
     except (OSError, ValueError, UnicodeDecodeError):
         return ""

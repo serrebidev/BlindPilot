@@ -950,6 +950,19 @@ def _update_museai(binary: str, log: Callable[[str], None]) -> bool:
     return install_museai(log, upgrade=True) is not None
 
 
+def _update_antigravity(binary: str, log: Callable[[str], None]) -> bool:
+    # Google's own installer put it there, so npm knows nothing of it.
+    label = backend_label(BACKEND_ANTIGRAVITY)
+    log(f"Updating {label}...")
+    rc = portable_node._run_logged_process([binary, "update"], log)
+    if rc != 0:
+        if rc is not None:
+            log(f"{label} update failed with exit code {rc}.")
+        return False
+    log(f"{label} is up to date.")
+    return True
+
+
 UPDATERS: dict[str, Updater] = {
     BACKEND_CLAUDE: _update_claude,
     BACKEND_CODEX: lambda binary, log: _update_npm_backend(BACKEND_CODEX, binary, log),
@@ -961,7 +974,7 @@ UPDATERS: dict[str, Updater] = {
     BACKEND_HERMES: _update_hermes,
     BACKEND_MUSE: _update_muse,
     BACKEND_MUSEAI: _update_museai,
-    BACKEND_ANTIGRAVITY: lambda binary, log: _update_npm_backend(BACKEND_ANTIGRAVITY, binary, log),
+    BACKEND_ANTIGRAVITY: _update_antigravity,
 }
 
 

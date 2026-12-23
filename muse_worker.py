@@ -1413,8 +1413,10 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         # that it was asked for.
         transport = self._transport
         deadline = time.monotonic() + 30.0
+        # What arrived before the reply to the request is waiting here.
+        early = self._parked_frames()
         while transport is not None and time.monotonic() < deadline and not self._cancelled:
-            frame = transport.receive(0.5)
+            frame = early.pop(0) if early else transport.receive(0.5)
             if frame is None:
                 if not transport.connected():
                     break

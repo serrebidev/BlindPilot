@@ -353,3 +353,9 @@ def test_a_diff_reads_as_what_each_line_is():
     )
 
     assert app.readable_diff(diff) == "At line 3:\nUnchanged: keep\nRemoved: old\nAdded: new"
+
+
+def test_changed_lines_that_look_like_file_headers_are_still_read():
+    diff = "--- a/x\n+++ b/x\n@@ -3,1 +3,1 @@\n--- old comment\n+++ counter\n"
+
+    assert app.readable_diff(diff) == "At line 3:\nRemoved: -- old comment\nAdded: ++ counter"

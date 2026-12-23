@@ -6433,7 +6433,9 @@ def opencode_major_version(binary: str) -> int:
         )
         major = opencode2.major_version(f"{result.stdout}\n{result.stderr}")
     except (OSError, subprocess.TimeoutExpired):
-        major = 0
+        # Not remembered: a computer busy enough to miss the time once must not
+        # leave opencode refused as version 1 until BlindPilot is restarted.
+        return 1
     major = 2 if major >= 2 else 1
     _OPENCODE_VERSIONS[key] = major
     return major

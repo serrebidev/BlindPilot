@@ -29,6 +29,9 @@ class _ListBox:
     def ReplaceLast(self, row):
         self.rows[-1] = row
 
+    def ReplaceRow(self, index, row):
+        self.rows[index] = row
+
     def SetSelection(self, index):
         self.selection_events += 1
 
@@ -104,3 +107,49 @@ def test_an_idle_muse_ai_tab_follows_the_chat_again_when_it_moves():
     app.SessionPanel._museai_checked(panel, "chat-9", 44)  # muse.ai moved on
     # Following starts after the last displayed event, so 41–44 are still read.
     assert followed == [True] and panel._museai_seen == 40
+
+
+def test_a_row_given_a_new_label_shows_it_without_a_rebuild(monkeypatch):
+    panel = _panel(monkeypatch)
+    panel._relabel_row = lambda index: app.SessionPanel._relabel_row(panel, index)
+    before = panel.responses.rebuilds
+    panel.responses.rows[0] = Row(kind="prose", label="Old", payload="Old", response_number=1)
+
+    panel._rows[0].label = "Option: Yes (your answer)"
+    panel._refresh_list()
+
+    assert panel.responses.rows[0].label == "Option: Yes (your answer)"
+    assert panel.responses.rebuilds == before
+    assert panel.responses.selection_events == 0
+
+
+def test_the_text_view_shows_a_new_label_and_keeps_the_readers_place(frame, monkeypatch):
+    import wx
+
+    monkeypatch.setattr(app.SETTINGS, "text_view", True)
+    rows = [Row(kind="prose", label=t, payload=t, response_number=1) for t in ("One", "Two", "Six")]
+    panel = panel_stub(_rows=rows, _displayed=[], _search_term="", _row_starts=[])
+    panel.responses_text = wx.TextCtrl(frame, style=wx.TE_MULTILINE | wx.TE_RICH2)
+    for name in ("_refresh_list", "_relabel_row", "_append_rows", "_selected_row", "_select_row"):
+        setattr(panel, name, getattr(app.SessionPanel, name).__get__(panel))
+    panel._row_count = lambda: len(panel._displayed)
+    panel._refresh_list()
+    panel.responses_text.SetInsertionPoint(panel._row_starts[2] + 1)
+
+    rows[0].label = "One, answered"
+    panel._refresh_list()
+
+    assert panel.responses_text.GetValue() == "One, answered\nTwo\nSix"
+    assert panel._row_starts == [0, 14, 18]
+    assert panel.responses_text.GetInsertionPoint() == 19
+
+
+def test_the_commands_view_lists_what_was_run(monkeypatch):
+    panel = _panel(monkeypatch)
+    panel._selected_row = lambda: -1
+    panel._rows.append(Row(kind="tool", label="Running: ls", payload="ls", response_number=1))
+    panel._row_view = [name for name, _kinds in app._ROW_VIEWS].index("Commands")
+
+    panel._refresh_list()
+
+    assert [row.label for row in panel._displayed] == ["Running: ls"]

@@ -1873,3 +1873,16 @@ def test_a_replay_pages_the_view_when_history_is_not_inline(monkeypatch):
     assert ("assistant", "still here") in recorder.activity
     assert recorder.completed == [""]
     assert transport.sent_with_method("view/page")
+
+
+def test_a_compaction_done_before_its_reply_is_still_heard(monkeypatch):
+    frames = [
+        _init_reply(101),
+        {"jsonrpc": "2.0", "id": 102, "result": {"session": {"sessionId": "sess-1"}}},
+        {"jsonrpc": "2.0", "method": "item/completed", "params": {"item": {"kind": "compaction"}}},
+        {"jsonrpc": "2.0", "id": 103, "result": {}},
+    ]
+    _with_script(monkeypatch, frames)
+    recorder = _Recorder()
+    _run(MuseWorker("", None, ".", "bypassPermissions", compact=True, **recorder.callbacks()))
+    assert recorder.completed == ["Conversation compacted"]

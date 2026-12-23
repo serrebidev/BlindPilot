@@ -119,6 +119,8 @@ def test_an_unreadable_version_counts_as_version_1(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_backends.subprocess, "run", fake_run)
     monkeypatch.setattr(agent_backends, "_OPENCODE_VERSIONS", {})
     assert agent_backends.opencode_major_version(missing) == 1
+    # A slow start is not remembered: the next look asks again.
+    assert agent_backends._OPENCODE_VERSIONS == {}
 
 
 def _database(folder, *tables: str) -> None:
@@ -1338,3 +1340,16 @@ def test_a_slash_opencode_does_not_know_stays_an_ordinary_message(monkeypatch):
         "text": "/usr/bin/env is on the path?"
     }
     assert not any(path.endswith("/command") for _method, path, _params, _body in server.calls)
+
+
+def test_stop_while_opencode_2_opens_the_conversation_sends_nothing(monkeypatch):
+    server = _Server()
+    open_session = OpencodeWorker._v2_open_session
+
+    def stopped(self):
+        open_session(self)
+        self._cancelled = True
+
+    monkeypatch.setattr(OpencodeWorker, "_v2_open_session", stopped)
+    _turn([], monkeypatch, server)
+    assert [call for call in server.calls if call[1].startswith("/api/session/")] == []

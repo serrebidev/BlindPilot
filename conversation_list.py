@@ -160,10 +160,13 @@ class ConversationList(wx.VListBox):
         if not self._rows:
             self.AppendItems([item])
             return
-        last = len(self._rows) - 1
-        self._rows[last] = as_rows([item])[0]
-        self._measured.pop((last, self._measure_width()), None)
-        self.RefreshRow(last)
+        self.ReplaceRow(len(self._rows) - 1, item)
+
+    def ReplaceRow(self, index: int, item: Union[Row, str]) -> None:
+        """Change one row in place, leaving the selection alone."""
+        self._rows[index] = as_rows([item])[0]
+        self._measured.pop((index, self._measure_width()), None)
+        self.RefreshRow(index)
 
     def SetSelection(self, index: int) -> None:  # type: ignore[override]
         if not self._rows:
@@ -454,9 +457,13 @@ class NativeConversationList(wx.ListBox):
         if not self._rows:
             self.AppendItems([item])
             return
+        self.ReplaceRow(len(self._rows) - 1, item)
+
+    def ReplaceRow(self, index: int, item: Union[Row, str]) -> None:
+        """Change one row in place, leaving the selection alone."""
         row = as_rows([item])[0]
-        self._rows[-1] = row
-        self.SetString(len(self._rows) - 1, row.label)
+        self._rows[index] = row
+        self.SetString(index, row.label)
 
     def SetSelection(self, index: int) -> None:  # type: ignore[override]
         if not self._rows:

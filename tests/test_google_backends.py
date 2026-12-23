@@ -435,6 +435,7 @@ def test_antigravity_permission_deny_rejects_once():
         ("bypassPermissions", "always"),
         ("acceptEdits", "once"),
         ("plan", "no"),
+        ("dontAsk", "no"),
     ],
 )
 def test_antigravity_permission_mode_answers_without_asking(mode, expected):
@@ -657,7 +658,6 @@ def _fake_acp_cli(tmp_path: Path) -> str:
                 take()
                 chunk(sid, " Done.")
                 reply(frame["id"], {"stopReason": "end_turn"})
-                sys.exit(0)
         """
         )
         .replace("__EXE__", sys.executable)
@@ -668,15 +668,20 @@ def _fake_acp_cli(tmp_path: Path) -> str:
     return str(script)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in CLI is a shebang script")
 def test_a_whole_antigravity_turn_runs_over_acp(monkeypatch, tmp_path, home):
     cli = _fake_acp_cli(tmp_path)
     monkeypatch.setattr(google_worker, "find_backend_cli", lambda _backend: cli)
+    monkeypatch.setattr(
+        AntigravityWorker, "_command", lambda _self, binary: [sys.executable, binary, "acp"]
+    )
     recorder = Recorder()
     recorder.permission_answers = [{"behavior": "allow"}]
     worker = AntigravityWorker("Say hi", "c-0", str(tmp_path), "default", **recorder.callbacks())
     worker.start()
-    worker.join(timeout=30)
+    # The server runs until its input ends: the turn must not wait it out.
+    worker.join(timeout=8)
+    assert not worker.is_alive()
+    assert any("could not reopen" in text for _kind, text in recorder.activity)
     assert recorder.completed == ["Hi. Done."]
     # The stored session c-0 was refused, so the fresh c-1 replaced it.
     assert recorder.sessions == ["c-1"]
@@ -869,3 +874,24 @@ def test_the_watch_stops_when_the_wizard_leaves_the_step(monkeypatch):
     monkeypatch.setattr(blindpilot_app.wx, "CallAfter", lambda fn, *args: fn(*args))
     blindpilot_app.SetupWizard._watch_for_sign_in(wizard, BACKEND_GEMINI, 2)
     assert wizard.landed == []
+
+
+def test_a_failed_antigravity_subagent_is_not_reported_as_completed():
+    recorder = Recorder()
+    worker = AntigravityWorker("hi", None, ".", "default", **recorder.callbacks())
+    seen = []
+    worker._on_subagent = lambda *args: seen.append(args[2])
+    worker._tools["t"] = "invoke_subagent"
+    worker._tool_finished({"toolCallId": "t", "status": "failed"})
+    assert seen == [google_worker.SUBAGENT_FAILED]
+
+
+def test_antigravity_updates_itself_rather_than_through_npm(monkeypatch):
+    import installers
+
+    ran = []
+    monkeypatch.setattr(
+        installers.portable_node, "_run_logged_process", lambda argv, _log: ran.append(argv) or 0
+    )
+    assert installers.UPDATERS["antigravity"]("agy", lambda _line: None)
+    assert ran == [["agy", "update"]]

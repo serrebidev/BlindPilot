@@ -48,6 +48,7 @@ SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -1953,7 +1954,9 @@ def list_history(
     def load(lister: Callable[[Optional[str]], List[HistoryEntry]]) -> List[HistoryEntry]:
         try:
             return lister(cwd)
-        except OSError:
+        except Exception:
+            # One provider's damaged file must not hide every other provider's history.
+            logging.getLogger(__name__).exception("Could not list past conversations")
             return []
 
     listers = [_LISTERS[name] for name in backends if name in _LISTERS]
