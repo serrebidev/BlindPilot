@@ -72,6 +72,11 @@ STATUS_POLL_SECONDS = 2
 # it before every read made each relay wait on an unrelated call and
 # doubled the calls the poll makes.
 APPROVAL_CHECK_SECONDS = 15
+# One failed approvals check says nothing: a muse-cli hiccup (a cookie
+# refresh, a dropped connection) heals by the next poll. Only this many
+# failures in a row are reported, and with the failure's own detail, which
+# the check used to throw away.
+APPROVAL_FAILURE_LIMIT = 3
 # How far the PC's clock may run ahead of muse.ai's before a fresh status looks old.
 STATUS_SKEW_SECONDS = 60
 # A reply whose first status is stamped this much before the sent message
@@ -331,6 +336,11 @@ class MuseAiWorker(_TurnWorker):
         self._step_said = ""
         self._approval_seen: set[str] = set()
         self._approval_error_said = False
+        # Consecutive approvals-check failures and the last one's detail:
+        # a run of them is a fault worth a row, a single one is not (see
+        # APPROVAL_FAILURE_LIMIT).
+        self._approval_failures = 0
+        self._approval_error_detail = ""
         # When approvals were last checked; 0 means not yet this turn, so
         # the first history read always checks.
         self._approvals_at = 0.0
@@ -380,6 +390,25 @@ class MuseAiWorker(_TurnWorker):
         # shows them growing instead of waiting for them to finish.
         self._writing: list[tuple[int, str, str]] = []
 
+    @staticmethod
+    def _failure_detail(code: Optional[int], err: str, exc: ValueError) -> str:
+        """Why a muse-cli call failed, in one short line.
+
+        The exit code and stderr used to be discarded, so a failed check
+        could only ever say that it failed. A call that never started says
+        so; a non-zero exit speaks in stderr's first line; a call that ran
+        but answered badly is described by the envelope error itself.
+        """
+        lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
+        detail = lines[0] if lines else ""
+        if len(detail) > 200:
+            detail = detail[:197] + "..."
+        if code is None:
+            return f"muse-cli could not start: {detail}" if detail else "muse-cli could not start"
+        if code != 0:
+            return f"exit {code}: {detail}" if detail else f"exit {code}"
+        return str(exc)
+
     def _check_approvals(self, binary: str) -> None:
         from museai_backend import (
             museai_result,
@@ -389,17 +418,26 @@ class MuseAiWorker(_TurnWorker):
             museai_allowed_decisions,
         )
 
-        code, out, _err = self._run(binary, ["raw", "egress.approvals"], 60)
+        code, out, err = self._run(binary, ["raw", "egress.approvals"], 60)
         try:
             pending = museai_pending(museai_result(_json_from(out) if code == 0 else None))
-        except ValueError:
-            if not self._approval_error_said:
+        except ValueError as exc:
+            self._approval_failures += 1
+            self._approval_error_detail = self._failure_detail(code, err, exc)
+            if (
+                self._approval_failures >= APPROVAL_FAILURE_LIMIT
+                and not self._approval_error_said
+            ):
                 self._on_activity(
                     "tool",
-                    "muse.ai approvals could not be checked. Open Model, muse.ai, Approvals to retry.",
+                    "muse.ai approvals could not be checked "
+                    f"({self._approval_error_detail}). "
+                    "Open Model, muse.ai, Approvals to retry.",
                 )
                 self._approval_error_said = True
             return
+        self._approval_failures = 0
+        self._approval_error_said = False
         for approval in pending:
             approval_id = str(approval["approval_id"])
             if approval_id in self._approval_seen or self._cancelled:
@@ -429,13 +467,15 @@ class MuseAiWorker(_TurnWorker):
                 return
             decision = "allow_once" if answer.get("behavior") == "allow" else "deny"
             args = museai_decision_args(approval_id, decision, str(answer.get("message") or ""))
-            code, out, _err = self._run(binary, args, 60)
+            code, out, err = self._run(binary, args, 60)
             try:
                 museai_result(_json_from(out) if code == 0 else None)
-            except ValueError:
+            except ValueError as exc:
                 self._on_activity(
                     "tool",
-                    "The muse.ai approval decision could not be sent. Open Model, muse.ai, Approvals to retry.",
+                    "The muse.ai approval decision could not be sent "
+                    f"({self._failure_detail(code, err, exc)}). "
+                    "Open Model, muse.ai, Approvals to retry.",
                 )
 
     def _start_status(self, binary: str, session: str) -> None:

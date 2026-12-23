@@ -90,6 +90,29 @@ def test_steering_stops_once_and_waits_for_done_before_resuming(backend):
     assert tab._pending_messages[0][0] == "ordinary followup"
 
 
+def test_steering_a_museai_tab_with_no_live_worker_queues_and_sends_next():
+    """muse.ai's turn runs on the server; this window may only be following.
+
+    With no local worker there is nothing to steer through the worker (its
+    steer() says no outright), so the instruction queues like any other
+    queueing-backend steer and goes out when the current work ends. It used
+    to be dropped, with "the run already finished" announced while the run
+    was still going.
+    """
+    tab = panel(app.BACKEND_MUSEAI)
+    tab._worker = None
+    tab.prompt.SetValue("use the other approach")
+    tab._on_steer()
+    assert not tab.sent
+    assert [item[0] for item in tab._pending_messages] == ["use the other approach"]
+    assert tab.prompt.GetValue() == ""
+    assert any("queued for when the current work ends" in line for line in tab.announced)
+    assert not any("already finished" in line for line in tab.announced)
+    tab._send_queued_message()
+    assert tab.sent[0][:2] == ("use the other approach", "session-1")
+    assert tab._pending_messages == []
+
+
 @pytest.mark.parametrize("backend", [app.BACKEND_COMMANDCODE, app.BACKEND_FREEBUFF])
 def test_steering_before_session_arrives_keeps_original_task_and_files(backend):
     tab = panel(backend)

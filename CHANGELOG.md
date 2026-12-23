@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.7 - 2026-12-23
+
+Steering a muse.ai conversation whose turn is running on the server now works: the message queues and goes out when the current work ends. Before, it fell through to a worker steer that muse.ai does not have, was dropped, and announced "The run already finished" while the run was still going.
+
+The muse.ai approvals check keeps the failure's own words now (exit code and stderr), and one failed check no longer raises the "approvals could not be checked" row: only three failures in a row do, so a transient muse-cli hiccup stays silent.
+
 ## v0.79.6 - 2026-12-23
 
 C in the responses list copies the whole response the row belongs to. It used to copy only the paragraph under the cursor, which is not what anyone reaching for a copy key wants; the single row is still available on Shift+C.

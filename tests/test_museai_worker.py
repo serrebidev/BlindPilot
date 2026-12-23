@@ -116,6 +116,86 @@ def test_stopping_at_an_approval_does_not_send_a_decision(monkeypatch):
     assert worker._cancelled
 
 
+def _approvals_only_worker(monkeypatch, run):
+    """A worker that never runs a turn: `run` answers every muse-cli call."""
+    worker, _calls, events = _worker(monkeypatch, send=None, session_id="main")
+    worker._run = run
+    return worker, events
+
+
+def _approval_rows(events):
+    return [
+        e[2]
+        for e in events
+        if e[0] == "activity" and "approvals could not be checked" in e[2]
+    ]
+
+
+def test_failed_approvals_checks_are_reported_only_after_the_limit(monkeypatch):
+    """One failure is a hiccup; the row used to appear at once, with the
+    exit code and stderr thrown away, so the real cause was invisible."""
+    worker, events = _approvals_only_worker(
+        monkeypatch, lambda *a, **k: (2, "", "auth error: no cookies")
+    )
+    for _ in range(museai_worker.APPROVAL_FAILURE_LIMIT - 1):
+        worker._check_approvals("muse-cli")
+    assert _approval_rows(events) == []
+    worker._check_approvals("muse-cli")
+    rows = _approval_rows(events)
+    assert len(rows) == 1
+    assert "exit 2" in rows[0] and "auth error: no cookies" in rows[0]
+    worker._check_approvals("muse-cli")
+    assert len(_approval_rows(events)) == 1
+
+
+def test_an_ok_false_approvals_reply_counts_toward_the_same_limit(monkeypatch):
+    worker, events = _approvals_only_worker(
+        monkeypatch,
+        lambda *a, **k: (0, json.dumps({"ok": False, "error": "nope"}), ""),
+    )
+    for _ in range(museai_worker.APPROVAL_FAILURE_LIMIT - 1):
+        worker._check_approvals("muse-cli")
+    assert _approval_rows(events) == []
+    worker._check_approvals("muse-cli")
+    rows = _approval_rows(events)
+    assert len(rows) == 1
+    assert "could not be reached" in rows[0]
+
+
+def test_a_malformed_pending_list_counts_and_never_escapes_messages(monkeypatch):
+    def run(binary, args, timeout, track=False, text=None):
+        if args[:2] == ["raw", "egress.approvals"]:
+            return 0, json.dumps({"ok": True, "result": {"pending_approvals": "soon"}}), ""
+        return 0, json.dumps({"chat_events": []}), ""
+
+    worker, events = _approvals_only_worker(monkeypatch, run)
+    for _ in range(museai_worker.APPROVAL_FAILURE_LIMIT):
+        worker._approvals_at = 0.0  # the 15s throttle would skip the recheck
+        assert worker._messages("muse-cli", "main") == []
+    assert len(_approval_rows(events)) == 1
+
+
+def test_a_successful_approvals_check_resets_the_failure_count(monkeypatch):
+    state = {"fail": True}
+
+    def run(*a, **k):
+        if state["fail"]:
+            return 2, "", "auth error: no cookies"
+        return 0, json.dumps({"ok": True, "result": {"pending_approvals": []}}), ""
+
+    worker, events = _approvals_only_worker(monkeypatch, run)
+    worker._check_approvals("muse-cli")
+    worker._check_approvals("muse-cli")
+    state["fail"] = False
+    worker._check_approvals("muse-cli")
+    state["fail"] = True
+    worker._check_approvals("muse-cli")
+    worker._check_approvals("muse-cli")
+    assert _approval_rows(events) == []
+    worker._check_approvals("muse-cli")
+    assert len(_approval_rows(events)) == 1
+
+
 def _said(events):
     return [e[2] for e in events if e[0] == "activity" and e[1] == "assistant"]
 

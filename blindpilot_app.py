@@ -471,7 +471,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.6"
+APP_VERSION = "0.79.7"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -11471,10 +11471,20 @@ class SessionPanel(wx.Panel):
         self._attachments = []
         self._earcons.play_send(self._session_backend)
         if steering:
-            if self._worker is not None and self._worker.is_alive() and not self._stopping:
+            stopped = (
+                self._worker is not None and self._worker.is_alive() and not self._stopping
+            )
+            if stopped:
                 self._on_stop()
             self._queue_paused = False
-            self._announce(f"Steering: stopping and resuming with your instruction. {text}")
+            if stopped:
+                self._announce(f"Steering: stopping and resuming with your instruction. {text}")
+            else:
+                # Nothing local to stop (the work is on the server, or its
+                # events are still draining): the message simply goes out
+                # next, and the announcement must not claim a stop or a
+                # finished run.
+                self._announce(f"Steering: queued for when the current work ends. {text}")
         else:
             self._announce(f"Message queued. {len(pending)} waiting. {text}")
 
@@ -13102,12 +13112,22 @@ class SessionPanel(wx.Panel):
 
     def _on_steer(self) -> None:
         """Send what is typed into the run that is already going."""
-        if (
-            getattr(self, "_session_backend", None) in _QUEUEING_BACKENDS
-            and self._run_in_progress()
-        ):
-            self._queue_message(steering=True)
-            return
+        if getattr(self, "_session_backend", None) in _QUEUEING_BACKENDS:
+            if self._run_in_progress():
+                self._queue_message(steering=True)
+                return
+            # No local worker, but the conversation is not over: a queueing
+            # backend's turn can be running on the server with nothing
+            # running here yet (muse.ai above all, whose agent works in
+            # the cloud while this window only follows). Queue the message
+            # and it goes out when the current work ends. Falling through
+            # to the worker's steer() would drop it instead: these workers
+            # have no mid-turn steer to give it to, and muse.ai's says no
+            # outright, which read as "the run already finished" while the
+            # run was still going.
+            if self._session_id or self._turns:
+                self._queue_message(steering=True)
+                return
         worker = self._worker
         text = self.prompt.GetValue().strip()
         if worker is None or not worker.is_alive():

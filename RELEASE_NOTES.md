@@ -1,3 +1,9 @@
+# BlindPilot 0.79.7
+
+**Steering a muse.ai conversation works while it is working on the server.** Type your instruction and press Steer: it queues and goes out when the current work ends. Before, the instruction was dropped and you were told the run had already finished when it had not.
+
+**The muse.ai approvals warning now says what actually failed, and only after it keeps failing.** One failed check is treated as a hiccup and retried quietly; three in a row raise the warning, with the exit code and error included.
+
 # BlindPilot 0.79.6
 
 **C in the responses list now copies the whole response.** It used to copy only the paragraph under the cursor. Shift+C copies just the row, as before but swapped.
