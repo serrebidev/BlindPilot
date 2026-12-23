@@ -8,6 +8,7 @@ import time
 import agent_backends
 import blindpilot_app
 import museai_backend
+import museai_call
 import pytest
 import session_history
 import wx
@@ -52,6 +53,80 @@ def test_restored_main_chat_follows_changes_from_its_loaded_sequence(monkeypatch
             # player -- `afplay` on macOS -- which the next test that patches
             # `subprocess` counts as a launch of its own. `cancel_worker` is
             # what stops the cue when a tab really closes.
+            frame.earcons.stop_progress()
+            frame.Destroy()
+
+
+@pytest.mark.parametrize("text_view", [False, True])
+def test_a_call_fills_the_list_while_it_is_spoken(monkeypatch, tmp_path, text_view):
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            _gateway(monkeypatch, tmp_path)
+            monkeypatch.setattr(blindpilot_app.SETTINGS, "text_view", text_view)
+            monkeypatch.setattr(museai_call, "engine_running", lambda: True)
+            panel = frame.notebook.GetCurrentPage()
+            entry = session_history.HistoryEntry("museai", "main", "Main chat", "", 0)
+            old = session_history.HistoryTurn("Old question", "Old reply", sequence=10, asked=9)
+            panel.restore_history(entry, [old])
+            launches = []
+            monkeypatch.setattr(panel, "_launch_turn", lambda *args: launches.append(args))
+            panel.museai_call_began()
+            _wait(lambda: launches)
+            assert panel._museai_on_call
+            options = panel._worker_request("museai", None, {}, model="", effort="").options
+            assert (options.follow_after, options.user_after) == (10, 9)
+            assert options.on_call()
+            panel._pending_messages = ["typed"]
+            assert not options.on_call()
+            panel._pending_messages = []
+
+            before = len(panel._rows)
+            panel.responses.SetSelection(1)
+
+            def heard(kind, text):
+                panel._queue_worker_event("activity", kind, text)
+                _wait(lambda: not panel._worker_events)
+
+            def shown():
+                if text_view:
+                    lines = panel.responses_text.GetValue().split("\n")
+                else:
+                    lines = [row.label for row in panel.responses._rows]
+                assert len(lines) == len(panel._rows)
+                return lines[before:]
+
+            heard("you", "Why is the sky blue?")
+            assert shown() == ["You: Why is the sky blue?"]
+            heard("assistant", "Sunlight")
+            assert shown()[-1] == "muse.ai: Sunlight"
+            heard("assistant", " scatters.")
+            assert shown()[-1] == "muse.ai: Sunlight scatters."
+            assert len(shown()) == 3
+            heard("assistant", "\n\nMostly")
+            heard("assistant", " blue.")
+            assert shown()[-2:] == ["muse.ai: Sunlight scatters.", "Mostly blue."]
+            heard("you", "Thanks")
+            heard("assistant", "You are welcome.")
+            assert panel.responses.GetSelection() == 1 or text_view
+
+            panel._on_response_complete("You are welcome.")
+            assert shown() == [
+                "You: Why is the sky blue?",
+                "Response 2: Sunlight scatters.",
+                "muse.ai: Sunlight scatters.",
+                "Mostly blue.",
+                "You: Thanks",
+                "Response 3: You are welcome.",
+                "muse.ai: You are welcome.",
+            ]
+            assert [(t.prompt, t.response) for t in panel._turns[-2:]] == [
+                ("Why is the sky blue?", "Sunlight scatters.\n\nMostly blue."),
+                ("Thanks", "You are welcome."),
+            ]
+            panel._on_worker_finished()
+            assert not panel._museai_on_call
+        finally:
             frame.earcons.stop_progress()
             frame.Destroy()
 

@@ -57,7 +57,7 @@ def _snapshot(monkeypatch, events):
         return {"chat_events": events}
 
     monkeypatch.setattr(museai_backend, "_cli_json", fake_cli_json)
-    turns, sequence = museai_backend.museai_chat_snapshot("chat-1", 40)
+    turns, sequence, _asked = museai_backend.museai_chat_snapshot("chat-1", 40)
     assert calls and calls[0][-1] == "--raw"
     return turns, sequence
 

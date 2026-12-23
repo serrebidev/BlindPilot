@@ -549,7 +549,9 @@ def _snapshot_message_text(body: dict, skip: frozenset = frozenset(), past: bool
     return "\n\n".join(part for part in [text, *blocks] if part)
 
 
-def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[str, str]], int]:
+def museai_chat_snapshot(
+    session_id: str, limit: int = 300
+) -> tuple[list[tuple[str, str]], int, int]:
     """One chat as (what was asked, everything the agent said back) pairs.
 
     Everything means every message the agent posted after the question --
@@ -576,7 +578,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
     # Answered and older decisions stay attached to their own messages: muse.ai
     # marks one answered only when an option was picked, so anything the user
     # wrote after it counts as the answer too.
-    from museai_worker import is_finished, message_choices, seen_seq, sent_file
+    from museai_worker import _seq, is_finished, message_choices, seen_seq, sent_file
 
     newest: tuple[int, int, dict] | None = None
     last_user = -1
@@ -593,6 +595,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
             newest = None if choice.get("selected") else (position, index, choice)
     moved = _snapshot_decision_text(newest[2]) if newest else ""
     turns: list[tuple[str, list[str]]] = []
+    asked = 0
     for position, event in enumerate(events):
         if not isinstance(event, dict):
             continue
@@ -602,6 +605,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
             text = str(body.get("content") or body.get("display_text") or "").strip()
             if text:
                 turns.append((text, []))
+                asked = max(asked, _seq(event, body))
         elif posted := sent_file(event, body):
             if not turns:
                 turns.append(("", []))
@@ -620,7 +624,7 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
     if moved and pairs:
         prompt, said = pairs[-1]
         pairs[-1] = (prompt, "\n\n".join(part for part in [said, moved] if part))
-    return pairs, seen_seq(events)
+    return pairs, seen_seq(events), asked
 
 
 def museai_chat_turns(session_id: str, limit: int = 300) -> list[tuple[str, str]]:

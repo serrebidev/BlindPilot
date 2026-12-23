@@ -129,6 +129,10 @@ class MuseOptions:
 @dataclass(frozen=True)
 class MuseAiOptions:
     follow_after: int | None = None
+    # The newest of the user's own messages already in the list.
+    user_after: int | None = None
+    # Whether the voice call being followed is still on.
+    on_call: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)

@@ -471,7 +471,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.4"
+APP_VERSION = "0.79.5"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -11001,7 +11001,7 @@ class SessionPanel(wx.Panel):
             self._permission_dialog = None
             self._remote_permission = None
             dlg.Destroy()
-            if self._worker is not None:
+            if self._worker is not None and not getattr(self, "_museai_on_call", False):
                 self._earcons.start_progress()
                 self._show_working()
         if always and choice == PermissionDialog.ALWAYS:
@@ -11106,7 +11106,7 @@ class SessionPanel(wx.Panel):
             self._question_dialog = None
             self._remote_questions = ()
             dlg.Destroy()
-            if self._worker is not None:
+            if self._worker is not None and not getattr(self, "_museai_on_call", False):
                 self._earcons.start_progress()
                 self._show_working()
         self._announce("Answer sent")
@@ -11252,6 +11252,8 @@ class SessionPanel(wx.Panel):
         started = time.monotonic()
         handled = 0
         rows_changed = False
+        # On a call the last rows also change in place.
+        append_only = not getattr(self, "_museai_on_call", False)
         while handled < _WORKER_EVENT_BATCH_SIZE:
             if handled and time.monotonic() - started >= _WORKER_EVENT_BUDGET_SECONDS:
                 break
@@ -11267,7 +11269,7 @@ class SessionPanel(wx.Panel):
                 # Make preceding streamed rows visible before a status or
                 # terminal event that logically follows them.
                 if rows_changed:
-                    self._refresh_list(append_only=True)
+                    self._refresh_list(append_only=append_only)
                     rows_changed = False
                 if name == "session":
                     self._on_session_started(str(args[0]))
@@ -11294,7 +11296,7 @@ class SessionPanel(wx.Panel):
             handled += 1
 
         if rows_changed:
-            self._refresh_list(append_only=True)
+            self._refresh_list(append_only=append_only)
 
         with self._worker_event_lock:
             pending = bool(self._worker_events)
@@ -12871,6 +12873,13 @@ class SessionPanel(wx.Panel):
             option_values.update(fork_source=recovery.fork_source, fork_at=recovery.fork_at)
         if backend == BACKEND_MUSEAI and prompt is None:
             option_values["follow_after"] = getattr(self, "_museai_follow_after", None)
+            option_values["user_after"] = getattr(self, "_museai_asked", None)
+            if getattr(self, "_museai_on_call", False):
+                # A message typed during the call waits only for the words
+                # being spoken, not for the call to end.
+                option_values["on_call"] = lambda: (
+                    museai_call.engine_running() and not self._pending_messages
+                )
         options = backend_workers.worker_options(backend, option_values)
         if "on_permission" in extra:
             on_permission = extra["on_permission"]
@@ -13516,6 +13525,7 @@ class SessionPanel(wx.Panel):
             self._museai_seen: Optional[int] = max(
                 (turn.sequence or 0 for turn in turns), default=0
             )
+            self._museai_asked: Optional[int] = max((turn.asked for turn in turns), default=0)
         if (
             self._session_backend == BACKEND_MUSEAI
             and turns
@@ -13553,19 +13563,34 @@ class SessionPanel(wx.Panel):
             self._watch_museai_later()
             return
         session = self._session_id
+        seen = getattr(self, "_museai_seen", None)
 
         def look() -> None:
-            from museai_backend import museai_latest_seq
+            from museai_backend import museai_latest_seq, museai_main_session_id
 
-            latest = museai_latest_seq(session)
-            _call_after_alive(self._museai_checked, session, latest)
+            # Calls are made in the main chat.
+            calling = museai_call.engine_running() and museai_main_session_id() == session
+            latest = seen if calling and seen else museai_latest_seq(session)
+            _call_after_alive(self._museai_checked, session, latest, calling)
 
         threading.Thread(target=look, daemon=True).start()
 
-    def _museai_checked(self, session: str, latest: int) -> None:
+    def museai_call_began(self) -> None:
+        """Look now rather than at the next check, so the first words are caught."""
+        watch = getattr(self, "_museai_watch", None)
+        if watch is not None:
+            watch.Stop()
+            self._check_museai()
+
+    def _museai_checked(self, session: str, latest: int, calling: bool = False) -> None:
         if not self or session != self._session_id or self._session_backend != BACKEND_MUSEAI:
             return
         seen = getattr(self, "_museai_seen", None)
+        if calling and not self._run_in_progress():
+            if not seen:
+                self._museai_seen = latest
+            self._follow_museai(said="On a call with Muse.", on_call=True)
+            return
         if seen is not None and latest > seen and not self._run_in_progress():
             self._follow_museai(said="More from muse.ai.")
             return
@@ -13577,6 +13602,7 @@ class SessionPanel(wx.Panel):
         self,
         session: Optional[str] = None,
         said: str = "muse.ai is still working on this. Following it.",
+        on_call: bool = False,
     ) -> None:
         """A turn with nothing to send that reads what muse.ai posts next."""
         if (
@@ -13589,14 +13615,17 @@ class SessionPanel(wx.Panel):
         ):
             return
         self._museai_follow_after = getattr(self, "_museai_seen", None)
+        self._museai_on_call = on_call
         self._assistant_narrated_this_turn = False
         self._streamed_assistant = ""
         self._stopping = False
         self._turns.append(Turn(prompt="", response_number=self._response_count + 1))
         self._announce(said)
-        self.send_btn.Disable()
-        self._earcons.start_progress()
-        self._show_working()
+        if not on_call:
+            # The working sound would play over the whole call.
+            self.send_btn.Disable()
+            self._earcons.start_progress()
+            self._show_working()
         self._launch_turn(None, BACKEND_MUSEAI, {})
 
     def open_hermes_session(self, session_id: str, title: str, attaching: bool) -> None:
@@ -13730,6 +13759,31 @@ class SessionPanel(wx.Panel):
             )
         return self._stream_response
 
+    def _next_call_exchange(self, prompt: str) -> int:
+        """The user spoke on a call, which begins the next response."""
+        self._close_call_exchange()
+        if self._turns and not self._turns[-1].response:
+            turn = self._turns[-1]
+            turn.prompt = f"{turn.prompt}\n\n{prompt}" if turn.prompt else prompt
+        else:
+            self._turns.append(Turn(prompt=prompt, response_number=self._response_count + 1))
+        return self._response_count + 1
+
+    def _close_call_exchange(self) -> None:
+        """File what Muse said since the user last spoke as a finished response."""
+        self._flush_live_answer()
+        number, self._stream_response = self._stream_response, None
+        header = next(
+            (r for r in self._rows if r.kind == "header" and r.response_number == number), None
+        )
+        if header is None:
+            return
+        header.payload = _strip_noise(header.source or "")
+        first = _response_first_words(self._rows, header.response_number, "muse.ai")
+        _name_response_header(self._rows, header.response_number, first)
+        if self._turns:
+            self._turns[-1].response = header.source or ""
+
     def _on_activity(self, kind: str, text: str, *, refresh: bool = True) -> None:
         """Stream real content into the list as it arrives during a turn.
 
@@ -13799,7 +13853,8 @@ class SessionPanel(wx.Panel):
             # changes every few seconds; arrow to the bottom to read it.
             self._last_step = text.strip()
             self._set_status(text.strip())
-            self._show_step_row(text.strip())
+            if not getattr(self, "_museai_on_call", False):
+                self._show_step_row(text.strip())
             return
         if kind == "decision":
             # A muse.ai question with options to pick from. It is part of the
@@ -13811,13 +13866,17 @@ class SessionPanel(wx.Panel):
             if not getattr(self, "_replaying", False) or getattr(self, "_replay_done", False):
                 # A replayed history row is an old step, not what this turn did.
                 self._last_step = text.strip()
-        if not SETTINGS.live_rows and not self._replaying:
+        on_call = getattr(self, "_museai_on_call", False)
+        if not SETTINGS.live_rows and not self._replaying and not on_call:
             return
         if not text.strip():
             # A blank stream chunk (a message's trailing newline) makes no
             # row, but would still speak the bare backend name.
             return
-        n = self._begin_stream_response()
+        if on_call and kind == "you":
+            n = self._next_call_exchange(text)
+        else:
+            n = self._begin_stream_response()
         if kind in ("you", "result", "tool", "thinking"):
             # Something else is being said, so the message streamed so far has
             # ended and its last block is finished too.
@@ -14042,7 +14101,7 @@ class SessionPanel(wx.Panel):
         live[2] += text
         # A single open paragraph or fence can span thousands of chunks.
         # Double the check interval for large blocks. Flush always parses the tail.
-        if len(live[2]) >= self._next_block_check:
+        if getattr(self, "_museai_on_call", False) or len(live[2]) >= self._next_block_check:
             self._add_live_answer_rows(final=False)
             pending = len(live[2]) - live[3]
             self._next_block_check = len(live[2]) + (pending if pending >= 2048 else 0)
@@ -14056,15 +14115,34 @@ class SessionPanel(wx.Panel):
         lands on a block's first line; where a prefix the parser would strip
         begins indented, an empty html block props the indent up, so an
         indented block still arrives whole.
+
+        On a call the growing block is shown too, in rows that change in place:
+        a spoken answer is often a single paragraph, and held back it would
+        appear only once it had been spoken.
         """
         live = self._live_answer
         if live is None:
             return
         n, speaker, text, offset, done = live
         split = len(text) - offset if final else _last_block_start(text[offset:])
-        if not split:
-            return
-        prefix = text[offset : offset + split]
+        growing = getattr(self, "_museai_on_call", False) and not final
+        shown: list[Row] = getattr(self, "_growing_rows", [])
+        self._growing_rows: list[Row] = []
+        if split:
+            done += len(
+                SessionPanel._put_live_rows(self, live, text[offset : offset + split], shown)
+            )
+            live[3] = offset + split
+            live[4] = done
+        if growing:
+            self._growing_rows = SessionPanel._put_live_rows(self, live, text[live[3] :], shown)
+        if shown:
+            self._rows = [row for row in self._rows if not any(row is old for old in shown)]
+
+    def _put_live_rows(self, live: list, prefix: str, shown: list[Row]) -> list[Row]:
+        """Add rows for one part of the streamed answer, using up the rows in
+        `shown`, which already hold an earlier state of it, before adding more."""
+        n, speaker, _text, offset, done = live
         if offset and prefix[:1].isspace():
             prefix = "<!-- -->\n\n" + prefix
         rows = parse_response(prefix, n)[1:]
@@ -14072,7 +14150,11 @@ class SessionPanel(wx.Panel):
             row.message_start = done == 0 and i == 0
             if row.message_start and row.kind != "code":
                 row.label = f"{speaker}: {row.label}"
-            self._rows.append(row)
+            if shown:
+                rows[i] = shown.pop(0)
+                vars(rows[i]).update(vars(row))
+            else:
+                self._rows.append(row)
         started = next((row for row in rows if row.message_start), None)
         if started is not None:
             first = started.label
@@ -14080,8 +14162,7 @@ class SessionPanel(wx.Panel):
             if first.startswith(prefix):
                 first = first[len(prefix) :]
             _name_response_header(self._rows, n, first, only_if_bare=True)
-        live[3] = offset + split
-        live[4] = done + len(rows)
+        return rows
 
     def _flush_live_answer(self) -> None:
         """Add the last block of the message being streamed; it has ended."""
@@ -14186,6 +14267,13 @@ class SessionPanel(wx.Panel):
     def _on_response_complete(self, text: str) -> None:
         # The turn beat the cancellation, so it is a normal response.
         self._stopping = False
+        if getattr(self, "_museai_on_call", False):
+            # The call said all of it aloud, so nothing is read out again, and
+            # a question in it was asked and answered there.
+            self._close_call_exchange()
+            self._refresh_list()
+            self._set_status("The call is in the list")
+            return
         self._flush_live_answer()
         # Stop the in-progress loop and play the "received" cue.
         self._earcons.play_received()
@@ -14374,6 +14462,10 @@ class SessionPanel(wx.Panel):
         if getattr(self, "_session_backend", "") == BACKEND_MUSEAI:
             # muse.ai may keep working after its answer: watch past the
             # newest thing this turn saw.
+            self._museai_on_call = False
+            self._museai_asked = getattr(self._worker, "last_user", 0) or getattr(
+                self, "_museai_asked", None
+            )
             SessionPanel._watch_museai_later(self, getattr(self._worker, "last_seq", 0) or None)
         self._settle_subagents()
         # Safety net: make sure the loop is never left running.
@@ -19354,6 +19446,11 @@ class MainFrame(wx.Frame):
         self._set_status_text(message)
         announce(message)
 
+    def _toggle_muse_call(self) -> None:
+        museai_call.toggle(self)
+        for panel in self._session_panels():
+            panel.museai_call_began()
+
     def _session_panels(self) -> list["SessionPanel"]:
         pages = (self.notebook.GetPage(i) for i in range(self.notebook.GetPageCount()))
         return [page for page in pages if isinstance(page, SessionPanel)]
@@ -19521,7 +19618,7 @@ class MainFrame(wx.Frame):
             menu,
             f"Call M&use\t{museai_call.SHORTCUT}",
             "Talk to muse.ai through your microphone, or hang up",
-            lambda: museai_call.toggle(self),
+            self._toggle_muse_call,
         )
         self._menu_item(
             menu,

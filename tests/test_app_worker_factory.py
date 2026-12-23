@@ -106,6 +106,7 @@ def test_museai_follow_up_routes_cursor_through_worker_options(monkeypatch):
     panel = panel_stub(
         _session_id="session-1",
         _museai_follow_after=42,
+        _museai_asked=41,
         cwd="/work",
         mode="default",
         _ask_questions=lambda _questions: None,
@@ -119,7 +120,8 @@ def test_museai_follow_up_routes_cursor_through_worker_options(monkeypatch):
     assert isinstance(request, WorkerRequest)
     assert isinstance(request.options, MuseAiOptions)
     assert request.options.follow_after == 42
-    assert option_calls == [(app.BACKEND_MUSEAI, {"follow_after": 42}, request.options)]
+    cursors = {"follow_after": 42, "user_after": 41}
+    assert option_calls == [(app.BACKEND_MUSEAI, cursors, request.options)]
     assert option_calls[0][2] is request.options
 
 

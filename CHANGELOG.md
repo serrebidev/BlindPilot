@@ -2,6 +2,17 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.5 - 2026-12-23
+
+A voice call fills the responses list while it happens. 0.79.4 looked for the words in the chat's history, but muse.ai puts nothing of an answer there until it has finished speaking it, and BlindPilot did not look at the chat until then either. So what you said arrived late, together with the answer. Now the open main chat follows the call from start to end through muse.ai's live stream: your words appear when you stop speaking, and the answer appears phrase by phrase as it is spoken. The answer's last row grows in place, and your position in the list does not move.
+
+- Each thing you say in a call starts a response of its own, so copying or jumping to a response gives that answer, not the whole call.
+- The call shows in the list even with live activity turned off.
+- The working sound does not play during a call, and the last answer is not read again after you hang up.
+- An answer you interrupt is not shown twice.
+- A message you type during a call is sent after the current answer, not after the call.
+- A reopened muse.ai chat that was still waiting for an answer no longer shows your last message twice.
+
 ## v0.79.4 - 2026-12-23
 
 A voice call is quieter, and its list is complete. Two speech paths the 0.79.2 call gate did not cover are closed: status announcements such as Receiving response were spoken over the call, and the responses list was read out as it updated, including through the separate system voice for finished responses. While a call runs, only the conversation itself speaks: the assistant's replies in the call, the greeting, and the farewell. Everything else waits in the list and on the status line, and normal speech resumes when the call ends.

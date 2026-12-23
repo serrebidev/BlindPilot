@@ -858,6 +858,130 @@ def _followed(monkeypatch, histories, after=None):
     return worker, calls, events
 
 
+# ----- a voice call -----
+
+
+def _spoken_call(monkeypatch, stream, histories, user_after=None, calling=2):
+    """Follow a call: `stream` is what the live stream prints, and the call is
+    on for the first `calling` reads."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 3)
+    worker, _calls, events = _worker(
+        monkeypatch, send=None, histories=histories, session_id="chat-9"
+    )
+    left = [True] * calling
+    worker._prompt = None
+    worker.follow_after = 5
+    worker.user_after = user_after
+    worker._call = True
+    worker._on_call = lambda: bool(left and left.pop())
+
+    def start_status(self, binary, session):
+        lines = [json.dumps({"ts_ms": time.time() * 1000, **event}) for event in stream]
+        self._read_status(SimpleNamespace(stdout=lines), session)
+
+    monkeypatch.setattr(MuseAiWorker, "_start_status", start_status)
+    worker.run()
+    return worker, events
+
+
+def _heard(seq, text):
+    return {"event": "message.user", "payload": {"seq": seq, "display_text": text}}
+
+
+def _words(seq, text, message_id="a"):
+    return {
+        "event": "delta.text_append",
+        "payload": {"message_id": message_id, "message_seq": seq, "text": text},
+    }
+
+
+def _spoken(seq, text, message_id="a"):
+    transcript = {"messages": [{"content": [{"type": "text", "text": text}]}]}
+    return {
+        "event": "delta.message_done",
+        "payload": {
+            "message_id": message_id,
+            "message_seq": seq,
+            "status": "completed",
+            "transcript": transcript,
+        },
+    }
+
+
+def _rows_of(events):
+    return [e[1:] for e in events if e[0] == "activity" and e[1] in ("you", "assistant")]
+
+
+def test_a_call_shows_both_sides_from_the_stream_while_they_speak(monkeypatch):
+    """Measured on a real call: the chat's history held nothing of an answer
+    until it had been spoken, while the stream carried it phrase by phrase."""
+    old = [_event(5, "Earlier")]
+    stream = [
+        _heard(6, "Why is the sky blue?"),
+        _heard(6, "Why is the sky blue?"),
+        _words(7, "## Sky\n\nSunlight"),
+        _words(7, " scatters."),
+    ]
+    _worker_, events = _spoken_call(monkeypatch, stream, [old], calling=1)
+
+    assert _rows_of(events) == [
+        ("you", "Why is the sky blue?"),
+        ("assistant", "## Sky\n\nSunlight"),
+        ("assistant", " scatters."),
+    ]
+
+
+def test_a_call_is_one_follow_and_repeats_nothing_from_the_history(monkeypatch):
+    old = [_event(5, "Earlier")]
+    whole = old + [
+        _user(6, "One"),
+        _event(8, "First answer.", message_id="a"),
+        _user(9, "Two"),
+        _event(11, "Second answer.", message_id="b"),
+    ]
+    stream = [
+        _heard(6, "One"),
+        _words(7, "First"),
+        _spoken(8, "First answer."),
+        _heard(9, "Two"),
+        _words(10, "Second answer.", "b"),
+        _spoken(11, "Second answer.", "b"),
+    ]
+    worker, events = _spoken_call(monkeypatch, stream, [old, whole], calling=4)
+
+    assert _rows_of(events) == [
+        ("you", "One"),
+        ("assistant", "First"),
+        ("assistant", " answer."),
+        ("you", "Two"),
+        ("assistant", "Second answer."),
+    ]
+    assert [e[0] for e in events].count("complete") == 1
+    assert (worker.last_seq, worker.last_user) == (11, 9)
+
+
+def test_an_answer_the_user_cut_short_is_not_shown_twice(monkeypatch):
+    old = [_event(5, "Earlier")]
+    cut = old + [_user(6, "One"), _event(8, "The first", message_id="a", status="interrupted")]
+    stream = [_heard(6, "One"), _words(7, "The first two words")]
+    _worker_, events = _spoken_call(monkeypatch, stream, [old, cut], calling=3)
+
+    assert _rows_of(events) == [("you", "One"), ("assistant", "The first two words")]
+
+
+def test_a_follow_does_not_repeat_a_message_already_in_the_list(monkeypatch):
+    """A reopened chat shows its unanswered message, then follows the chat."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 3)
+    chat = [_event(5, "Earlier"), _user(6, "Unanswered"), _event(7, "Answer.", message_id="a")]
+    worker, _calls, events = _worker(monkeypatch, send=None, histories=[chat], session_id="chat-9")
+    worker._prompt = None
+    worker.follow_after = 5
+    worker.user_after = 6
+    worker.run()
+
+    assert _rows_of(events) == [("assistant", "Answer.")]
+
+
 def test_an_answer_that_quotes_a_message_ends_a_follow(monkeypatch):
     chat = [_event(5, "Earlier"), _user(6), _quoting(_event(7, "The report is done."))]
     _worker_, _calls, events = _followed(monkeypatch, [chat], after=5)

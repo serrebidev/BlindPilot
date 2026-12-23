@@ -140,6 +140,7 @@ class HistoryTurn:
     prompt: str = ""
     response: str = ""
     sequence: Optional[int] = None
+    asked: int = 0  # muse.ai: the user's newest message in the chat
     message_id: str = ""
     turn_id: str = ""
     attachments: tuple[str, ...] = ()
@@ -1260,9 +1261,9 @@ def _museai_entries(cwd: Optional[str]) -> List[HistoryEntry]:
 def _museai_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     from museai_backend import museai_chat_snapshot
 
-    turns, sequence = museai_chat_snapshot(entry.session_id)
+    turns, sequence, asked = museai_chat_snapshot(entry.session_id)
     return [
-        HistoryTurn(prompt=prompt, response=response, sequence=sequence or None)
+        HistoryTurn(prompt=prompt, response=response, sequence=sequence or None, asked=asked)
         for prompt, response in turns
     ]
 
