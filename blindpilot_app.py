@@ -2846,8 +2846,8 @@ _MESSAGE_ROWS = _SYSTEM_ROWS | {"you", "thinking"}
 _ANSWER_KINDS = {"prose", "heading", "list", "quote", "code"}
 _ROW_VIEWS = (
     ("All", None),
-    ("Conversation", _ANSWER_KINDS | {"you", "peer"}),
-    ("Responses", _ANSWER_KINDS),
+    ("Conversation", _ANSWER_KINDS | {"you", "peer", "decision", "option"}),
+    ("Responses", _ANSWER_KINDS | {"decision", "option"}),
     ("Yours", {"you"}),
     ("Thinking", {"thinking"}),
     ("Tools", {"tool", "result", "step"}),
@@ -8505,6 +8505,9 @@ class SessionPanel(wx.Panel):
         self._response_count = 0
         # Response number of the turn currently streaming in (None between turns).
         self._stream_response: Optional[int] = None
+        # The muse.ai decision (option widget id) whose options are in the
+        # list waiting for a pick, or "" when none is waiting.
+        self._pending_decision = ""
         self._assistant_narrated_this_turn = False
         # A Hermes conversation being read back; its rows bypass the live gate.
         self._replaying = False
@@ -12910,6 +12913,10 @@ class SessionPanel(wx.Panel):
         silent-until-response mode and not added later either, so that
         transcript holds answers without the prompts that led to them.
         """
+        # Sending anything answers or replaces a waiting decision: its
+        # options stop being sendable either way.
+        if getattr(self, "_pending_decision", ""):
+            self._pending_decision = ""
         if not SETTINGS.live_rows:
             return
         n = self._stream_response or self._response_count + 1
@@ -13617,6 +13624,12 @@ class SessionPanel(wx.Panel):
             self._set_status(text.strip())
             self._show_step_row(text.strip())
             return
+        if kind == "decision":
+            # A muse.ai question with options to pick from. It is part of the
+            # conversation, not live colour, so it is shown even with live
+            # activity off: a decision the user cannot see cannot be answered.
+            self._on_decision(text, refresh=refresh)
+            return
         if kind == "tool" and text.strip():
             if not getattr(self, "_replaying", False) or getattr(self, "_replay_done", False):
                 # A replayed history row is an old step, not what this turn did.
@@ -13698,6 +13711,90 @@ class SessionPanel(wx.Panel):
                 self._assistant_narrated_this_turn = True
         if refresh:
             self._refresh_list()
+
+    def _on_decision(self, text: str, *, refresh: bool = True) -> None:
+        """Put a muse.ai decision in the list: a lead row, then one row per
+        option, the options being the rows the user picks from. A decision
+        that already carries its pick (answered on the phone or the web) is
+        shown answered; one answered elsewhere while it waited here is
+        marked when the pick arrives, and stops being sendable."""
+        try:
+            choice = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(choice, dict):
+            return
+        widget_id = str(choice.get("id") or "")
+        options = [
+            option
+            for option in choice.get("options") or []
+            if isinstance(option, str) and option.strip()
+        ]
+        picked = choice.get("selected")
+        picked = picked if isinstance(picked, str) and picked else None
+        if not widget_id or not options:
+            return
+        existing = [row for row in self._rows if row.decision_id == widget_id]
+        if existing:
+            # Already in the list; the only news a decision can still bring
+            # is its pick.
+            if picked:
+                for row in existing:
+                    if row.kind == "option" and row.payload == picked:
+                        row.label = f"Option: {picked} (answered)"
+                if getattr(self, "_pending_decision", "") == widget_id:
+                    self._pending_decision = ""
+                if refresh:
+                    self._refresh_list()
+                self._say(f"That choice was answered: {picked}", "notice")
+            return
+        n = self._begin_stream_response()
+        lead = (
+            "Muse asked you to choose:"
+            if picked
+            else "Muse asks you to choose. Press Enter on an option to send it."
+        )
+        self._rows.append(
+            Row(kind="decision", label=lead, payload=lead, response_number=n, decision_id=widget_id)
+        )
+        for option in options:
+            label = f"Option: {option}"
+            if picked == option:
+                label += " (answered)"
+            self._rows.append(
+                Row(
+                    kind="option",
+                    label=label,
+                    payload=option,
+                    response_number=n,
+                    decision_id=widget_id,
+                )
+            )
+        if not picked:
+            self._pending_decision = widget_id
+            self._say(
+                f"Decision needed. {len(options)} options are in the list after the message. "
+                "Press Enter on one to send it.",
+                "notice",
+            )
+        if refresh:
+            self._refresh_list()
+
+    def _pick_option(self, row: Row) -> None:
+        """Send the option on `row` as the reply to its decision, through the
+        ordinary send path (the picked text is what the web app sends for a
+        tap), and mark the decision answered so it cannot be sent twice."""
+        if not row.decision_id or row.decision_id != getattr(self, "_pending_decision", ""):
+            self._announce("That choice is no longer waiting. It was answered or replaced.")
+            return
+        if self._run_in_progress():
+            self._announce("The current turn is still finishing. The choice is still waiting.")
+            return
+        self._pending_decision = ""
+        row.label = f"Option: {row.payload} (your answer)"
+        self._refresh_list()
+        self.prompt.SetValue(row.payload)
+        self.send_now()
 
     def _stream_answer_rows(self, text: str, n: int, speaker: str) -> None:
         """Add streamed answer text to the list, one finished block at a time.
@@ -14429,6 +14526,11 @@ class SessionPanel(wx.Panel):
         if not (0 <= sel < len(self._displayed)):
             return
         row = self._displayed[sel]
+        if row.kind == "option":
+            # Enter on an option sends it as the decision's answer; it is
+            # not a text to read.
+            self._pick_option(row)
+            return
         title = row.label if row.kind != "header" else f"Response {row.response_number}"
         if len(title) > 120:
             title = title[:117] + "…"

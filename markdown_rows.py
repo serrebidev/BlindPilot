@@ -131,6 +131,7 @@ class Row:
     message_start: bool = False
     list_start: bool = False
     item_start: bool = False
+    decision_id: str = ""  # decision and option rows: the decision they belong to
 
 
 _NOISE = re.compile("[" + "".join(f"{chr(lo)}-{chr(hi)}" for lo, hi in _NOISE_RANGES) + "]")

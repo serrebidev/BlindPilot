@@ -532,3 +532,122 @@ def test_a_message_still_growing_is_relayed_once_at_its_final_text(monkeypatch):
     # never becomes a row; the finished text arrives once, whole.
     assert _said(events) == ["Draft, complete"]
     assert ("complete", "Draft, complete") in events
+
+
+def _decision_event(seq, text, options, selected=None, message_id=None):
+    """An assistant message carrying a decision: an option widget in its
+    payload (the message text holds the placeholder token), with the pick
+    recorded in the widget's state once it has been answered."""
+    event = _event(seq, text, message_id=message_id)
+    widget = {"kind": "option", "widget_id": f"w{seq}", "data": {"options": list(options)}}
+    if selected is not None:
+        widget["state"] = {"data": {"selectedText": selected}}
+    event["payload"]["widgets"] = [widget]
+    return event
+
+
+def _decisions(events):
+    return [json.loads(e[2]) for e in events if e[0] == "activity" and e[1] == "decision"]
+
+
+def test_message_choices_reads_only_option_widgets_with_options():
+    payload = {
+        "widgets": [
+            {"kind": "option", "widget_id": "w1", "data": {"options": ["A", "B"]}},
+            {"kind": "option", "widget_id": "w2", "data": {"options": []}},
+            {"kind": "link", "widget_id": "w3", "data": {"options": ["X"]}},
+            {
+                "kind": "option",
+                "data": {"options": ["C"]},
+                "state": {"data": {"selectedText": "C"}},
+            },
+            "junk",
+        ]
+    }
+    assert museai_worker.message_choices(payload) == [
+        {"id": "w1", "options": ["A", "B"], "selected": None},
+        {"id": "", "options": ["C"], "selected": "C"},
+    ]
+    assert museai_worker.message_choices({}) == []
+
+
+def test_a_decision_is_shown_once_and_again_when_its_pick_arrives(monkeypatch):
+    worker, _calls, events = _worker(monkeypatch, send=None, session_id="chat-9")
+    worker._setup()
+    choice = {"id": "w1", "options": ["Red", "Blue"], "selected": None}
+    worker._relay_choices([choice])
+    worker._relay_choices([choice])
+    worker._relay_choices([{**choice, "selected": "Red"}])
+    worker._relay_choices([{**choice, "selected": "Red"}])
+    assert _decisions(events) == [
+        {"id": "w1", "options": ["Red", "Blue"], "selected": None},
+        {"id": "w1", "options": ["Red", "Blue"], "selected": "Red"},
+    ]
+
+
+def test_a_decision_on_the_reply_is_shown_after_the_answer(monkeypatch):
+    old = [_event(5, "An answer from an earlier turn")]
+    final = _decision_event(
+        9, "Which colour? [[hatch_widget:widget-9]]", ["Red", "Blue"], message_id="final"
+    )
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(
+            0,
+            json.dumps(
+                {
+                    "sent": True,
+                    "reply": {
+                        "text": "Which colour? [[hatch_widget:widget-9]]",
+                        "message_id": "final",
+                    },
+                }
+            ),
+            "",
+        ),
+        histories=[old, old + [final]],
+        session_id="chat-9",
+    )
+    worker.run()
+
+    # The placeholder token is not part of the answer, and the choices ride
+    # after the answer as a decision, still unanswered.
+    assert _said(events) == ["Which colour?"]
+    assert _decisions(events) == [{"id": "w9", "options": ["Red", "Blue"], "selected": None}]
+    answer_at = events.index(("activity", "assistant", "Which colour?"))
+    decision_at = next(i for i, e in enumerate(events) if e[0] == "activity" and e[1] == "decision")
+    assert decision_at > answer_at
+    assert ("complete", "Which colour?") in events
+
+
+def test_a_waiting_decision_is_shown_when_the_chat_is_reopened(monkeypatch):
+    old = [_event(5, "An answer from an earlier turn")]
+    asked = _decision_event(6, "[[hatch_widget:widget-6]]", ["Yes", "No"])
+    worker, calls, events = _worker(
+        monkeypatch, send=None, histories=[old + [asked]], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.run()
+
+    # Nothing is sent and nothing is relayed as text: the message is only
+    # its placeholder. The decision is the whole point of opening the chat,
+    # and the turn ends with it — the agent is waiting on the user.
+    assert not [c for c in calls if c[0] == "send"]
+    assert _said(events) == []
+    assert _decisions(events) == [{"id": "w6", "options": ["Yes", "No"], "selected": None}]
+    assert ("complete", "") in events
+    assert not [e for e in events if e[0] == "failed"]
+
+
+def test_a_decision_arriving_while_following_ends_the_turn(monkeypatch):
+    old = [_event(5, "An answer from an earlier turn")]
+    asked = _decision_event(7, "Pick a size. [[hatch_widget:widget-7]]", ["Small", "Large"])
+    worker, _calls, events = _worker(
+        monkeypatch, send=None, histories=[old, old + [asked]], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.run()
+
+    assert _said(events) == ["Pick a size."]
+    assert _decisions(events) == [{"id": "w7", "options": ["Small", "Large"], "selected": None}]
+    assert ("complete", "Pick a size.") in events
