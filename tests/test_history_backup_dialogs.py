@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -116,3 +118,20 @@ def test_kept_copies_are_listed_and_deleted(drive, tmp_path, monkeypatch):
     run(history_dialogs.show_kept_dialog, delete)
     assert spoken == ["Deleted 1 kept copies."]
     assert source.exists()
+
+
+@pytest.mark.parametrize("show", ["show_backup_dialog", "show_import_dialog", "show_kept_dialog"])
+def test_close_ends_the_modal_loop(drive, monkeypatch, show):
+    """Destroying a modal window instead left macOS modal: Quit stayed greyed out."""
+    run, _spoken = drive
+    ended: list[int] = []
+    monkeypatch.setattr(wx.Dialog, "EndModal", lambda _self, code: ended.append(code))
+    run(getattr(history_dialogs, show), lambda dialog: _press(dialog.FindWindow(wx.ID_CANCEL)))
+    assert ended == [wx.ID_CLOSE]
+
+
+def test_no_modal_window_is_left_to_destroy_itself():
+    root = Path(history_dialogs.__file__).parent
+    sources = [*root.glob("*.py"), *(root / "accessible_ai").rglob("*.py")]
+    unowned = re.compile(r"\w+Dialog\([^()]*\)\.ShowModal\(\)")
+    assert [p.name for p in sources if unowned.search(p.read_text(encoding="utf-8"))] == []

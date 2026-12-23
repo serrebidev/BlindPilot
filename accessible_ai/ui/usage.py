@@ -65,6 +65,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
         def _close(self, _event) -> None:
             self._cancel.set()
             self._tasks.close()
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    UsageDialog().ShowModal()
+    with UsageDialog() as dialog:
+        dialog.ShowModal()

@@ -282,9 +282,10 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
                 speak("Open the config folder from your file manager.")
 
         def _close(self, _event) -> None:
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    ToolsDialog().ShowModal()
+    with ToolsDialog() as dialog:
+        dialog.ShowModal()
 
 
 def open_session_rows(frame) -> list[tuple[str, str, bool]]:

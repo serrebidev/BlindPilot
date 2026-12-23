@@ -203,9 +203,10 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
         def _close(self, _event) -> None:
             self._cancel.set()
             self._tasks.close()
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    BackupDialog().ShowModal()
+    with BackupDialog() as dialog:
+        dialog.ShowModal()
 
 
 def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
@@ -416,9 +417,10 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
 
         def _close(self, _event) -> None:
             self._tasks.close()
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    ImportDialog().ShowModal()
+    with ImportDialog() as dialog:
+        dialog.ShowModal()
 
 
 def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
@@ -525,6 +527,7 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
 
         def _close(self, _event) -> None:
             self._tasks.close()
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    KeptDialog().ShowModal()
+    with KeptDialog() as dialog:
+        dialog.ShowModal()

@@ -126,9 +126,10 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             _save({"sound_pack": result.folder.name})
 
         def _close(self, _event) -> None:
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    PackDialog().ShowModal()
+    with PackDialog() as dialog:
+        dialog.ShowModal()
 
 
 def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> None:
@@ -200,12 +201,13 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 earcons.set_override(cue, value or None)
             ok = _save({"sound_overrides": saved})
             speak("Custom cue sounds saved." if ok else "Custom cue sounds (not saved).")
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
         def _close(self, _event) -> None:
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    CuesDialog().ShowModal()
+    with CuesDialog() as dialog:
+        dialog.ShowModal()
 
 
 def show_speech_dialog(
@@ -321,9 +323,10 @@ def show_speech_dialog(
                 overrides[self._session_id] = ("inherit", "on", "off")[self.override.GetSelection()]
                 _save({"speech_overrides": overrides})
             speak("System speech settings saved." if saved else "System speech (not saved).")
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
         def _close(self, _event) -> None:
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    SpeechDialog().ShowModal()
+    with SpeechDialog() as dialog:
+        dialog.ShowModal()

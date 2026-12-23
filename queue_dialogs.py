@@ -92,6 +92,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             self._refresh()
 
         def _close(self, _event) -> None:
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    QueueDialog().ShowModal()
+    with QueueDialog() as dialog:
+        dialog.ShowModal()

@@ -6,6 +6,8 @@ You can now call Muse. Press Ctrl+Shift+G in any tab, or choose Projects, Call M
 - Use headphones. Muse's own voice is kept out of your microphone, but your screen reader's is not.
 - Voice Input is off during a call. Closing BlindPilot hangs up.
 
+Fixed on the Mac: after you closed the backup window, Command+Q and Quit did nothing. The same happened after eight other windows, such as Import Conversation, Kept Transcripts and Usage.
+
 # BlindPilot 0.78.18
 
 When Muse asks you to choose and you type an answer instead of picking an option, the question and its options no longer stay at the bottom of the message list. They stay with the message that asked, which now says "You answered in your own words." This also works when you answered in the muse.ai app, and when you reopen the chat. Only a question that is still waiting for you sits at the bottom.
