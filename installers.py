@@ -942,6 +942,11 @@ def _update_muse(binary: str, log: Callable[[str], None]) -> bool:
 
 
 def _update_museai(binary: str, log: Callable[[str], None]) -> bool:
+    import museai_call
+
+    if museai_call.engine_running():
+        log("muse-cli is on a call to Muse. Update it after the call.")
+        return False
     return install_museai(log, upgrade=True) is not None
 
 

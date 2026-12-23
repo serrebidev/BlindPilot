@@ -30,7 +30,9 @@ import json
 import platform
 import re
 import shutil
+import subprocess
 import sys
+import tomllib
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -38,6 +40,7 @@ from urllib.parse import urlsplit
 
 import agent_backends
 from agent_backends import BACKEND_MUSEAI
+from process_utils import no_window_kwargs
 
 
 def museai_config_path() -> Path:
@@ -659,6 +662,28 @@ def find_uv() -> Optional[str]:
     name = "uv.exe" if platform.system() == "Windows" else "uv"
     candidate = Path.home() / ".local" / "bin" / name
     return str(candidate) if candidate.is_file() else None
+
+
+def museai_lacks_voice(uv: str) -> bool:
+    """Whether muse-cli is a plain uv tool, installed without its voice extra.
+
+    A tool installed with a version limit, from git or from a folder is the
+    user's own choice, and is left alone.
+    """
+    try:
+        listed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [uv, "tool", "dir"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            **no_window_kwargs(),
+        )
+        receipt = Path(listed.stdout.strip()) / "muse-cli" / "uv-receipt.toml"
+        tool = tomllib.loads(receipt.read_text(encoding="utf-8")).get("tool", {})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return tool.get("requirements") == [{"name": "muse-cli"}]
 
 
 def _usable_python(candidate: Optional[str]) -> Optional[str]:

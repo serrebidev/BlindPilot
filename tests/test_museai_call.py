@@ -9,7 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
+import museai_backend
 import museai_call
+
+_LACKS_VOICE = museai_backend.museai_lacks_voice
 
 ENGINE = """
 import json, sys
@@ -23,6 +26,11 @@ for line in sys.stdin:
     if method == "voice_call_stop":
         say(state="ended", reason="hung up")
 """
+
+
+@pytest.fixture(autouse=True)
+def _no_install(monkeypatch):
+    monkeypatch.setattr(museai_call.museai_backend, "museai_lacks_voice", lambda _uv: False)
 
 
 @pytest.fixture
@@ -200,3 +208,90 @@ def test_the_engine_starts_only_when_a_call_asks_for_it(monkeypatch):
     cli.cmd_watch(None)
     assert ran == ["watch", "kept 0", "8 replaces 0", []]
     assert sys.stdin == 9
+
+
+@pytest.mark.parametrize(
+    "requirements,lacks",
+    [
+        ('[{ name = "muse-cli" }]', True),
+        ('[{ name = "muse-cli", extras = ["voice"] }]', False),
+        ('[{ name = "muse-cli", specifier = "<0.4" }]', False),
+        ('[{ name = "muse-cli", git = "https://example.com/m" }]', False),
+    ],
+)
+def test_only_a_plain_uv_install_gets_voice_support(monkeypatch, tmp_path, requirements, lacks):
+    (tmp_path / "muse-cli").mkdir()
+    (tmp_path / "muse-cli" / "uv-receipt.toml").write_text(
+        f"[tool]\nrequirements = {requirements}\n"
+    )
+    monkeypatch.setattr(
+        museai_backend.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=f"{tmp_path}\n")
+    )
+    assert _LACKS_VOICE("uv") is lacks
+
+
+def test_voice_support_is_installed_through_uv_before_the_call(engine, monkeypatch):
+    engine()
+    start = museai_call.owned_popen
+    installs = []
+
+    def popen(argv, **kwargs):
+        if argv[1:] == ["tool", "install", "muse-cli[voice]"]:
+            installs.append(argv[0])
+            return subprocess.Popen([sys.executable, "-c", ""], **kwargs)
+        return start(argv, **kwargs)
+
+    monkeypatch.setattr(museai_call, "owned_popen", popen)
+    monkeypatch.setattr(museai_call.museai_backend, "find_uv", lambda: "uv")
+    monkeypatch.setattr(museai_call.museai_backend, "museai_lacks_voice", lambda _uv: True)
+    call, said, active = _call()
+    assert active.wait(20)
+    call.hang_up()
+    _finish(call)
+    assert installs == ["uv"]
+    assert said == ["installing", "connecting", "active", "Call ended."]
+
+
+def test_muse_cli_is_not_updated_during_a_call(engine, monkeypatch):
+    import installers
+
+    updates, log = [], []
+    monkeypatch.setattr(installers, "install_museai", lambda *_a, **_k: updates.append(1) or "x")
+    engine()
+    call, _said, active = _call()
+    assert active.wait(20)
+    assert not installers._update_museai("muse-cli", log.append)
+    assert not updates and "after the call" in log[0]
+    call.hang_up()
+    _finish(call)
+    assert installers._update_museai("muse-cli", log.append)
+
+
+def test_the_window_has_the_item_and_its_key_and_hangs_up_on_close(wx_app, monkeypatch, tmp_path):
+    import blindpilot_app as app
+
+    saved: dict[str, object] = {"setup_complete": True, "app_mode": "agent"}
+    monkeypatch.setattr(app, "_load_config", lambda: dict(saved))
+    monkeypatch.setattr(app, "_save_config", lambda cfg: saved.update(cfg) or True)
+    monkeypatch.setattr(app, "announce", lambda *_a, **_k: None)
+    hung_up = []
+    monkeypatch.setattr(museai_call.MuseCall, "start", lambda self: self.thread.start())
+    monkeypatch.setattr(museai_call.MuseCall, "_run", lambda self: None)
+    monkeypatch.setattr(
+        museai_call.MuseCall, "hang_up", lambda self, closing=False: hung_up.append(closing)
+    )
+    frame = app.MainFrame(initial_cwd=str(tmp_path))
+    try:
+        item = frame._muse_call_item
+        assert item.GetItemLabelText() == "Call Muse"
+        key = item.GetAccel()
+        assert (key.GetFlags(), key.GetKeyCode()) == (
+            app.wx.ACCEL_CTRL | app.wx.ACCEL_SHIFT,
+            ord("G"),
+        )
+        museai_call.toggle(frame)
+        assert item.GetItemLabelText() == "Hang Up Muse"
+        assert museai_call.shutdown(frame) is not None
+        assert hung_up == [True]
+    finally:
+        frame.Destroy()

@@ -12,18 +12,28 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from typing import Callable, Optional
 
 import wx
 
 import agent_backends
+import museai_backend
 from owned_process import owned_popen
 from process_utils import end_process_group, no_window_kwargs, own_group_kwargs
 
 _ATTEMPT = "blindpilot"
 # The engine allows itself about 15 seconds to close the audio and hang up.
 _HANG_UP_SECONDS = 25.0
+_INSTALL_SECONDS = 600.0
 SHORTCUT = "Ctrl+Shift+G"
+_calls = 0
+_calls_lock = threading.Lock()
+
+
+def engine_running() -> bool:
+    """Whether muse-cli is on a call; an update then would break it."""
+    return _calls > 0
 
 
 class MuseCall:
@@ -80,16 +90,25 @@ class MuseCall:
             pass
 
     def _run(self) -> None:
+        global _calls
+        with _calls_lock:
+            _calls += 1
         try:
             message = self._talk()
         except Exception as error:  # the engine could not be started or read
             message = f"Call failed. {error}"
+        finally:
+            with _calls_lock:
+                _calls -= 1
         self._post(self._on_state, "ended", message)
 
     def _talk(self) -> str:
         binary = agent_backends.find_backend_cli(agent_backends.BACKEND_MUSEAI)
         if not binary:
             return "Call failed. muse.ai is not installed. Choose Model, Manage Backends."
+        self._install_voice()
+        if self.hanging_up:
+            return "Call ended."
         env = agent_backends.subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         env["BLINDPILOT_MUSEAI_CALL"] = "1"
@@ -128,6 +147,32 @@ class MuseCall:
             end_process_group(proc)
             if proc.stdout is not None:
                 proc.stdout.close()
+
+    def _install_voice(self) -> None:
+        """Make voice support part of the uv tool, so its updates keep it.
+
+        The engine adds a missing extra by itself, but behind uv's back: every
+        `uv tool upgrade` took it out again. Only a plain install is changed;
+        if this fails, the engine still tries and says what is wrong.
+        """
+        uv = museai_backend.find_uv()
+        if not uv or not museai_backend.museai_lacks_voice(uv):
+            return
+        self._post(self._on_state, "installing", "")
+        proc = owned_popen(  # noqa: S603 - fixed argv, no shell
+            [uv, "tool", "install", "muse-cli[voice]"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **own_group_kwargs(),
+            **no_window_kwargs(),
+        )
+        deadline = time.monotonic() + _INSTALL_SECONDS
+        try:
+            while proc.poll() is None and not self.hanging_up and time.monotonic() < deadline:
+                time.sleep(0.1)
+        finally:
+            end_process_group(proc)
 
     def _heard(self, line: str) -> str:
         """The closing words once ``line`` ends the call, else ""."""
