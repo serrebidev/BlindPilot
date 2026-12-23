@@ -442,3 +442,135 @@ def test_a_stop_inside_a_token_at_the_buffer_edge_waits_for_the_next_delta():
     assert [text for kind, text in rows if kind == "assistant"] == ["v0.22.6, done."], (
         f"the token was torn across fragments: {rows}"
     )
+
+
+class _Gateway(_ScriptedTransport):
+    """Answers each request by method; events queued for a method go out around its reply."""
+
+    def __init__(self, waiting: list[dict], results: dict, before: dict, after: dict) -> None:
+        super().__init__(waiting)
+        self._results, self._before, self._after = results, before, after
+
+    def send(self, message: dict) -> bool:
+        if self._closed:
+            return False
+        self.sent.append(message)
+        method = str(message.get("method"))
+        self._frames += self._before.get(method, [])
+        self._frames.append({"id": message.get("id"), "result": self._results.get(method, {})})
+        self._frames += self._after.get(method, [])
+        return True
+
+    def connected(self) -> bool:
+        return not self._closed
+
+
+def _says(text: str, status: str = "complete") -> list[dict]:
+    return [
+        _event("message.start", {}),
+        _event("message.delta", {"text": f"{text} "}),
+        _event("message.complete", {"status": status, "text": text}),
+    ]
+
+
+def _send_through(gateway: _Gateway, session: str | None = None, **options):
+    """One message on a held connection, or on a new one when a session is reopened."""
+    seen: dict[str, list] = {"rows": [], "complete": [], "failed": [], "session": []}
+    worker = HermesWorker(
+        "my question",
+        session,
+        ".",
+        "default",
+        **options,
+        **_callbacks(
+            on_activity=lambda kind, text: seen["rows"].append((kind, text)),
+            on_complete=seen["complete"].append,
+            on_failed=seen["failed"].append,
+            on_session=seen["session"].append,
+        ),
+    )
+    if session is None:
+        worker._held = hermes_worker.HeldConnection()
+        worker._held.keep(gateway, "live-1")
+    else:
+        worker._open_transport = lambda: setattr(worker, "_transport", gateway) or True
+    _drive(worker)
+    return seen, [frame.get("method") for frame in gateway.sent]
+
+
+def test_background_work_that_reported_between_messages_is_not_the_next_answer():
+    """Hermes takes a turn of its own when a background process ends. Its
+    ending waited on the held connection and ended the next message's turn."""
+    gateway = _Gateway(
+        _says("the build finished"),
+        {"prompt.submit": {"status": "streaming"}},
+        {},
+        {"prompt.submit": _says("your answer")},
+    )
+
+    seen, methods = _send_through(gateway)
+
+    assert "prompt.submit" in methods
+    assert (seen["complete"], seen["failed"]) == (["your answer"], [])
+    assert ("result", "Hermes, about earlier work: the build finished") in seen["rows"]
+    assert not any(kind == "assistant" and "build" in text for kind, text in seen["rows"])
+
+
+def test_a_message_queued_behind_another_turn_waits_for_its_own_answer():
+    ended = _says("stopped halfway", "interrupted")
+    for before, after in ((ended, []), ([], ended)):
+        gateway = _Gateway(
+            [],
+            {"prompt.submit": {"status": "queued"}},
+            {"prompt.submit": before},
+            {"prompt.submit": after + _says("your answer")},
+        )
+        seen, _methods = _send_through(gateway)
+        assert (seen["complete"], seen["failed"]) == (["your answer"], [])
+
+
+def test_a_message_steered_into_a_running_turn_is_answered_by_it():
+    gateway = _Gateway(
+        [_event("message.start", {})],
+        {"prompt.submit": {"status": "redirected"}},
+        {},
+        {"prompt.submit": [_event("message.complete", {"text": "both answered"})]},
+    )
+    seen, _methods = _send_through(gateway)
+    assert seen["complete"] == ["both answered"]
+
+
+def test_a_reopened_conversation_keeps_its_durable_id_and_takes_the_picked_model():
+    """session.resume has no stored_session_id. Its per-process session_id was
+    kept instead, and reopening by that later failed with "session not found"."""
+    gateway = _Gateway(
+        [_event("gateway.ready", {})],
+        {
+            "session.resume": {"session_id": "11e5ff25", "session_key": "20261119_153919_700d00"},
+            "prompt.submit": {"status": "streaming"},
+        },
+        {},
+        {"prompt.submit": _says("your answer")},
+    )
+    seen, methods = _send_through(gateway, "20261119_153919_700d00", model="nous · hermes-5")
+    assert seen["session"] == ["20261119_153919_700d00"]
+    assert seen["complete"] == ["your answer"]
+    assert methods.index("slash.exec") < methods.index("prompt.submit")
+
+
+def test_a_gateway_that_dies_after_ready_ends_the_list_at_once(monkeypatch):
+    """It was waited on for a minute, then reported as "no conversations"."""
+    import hermes_backend
+
+    gone = _ScriptedTransport([_event("gateway.ready", {})])
+    gone.start = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(hermes_backend, "hermes_installed", lambda: True)
+    monkeypatch.setattr(hermes_backend, "local_transport", lambda _cwd: gone)
+    monkeypatch.setattr(hermes_worker, "hermes_installed", lambda: True)
+    monkeypatch.setattr(hermes_worker, "local_transport", lambda _cwd: gone)
+
+    assert hermes_backend.hermes_session_catalog(".") == (
+        [],
+        set(),
+        "the connection to Hermes was lost",
+    )

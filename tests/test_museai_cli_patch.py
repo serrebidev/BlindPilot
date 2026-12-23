@@ -53,7 +53,7 @@ def test_current_web_schedule_run_route_is_available_to_upstream_cli(monkeypatch
     from museai_cli_patch import sitecustomize
 
     gateway = SimpleNamespace(ROUTES={}, Gateway=type("Gateway", (), {}))
-    cli = SimpleNamespace(cmd_watch=None)
+    cli = SimpleNamespace(cmd_watch=None, cmd_send=None)
     monkeypatch.setattr(sitecustomize, "version", lambda _name: "0.3.2")
     monkeypatch.setitem(sys.modules, "muse_cli", SimpleNamespace(gateway=gateway, cli=cli))
     sitecustomize.install()
@@ -91,7 +91,9 @@ def test_watch_streams_a_chats_live_status_the_way_the_web_client_subscribes(mon
         close=lambda: opened.append("closed"),
     )
     plain = []
-    cli = SimpleNamespace(cmd_watch=plain.append, connect=lambda _cfg: gw, load_config=dict)
+    cli = SimpleNamespace(
+        cmd_watch=plain.append, cmd_send=None, connect=lambda _cfg: gw, load_config=dict
+    )
     gateway = SimpleNamespace(ROUTES={}, Gateway=type("Gateway", (), {}))
     monkeypatch.setattr(sitecustomize, "version", lambda _name: "0.3.2")
     monkeypatch.setitem(sys.modules, "muse_cli", SimpleNamespace(gateway=gateway, cli=cli))
@@ -112,3 +114,19 @@ def test_watch_streams_a_chats_live_status_the_way_the_web_client_subscribes(mon
         '{"event":"agent.status"}',
         '{"event":"task.status"}',
     ]
+
+
+def test_a_long_message_is_read_from_standard_input(monkeypatch):
+    import io
+    import sys
+    from museai_cli_patch import sitecustomize
+
+    sent = []
+    cli = SimpleNamespace(cmd_watch=None, cmd_send=lambda args: sent.append(args.text))
+    monkeypatch.setitem(sys.modules, "muse_cli", SimpleNamespace(cli=cli))
+    sitecustomize._long_send()
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO("Café".encode())))
+    cli.cmd_send(SimpleNamespace(text="short"))
+    monkeypatch.setenv("BLINDPILOT_MUSEAI_STDIN", "1")
+    cli.cmd_send(SimpleNamespace(text="placeholder"))
+    assert sent == ["short", "Café"]

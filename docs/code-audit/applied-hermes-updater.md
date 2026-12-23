@@ -16,7 +16,7 @@ the backend, the updater and the report.
 2. `_await_response` honours the turn-over return from `_handle_event`. The
    new `_await_frame` sets `_ended` and returns; `_call`, `_wait_for_ready`
    and the slash path check `_ended` before reporting a failure. Test:
-   `test_hermes_backend.py::test_a_turn_that_ends_before_the_reply_reports_one_terminal_callback`.
+   `test_hermes_backend.py::test_an_error_before_the_reply_reports_one_terminal_callback`.
 3. Held connection dropped after an abnormal end. `_clean_end` is set only by
    a completed `_turn_complete`, a slash command, compaction and replay
    success; `run()` requires it before handing the connection on. Tests:

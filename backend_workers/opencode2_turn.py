@@ -431,9 +431,9 @@ class Opencode2Turn:
             return
         action = str(body.get("action") or "")
         mode = self._permission_mode
-        if mode == "bypassPermissions":
-            reply = "always"
-        elif mode == "auto":
+        if mode in ("bypassPermissions", "auto"):
+            # Never "always": opencode 2 saves that for the whole project, and
+            # it would go on allowing in the stricter modes and in opencode itself.
             reply = "once"
         elif mode == "acceptEdits" and action in ("edit", "write", "patch"):
             reply = "once"

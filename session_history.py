@@ -778,11 +778,6 @@ _COPILOT = _JsonlFormat(
 # person scrolls through, and it keeps a runaway session from freezing the GUI.
 _HERMES_MAX_ROWS = 4000
 
-# Hermes writes its own bookkeeping into the transcript alongside the
-# conversation. Only "user" and "assistant" rows are ever turned into turns
-# below, so tool traffic is already excluded by that; these are the roles worth
-# skipping before the work of decoding a row happens at all.
-_HERMES_SKIP_ROLES = ("system", "session_meta", "tool")
 # Rows Hermes marks as not for replay.
 _HERMES_HIDDEN_KIND = "hidden"
 
@@ -871,31 +866,101 @@ def _hermes_connect(path: Path):
         return None
 
 
+# The conversations Hermes itself would list: not hidden ones, and not the
+# sessions of subagents, one-shot runs and other machinery. An untitled one
+# brings its first prompt along to be named by.
+_HERMES_LIST_SQL = """
+SELECT id, title, cwd, started_at, last_activity_at, message_count,
+       CASE WHEN COALESCE(title, '') = '' THEN (
+           SELECT content FROM messages
+           WHERE session_id = sessions.id AND role = 'user' AND COALESCE(display_kind, '') = ''
+           ORDER BY id LIMIT 1
+       ) END AS first_prompt
+FROM sessions
+WHERE COALESCE(archived, 0) = 0 AND COALESCE(message_count, 0) > 0
+  AND COALESCE(hidden, 0) = 0
+  AND COALESCE(source, '') NOT IN ('subagent', 'oneshot', 'kanban', 'tool')
+ORDER BY COALESCE(last_activity_at, started_at) DESC
+"""
+# The same for a store from before those columns existed.
+_HERMES_LIST_SQL_OLD = """
+SELECT id, title, cwd, started_at, last_activity_at, message_count
+FROM sessions
+WHERE COALESCE(archived, 0) = 0 AND COALESCE(message_count, 0) > 0
+ORDER BY COALESCE(last_activity_at, started_at) DESC
+"""
+
+# What Hermes shows of a conversation, newest first: live rows and the ones a
+# compaction archived, but not rewound ones. A compaction writes the rows it
+# keeps a second time under the same display_order, so the first row of each
+# is the one to show.
+_HERMES_TURNS_SQL = """
+SELECT role, content, display_kind, COALESCE(display_order, id) AS slot
+FROM messages
+WHERE session_id = ? AND role IN ('user', 'assistant')
+  AND (active = 1 OR compacted = 1) AND COALESCE(_compressed_summary, 0) = 0
+ORDER BY slot DESC, active DESC, id DESC
+LIMIT ?
+"""
+_HERMES_TURNS_SQL_OLD = """
+SELECT role, content, display_kind, id AS slot
+FROM messages
+WHERE session_id = ? AND role IN ('user', 'assistant')
+ORDER BY id DESC
+LIMIT ?
+"""
+
+# How Hermes stores a message made of parts, such as text with a picture.
+_HERMES_PARTS_PREFIX = "\x00json:"
+# User rows a person did write; every other display kind on a user row is
+# Hermes talking to its model (a model switch, a finished background process).
+_HERMES_PERSON_KINDS = ("", "steer", "skill_invocation", "content_refused")
+_HERMES_STEER = re.compile(
+    r"\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*(.*?)\s*\[/OUT-OF-BAND USER MESSAGE\]", re.DOTALL
+)
+
+
+def _hermes_text(content: object) -> str:
+    """The words of one stored Hermes message."""
+    text = str(content or "")
+    if text.startswith(_HERMES_PARTS_PREFIX):
+        try:
+            parts = json.loads(text[len(_HERMES_PARTS_PREFIX) :])
+        except ValueError:
+            return ""
+        if isinstance(parts, str):
+            return parts.strip()
+        text = "\n\n".join(
+            str(part.get("text") or "")
+            for part in (parts if isinstance(parts, list) else [parts])
+            if isinstance(part, dict)
+        )
+    return text.strip()
+
+
 def _hermes_entries(cwd: Optional[str]) -> List[HistoryEntry]:
     path = _hermes_db_path()
     modified = _mtime(path) if path.is_file() else 0.0
     # Hermes titles its own conversations, so unlike the other backends there is
     # no transcript to scan for a first message. Sessions with no messages are
     # skipped: they are starts that never went anywhere.
-    rows = _hermes_query(
-        """
-        SELECT id, title, cwd, started_at, last_activity_at, message_count
-        FROM sessions
-        WHERE COALESCE(archived, 0) = 0 AND COALESCE(message_count, 0) > 0
-        ORDER BY COALESCE(last_activity_at, started_at) DESC
-        LIMIT 500
-        """
-    )
+    rows = _hermes_query(_HERMES_LIST_SQL) or _hermes_query(_HERMES_LIST_SQL_OLD)
     entries: List[HistoryEntry] = []
 
     for row in rows:
+        # Counted here, not in the query: a limit there would count the
+        # conversations of every other folder too.
+        if len(entries) >= _MAX_HISTORY_ENTRIES:
+            break
         session_id = str(row.get("id") or "")
         if not session_id:
             continue
         session_cwd = str(row.get("cwd") or "")
         if cwd and not _same_dir_across_wsl(session_cwd, cwd):
             continue
-        title = make_title(clean_user_text(str(row.get("title") or "")))
+        title = make_title(
+            clean_user_text(str(row.get("title") or "") or _hermes_text(row.get("first_prompt")))
+        )
         if not title:
             title = session_id
         # Prefer the session's own last-activity time over the file's mtime:
@@ -928,25 +993,22 @@ def _hermes_turns_for(session_id: str) -> List[HistoryTurn]:
     Which store is consulted is decided by :func:`_hermes_query`, so this does
     not need to know whether Hermes runs here or in WSL.
     """
-    rows = _hermes_query(
-        """
-        SELECT role, content, display_kind
-        FROM messages
-        WHERE session_id = ?
-        ORDER BY id
-        LIMIT ?
-        """,
-        (session_id, _HERMES_MAX_ROWS),
-    )
+    params = (session_id, _HERMES_MAX_ROWS)
+    rows = _hermes_query(_HERMES_TURNS_SQL, params) or _hermes_query(_HERMES_TURNS_SQL_OLD, params)
+    shown = {row.get("slot"): row for row in reversed(rows)}
 
     turns: List[HistoryTurn] = []
-    for row in rows:
+    for row in shown.values():
         role = str(row.get("role") or "")
-        if role in _HERMES_SKIP_ROLES:
+        kind = str(row.get("display_kind") or "")
+        if kind == _HERMES_HIDDEN_KIND:
             continue
-        if str(row.get("display_kind") or "") == _HERMES_HIDDEN_KIND:
+        if role == "user" and kind not in _HERMES_PERSON_KINDS:
             continue
-        text = str(row.get("content") or "").strip()
+        text = _hermes_text(row.get("content"))
+        steered = _HERMES_STEER.search(text) if kind == "steer" else None
+        if steered:
+            text = steered.group(1)
         if not text:
             # A turn that only called tools has no text of its own; the tool
             # rows themselves are Hermes' bookkeeping, not the conversation.
@@ -1506,7 +1568,7 @@ def _opencode_connect() -> Optional["sqlite3.Connection"]:
     if not path.is_file():
         return None
     try:
-        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+        connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True, timeout=5)
     except sqlite3.Error:
         return None
     return connection
@@ -1696,7 +1758,8 @@ def _opencode2_turns(connection: "sqlite3.Connection", session_id: str) -> List[
 
     A person's message is a ``user`` row whose ``text`` is the whole message
     (attached files listed by ``name``); an answer is an ``assistant`` row
-    whose words are its ``text`` parts. Everything else -- reasoning, tools,
+    whose words are the ``text`` parts in its own ``content`` list, or in
+    ``session_part`` for a version that kept them there. Everything else -- reasoning, tools,
     compaction summaries, idle markers -- is working, not conversation.
     """
     turns: List[HistoryTurn] = []
@@ -1718,17 +1781,25 @@ def _opencode2_turns(connection: "sqlite3.Connection", session_id: str) -> List[
         "AND type IN ('user', 'assistant') ORDER BY seq",
         (session_id,),
     ):
-        if kind == "assistant":
-            for text in answers.get(str(message_id), []):
-                if not turns:
-                    turns.append(HistoryTurn())
-                turns[-1].response = _append(turns[-1].response, text)
-            continue
         try:
             record = json.loads(data)
         except ValueError:
-            continue
+            record = None
         if not isinstance(record, dict):
+            record = {}
+        if kind == "assistant":
+            content = record.get("content")
+            texts = [
+                str(part.get("text") or "").strip()
+                for part in (content if isinstance(content, list) else [])
+                if isinstance(part, dict) and part.get("type") == "text"
+            ]
+            for text in texts if any(texts) else answers.get(str(message_id), []):
+                if not text:
+                    continue
+                if not turns:
+                    turns.append(HistoryTurn())
+                turns[-1].response = _append(turns[-1].response, text)
             continue
         files = [
             str(item.get("name") or "").strip()

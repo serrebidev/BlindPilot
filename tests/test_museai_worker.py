@@ -129,7 +129,7 @@ def test_a_new_conversation_opens_a_side_chat_and_reports_the_reply(monkeypatch)
     worker.run()
 
     sends = [c for c in calls if c[0] == "send"]
-    assert calls[0][:2] == ["session-start", "--title"]
+    assert calls[0] == ["session-start", "--title=Check the weather in Vancouver"]
     assert sends[0][:3] == ["send", "--thread", "chat-1"]
     # Never --wait 0: muse-cli drops a message it does not wait for.
     assert int(sends[0][sends[0].index("--wait") + 1]) > 0
@@ -730,3 +730,184 @@ def test_a_follow_ends_when_the_stream_relayed_the_answer(monkeypatch):
     assert ("complete", "## Done\n\nReleased v1.2.") in events
     history = [c for c in calls if c[0] == "history"]
     assert len(history) == 2
+
+
+def _user(seq, text="Hi"):
+    return {"event_name": "message.user", "seq": seq, "payload": {"seq": seq, "content": text}}
+
+
+def _quoting(event):
+    event["payload"]["reply_to_message_id"] = "some-other-message"
+    return event
+
+
+def _commentary(event):
+    event["payload"]["metadata"] = {"message_kind": "commentary"}
+    return event
+
+
+def _followed(monkeypatch, histories, after=None):
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 3)
+    worker, calls, events = _worker(
+        monkeypatch, send=None, histories=histories, session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.follow_after = after
+    worker.run()
+    return worker, calls, events
+
+
+def test_an_answer_that_quotes_a_message_ends_a_follow(monkeypatch):
+    chat = [_event(5, "Earlier"), _user(6), _quoting(_event(7, "The report is done."))]
+    _worker_, _calls, events = _followed(monkeypatch, [chat], after=5)
+    assert ("complete", "The report is done.") in events
+
+
+def test_an_old_question_the_user_wrote_past_does_not_hide_new_messages(monkeypatch):
+    asked = _decision_event(5, "[[hatch_widget:widget-5]]", ["Yes", "No"])
+    chat = [asked, _user(6), _event(7, "Sure."), _quoting(_event(8, "All finished."))]
+    worker, _calls, events = _followed(monkeypatch, [chat], after=7)
+    assert _said(events) == ["All finished."]
+    assert _decisions(events) == []
+    assert worker.last_seq == 8
+
+
+def test_commentary_is_shown_but_is_not_the_answer(monkeypatch):
+    """muse-cli returns the first thing the agent says, which is often what it
+    is about to do."""
+    first = _commentary(_event(7, "Let me look.", message_id="c"))
+    asked = [_event(5, "Earlier"), _user(6), first]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(
+            0,
+            json.dumps({"sent": True, "reply": {"text": "Let me look.", "message_id": "c"}}),
+            "",
+        ),
+        histories=[[_event(5, "Earlier")], asked, asked, [*asked, _event(8, "It is 12 degrees.")]],
+        session_id="chat-9",
+    )
+    worker.run()
+    assert _said(events) == ["Let me look.", "It is 12 degrees."]
+    assert [e for e in events if e[0] == "complete"] == [("complete", "It is 12 degrees.")]
+
+
+def test_commentary_with_nothing_after_it_ends_when_the_agent_is_idle(monkeypatch):
+    chat = [_event(5, "Earlier"), _user(6), _commentary(_event(7, "On it."))]
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 3)
+    worker, _calls, events = _worker(monkeypatch, send=None, histories=[chat], session_id="chat-9")
+    worker._prompt = None
+    worker.follow_after = 5
+    status = {"event": "agent.status", "payload": {"activity_code": "online"}}
+    monkeypatch.setattr(
+        MuseAiWorker,
+        "_start_status",
+        lambda self, _binary, session: setattr(
+            self,
+            "_idle",
+            self._read_status(SimpleNamespace(stdout=[json.dumps(status)]), session) is None,
+        ),
+    )
+    worker.run()
+    assert ("complete", "On it.") in events
+
+
+def test_messages_after_the_reply_keep_their_order(monkeypatch):
+    chat = [_event(5, "Earlier"), _user(6), _event(7, "I will run date."), _event(8, "Wednesday.")]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(
+            0,
+            json.dumps({"sent": True, "reply": {"text": "I will run date.", "message_id": "m7"}}),
+            "",
+        ),
+        histories=[chat[:1], chat],
+        session_id="chat-9",
+    )
+    worker.run()
+    assert _said(events) == ["I will run date.", "Wednesday."]
+    assert ("complete", "Wednesday.") in events
+
+
+def test_sending_does_not_ask_the_chats_old_questions_again(monkeypatch):
+    old = _decision_event(4, "Which? [[hatch_widget:widget-4]]", ["A", "B"])
+    chat = [old, _event(5, "Earlier")]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(0, json.dumps({"sent": True, "reply": {"text": "Ok", "message_id": "m7"}}), ""),
+        histories=[chat, [*chat, _user(6), _event(7, "Ok")]],
+        session_id="chat-9",
+    )
+    worker.run()
+    assert _decisions(events) == []
+
+
+def test_a_message_that_arrived_is_not_reported_as_refused(monkeypatch):
+    chat = [_event(5, "Earlier"), _user(6), _event(7, "Done.")]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(3, "", "gateway error: connection closed"),
+        histories=[chat[:1], chat],
+        session_id="chat-9",
+    )
+    worker.run()
+    assert ("complete", "Done.") in events
+    assert not [e for e in events if e[0] == "failed"]
+
+
+def test_nothing_is_sent_when_the_chat_cannot_be_read(monkeypatch):
+    worker, calls, events = _worker(monkeypatch, send=None, session_id="chat-9")
+    monkeypatch.setattr(
+        worker,
+        "_run",
+        lambda _binary, args, _timeout, **_k: calls.append(args) or (2, "", "auth error: expired"),
+    )
+    worker.run()
+    assert not [c for c in calls if c[0] == "send"]
+    assert "auth error: expired" in next(e[1] for e in events if e[0] == "failed")
+
+
+def test_a_message_starting_with_a_dash_and_a_long_one_both_reach_muse(monkeypatch):
+    reply = (0, json.dumps({"sent": True, "reply": {"text": "Ok"}}), "")
+    worker, calls, _events = _worker(monkeypatch, send=reply, session_id="chat-9")
+    worker._prompt = "--help"
+    worker.run()
+    assert next(c for c in calls if c[0] == "send")[-2:] == ["--", "--help"]
+
+    worker, calls, _events = _worker(monkeypatch, send=reply, session_id="chat-9")
+    worker._prompt = "x" * 40_000
+    plain, typed = MuseAiWorker._run, []
+    monkeypatch.setattr(
+        MuseAiWorker,
+        "_run",
+        lambda self, *args, text=None, **k: typed.append(text) or plain(self, *args, **k),
+    )
+    worker.run()
+    assert "x" * 40_000 in typed
+    assert max(len(arg) for call in calls for arg in call) < 100
+
+    worker, calls, events = _worker(monkeypatch, send=reply, session_id="chat-9")
+    worker._prompt = "x" * 70_000
+    worker.run()
+    assert calls == [] and "too long" in next(e[1] for e in events if e[0] == "failed")
+
+
+def test_a_sent_file_is_named(monkeypatch):
+    posted = {
+        "event_name": "delta.presentation",
+        "payload": {"seq": 6, "message_id": "f", "kind": "image", "display_text": "cat.webp"},
+    }
+    worker, _calls, events = _followed(monkeypatch, [[_event(5, "Here."), posted]], after=5)
+    assert _said(events) == ["muse.ai sent an image: cat.webp"]
+    assert worker.last_seq == 6
+
+
+def test_a_message_still_being_written_is_not_counted_as_seen(monkeypatch):
+    writing = _event(8, "Half of", status=None)
+    writing["occurred_at_ms"] = int(time.time() * 1000)
+    assert museai_worker.seen_seq([_event(7, "Done."), writing]) == 7
+    writing["occurred_at_ms"] = 1
+    assert museai_worker.seen_seq([_event(7, "Done."), writing]) == 8
+    late = [_event(7, "Done."), _event(8, "And more.")]
+    worker, _calls, events = _followed(monkeypatch, [[_event(7, "Done.")], late], after=6)
+    assert _said(events) == ["Done."] and worker.last_seq == 7

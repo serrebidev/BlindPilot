@@ -156,7 +156,9 @@ def test_schedule_run_sends_job_id_and_history_filters_same_job(gateway):
     assert json.loads(calls[0][5]) == {}
     reply.clear()
     reply["runs"] = [{"job_id": "job-1", "status": "success", "result_summary": "Finished"}]
-    assert "Finished" in backend.museai_schedule_history({"id": "job-1"})
+    reply["runs"][0]["scheduled_for_utc"] = 1_790_000_000
+    history = backend.museai_schedule_history({"id": "job-1"})
+    assert "Finished" in history and " 2026, " in history and "T" not in history.split(",")[0][1:3]
     assert json.loads(calls[1][-1]) == {"job_id": "job-1", "limit": 100}
 
 
@@ -276,5 +278,33 @@ def test_schedules_without_an_enabled_flag_follow_muse_default(frame, monkeypatc
     try:
         assert dialog.run.IsEnabled()
         assert "Enabled" in backend.museai_item_text("schedules", dialog.items[0])
+    finally:
+        dialog.Destroy()
+
+
+def test_ids_are_encoded_once_by_muse_cli(gateway):
+    calls, _reply = gateway
+    backend.museai_goal_status({"goal_id": "a b/c"}, "paused")
+    assert "id=a b/c" in calls[0]
+
+
+def test_a_link_keeps_its_own_brackets():
+    item = {"body_md": "See [it](https://example.com/a_(b)) and (https://example.com/c)."}
+    assert backend.museai_item_links(item) == ["https://example.com/a_(b)", "https://example.com/c"]
+
+
+def test_an_unreadable_item_is_spoken(frame, monkeypatch):
+    monkeypatch.setattr(backend, "museai_items", lambda _view: [{"unit_id": "1", "title": "Post"}])
+    spoken = []
+    monkeypatch.setattr(app, "announce", spoken.append)
+    dialog = app.MuseAiDialog(frame, "feed")
+    _loaded(dialog)
+    monkeypatch.setattr(
+        backend, "museai_read_item", lambda _view, _item: {"title": "Post", "items": "odd"}
+    )
+    try:
+        dialog._read()
+        _wait(lambda: any("unreadable list" in line for line in spoken))
+        assert dialog.read.IsEnabled()
     finally:
         dialog.Destroy()

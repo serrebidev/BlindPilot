@@ -634,6 +634,13 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # idle limit, an error event, a refused prompt, may leave the server
         # still working, and its late frames must not reach the next worker.
         self._clean_end = False
+        # Whether the turn on the stream is the one this worker asked for. A
+        # conversation also gets turns from Hermes itself, when background work
+        # finishes or a /loop fires, and the end of one of those is not the end
+        # of this one. run() clears it until the gateway takes the prompt.
+        self._own_turn = True
+        # Whether such a turn ended since the last request that starts ours.
+        self._other_turn_ended = False
         # The picker row the live session is known to run; see HeldConnection.
         self._session_model = ""
         self._accepting_input = threading.Event()
@@ -877,6 +884,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             return
         if not self._open_transport():
             return
+        self._own_turn = False
 
         # A reused connection is past all of this: the gateway announced itself
         # on the turn that opened it, and that turn already holds the session.
@@ -892,6 +900,10 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
                 self._run_replay()
                 return
             if not self._ensure_session():
+                return
+            # A reopened conversation keeps the model it last ran until told
+            # otherwise, and the picker already shows the one picked here.
+            if self._gateway_session and not self._apply_live_selection():
                 return
             # With the session id in hand, the picked permission mode can be
             # pushed onto it. It cannot ride on session.create (see
@@ -1014,15 +1026,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if result is None:
             return
         self._live_session = str(result.get("session_id") or "")
-        # ``session_id`` is the per-process handle and dies with the gateway.
-        # The durable id comes back as ``session_key`` or ``resumed``, since
-        # resume has no ``stored_session_id`` field.
-        stored = str(
-            result.get("session_key")
-            or result.get("resumed")
-            or result.get("stored_session_id")
-            or target
-        )
+        stored = self._durable_id(result)
         if not self._live_session:
             self._on_failed("Hermes did not return a session id")
             return
@@ -1036,7 +1040,8 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # The transcript first, then whatever it is still waiting on: the rows
         # are the context the question is being asked about.
         self._answer_open_requests(result)
-        if bool(result.get("running")):
+        if bool(result.get("running")) and not self._other_turn_ended:
+            self._own_turn = True
             # The conversation's turn is still going on the gateway. Eating its
             # events here is what "attaching" means; the same idle and
             # connection checks as a live turn guard the wait.
@@ -1047,6 +1052,20 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # the end itself from on_done.
         self._clean_end = True
         self._on_complete("")
+
+    def _durable_id(self, result: dict) -> str:
+        """The id to reopen this conversation by, from a create or resume reply.
+
+        ``session_id`` is the per-process handle and dies with the gateway.
+        session.create names the durable one ``stored_session_id``;
+        session.resume names it ``session_key`` or ``resumed``.
+        """
+        return str(
+            result.get("stored_session_id")
+            or result.get("session_key")
+            or result.get("resumed")
+            or self._gateway_session
+        )
 
     def _ensure_session(self) -> bool:
         """Create a conversation, or reopen the one we were given."""
@@ -1076,7 +1095,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # restarts. The turn is addressed with the first; the second is what
         # BlindPilot stores so the conversation can be reopened later.
         self._live_session = str(result.get("session_id") or "")
-        stored = str(result.get("stored_session_id") or "")
+        stored = self._durable_id(result)
         if not self._live_session:
             self._on_failed("Hermes did not return a session id")
             return False
@@ -1173,6 +1192,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # Extra inputs are not permitted", measured on the Hermes of
         # 2026-11-09). A remote address can be either, so the id goes first
         # and comes off only when Hermes names it as the problem.
+        self._other_turn_ended = False
         request_id = self._send("prompt.submit", params)
         reply = self._await_response(request_id, 120.0) if request_id is not None else None
         error = (reply or {}).get("error")
@@ -1189,6 +1209,11 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if reply.get("error"):
             self._on_failed(self._error_text(reply["error"], "Hermes could not start the turn"))
             return
+        # "queued" means another turn is still running and ours follows it,
+        # unless that turn's end was already read while waiting for the reply.
+        # Every other answer means the next ending is ours.
+        queued = (reply.get("result") or {}).get("status") == "queued"
+        self._own_turn = not queued or self._other_turn_ended
         self._accepting_input.set()
         self._on_started()
         self._consume_turn()
@@ -1507,6 +1532,13 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if event.startswith("subagent."):
             self._subagent_event(event[len("subagent.") :], payload)
             return None
+
+        if not self._own_turn:
+            if event in ("message.delta", "thinking.delta", "reasoning.available"):
+                return None
+            if event == "message.complete":
+                self._other_turn_complete(payload)
+                return None
 
         if event == "message.delta":
             text = str(payload.get("text") or "")
@@ -1886,6 +1918,16 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             self._reply(response_id, {"choice": choice})
         else:
             self._request("approval.respond", {"request_id": request_id, "choice": choice})
+
+    def _other_turn_complete(self, payload: dict) -> None:
+        """Show what a turn this worker did not ask for said, and carry on."""
+        self._other_turn_ended = True
+        if self._accepting_input.is_set():
+            # Our prompt was queued behind that turn, so the next one is ours.
+            self._own_turn = True
+        text = _first_text(payload.get("text"), payload.get("error"))
+        if text:
+            self._on_activity("result", f"Hermes, about earlier work: {text.strip()}")
 
     def _turn_complete(self, payload: dict) -> Optional[bool]:
         if self._ended or self._clean_end:

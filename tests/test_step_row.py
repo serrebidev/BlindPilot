@@ -91,7 +91,7 @@ def test_an_idle_muse_ai_tab_follows_the_chat_again_when_it_moves():
     followed, rescheduled = [], []
     panel = panel_stub(_session_id="chat-9", _session_backend=app.BACKEND_MUSEAI)
     panel._run_in_progress = lambda: False
-    panel._follow_museai = lambda: followed.append(True)
+    panel._follow_museai = lambda said: followed.append(True)
     panel._watch_museai_later = lambda seen=None: rescheduled.append(seen)
 
     panel._museai_seen = None

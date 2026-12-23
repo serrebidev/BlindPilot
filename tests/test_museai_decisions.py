@@ -204,3 +204,13 @@ def test_only_the_newest_of_two_decisions_moves():
     first = next(i for i, row in enumerate(panel._rows) if row.decision_id == "w1")
     between = next(i for i, row in enumerate(panel._rows) if row.label == "Between the two")
     assert first < between
+
+
+def test_a_settled_decision_is_not_announced_again_by_later_turns():
+    panel = _Panel()
+    panel._on_activity("decision", _decision("w1", ["Red", "Blue"], selected="Red"))
+    panel.said.clear()
+    again = {"id": "w1", "options": ["Red", "Blue"], "selected": "Red", "earlier": True}
+    panel._on_activity("decision", json.dumps(again))
+    panel._on_activity("decision", json.dumps({**again, "id": "never-shown"}))
+    assert panel.said == [] and len(panel._rows) == 4

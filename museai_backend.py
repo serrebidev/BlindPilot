@@ -10,7 +10,7 @@ in ``~/.config/muse-cli``.
 BlindPilot opens the main chat by default; new conversations are side chats.
 A turn is ``muse-cli send
 --thread <id> --wait <seconds> <text>``, which prints one JSON object with
-the agent's reply (measured at 0.3.2). The turn itself is in
+the agent's reply (checked with 0.3.35). The turn itself is in
 ``museai_worker``.
 
 The agent runs somewhere else, so it cannot read files on this machine: the
@@ -31,9 +31,10 @@ import platform
 import re
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import agent_backends
 from agent_backends import BACKEND_MUSEAI
@@ -154,7 +155,7 @@ def museai_items(view: str) -> list[dict]:
     # shortcut: current gateway page only; add paging when older feed or idea pages are needed.
     result = museai_result(_cli_json(["raw", MUSEAI_VIEWS[view]]))
     if view == "approvals":
-        recent = result.get("recent_approvals", result.get("recent", []))
+        recent = result.get("recent_approvals", result.get("recent")) or []
         return [dict(a, _pending=True) for a in museai_pending(result)] + [
             dict(a, _pending=False) for a in _museai_records(recent)
         ]
@@ -211,6 +212,12 @@ def museai_item_title(view: str, item: dict) -> str:
     return title
 
 
+def _spoken_time(stamp: float) -> str:
+    """Seconds since 1970 as this computer's own date and time, in words."""
+    when = datetime.fromtimestamp(stamp).strftime("%A %B %d %Y, %I:%M %p")
+    return when.replace(" 0", " ")
+
+
 def museai_item_text(view: str, item: dict) -> str:
     lines = [museai_item_title(view, item)]
     if view == "approvals":
@@ -251,11 +258,8 @@ def museai_item_text(view: str, item: dict) -> str:
         # Seconds since 1970, which is no use read aloud.
         stamp = item.get("next_run_at_utc")
         if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
-            from datetime import datetime
-
             try:
-                when = datetime.fromtimestamp(stamp).strftime("%A %B %d %Y, %I:%M %p")
-                lines.append(f"Next run: {when.replace(' 0', ' ')}")
+                lines.append(f"Next run: {_spoken_time(stamp)}")
             except (OverflowError, OSError, ValueError):
                 pass
         elif stamp:
@@ -282,14 +286,14 @@ def museai_item_text(view: str, item: dict) -> str:
         for key in ("title", "summary", "buildSummary"):
             if isinstance(content, dict) and content.get(key):
                 lines.append(str(content[key]))
-        for part in _museai_records(item.get("items", [])):
+        for part in _museai_records(item.get("items") or []):
             if isinstance(part, dict) and isinstance(part.get("content"), dict):
                 lines.extend(
                     str(value)
                     for value in part["content"].values()
                     if isinstance(value, str) and value
                 )
-        for update in _museai_records(item.get("updates", [])):
+        for update in _museai_records(item.get("updates") or []):
             lines.extend(
                 str(update[key]) for key in ("title", "summary", "description") if update.get(key)
             )
@@ -311,7 +315,7 @@ def museai_read_item(view: str, item: dict) -> dict:
     card = found.get("card") if isinstance(found, dict) else None
     if not isinstance(card, dict):
         raise ValueError("muse.ai could not read this idea.")
-    for part in _museai_records(card.get("items", [])):
+    for part in _museai_records(card.get("items") or []):
         if part.get("content") is not None and not isinstance(part["content"], dict):
             raise ValueError("muse.ai returned unreadable idea parts.")
     return dict(card, section=item.get("section", ""))
@@ -319,7 +323,7 @@ def museai_read_item(view: str, item: dict) -> dict:
 
 def museai_goal_suggestions(goal: dict) -> list[dict]:
     detail = museai_read_item("goals", goal)
-    rows = _museai_records(detail.get("suggestions", []))
+    rows = _museai_records(detail.get("suggestions") or [])
     result = []
     for row in rows:
         idea = row.get("idea") or {}
@@ -347,7 +351,7 @@ def _museai_id(item: dict, *keys: str) -> str:
 def _museai_call(method: str, params: Optional[dict] = None, body: Optional[dict] = None) -> dict:
     args = ["raw", method]
     for key, value in (params or {}).items():
-        args += ["--param", f"{key}={quote(value, safe='')}"]
+        args += ["--param", f"{key}={value}"]
     if body is not None:
         args += ["--body", json.dumps(body)]
     return museai_result(_cli_json(args))
@@ -397,8 +401,6 @@ def museai_schedule_history(item: dict) -> str:
     job_id = _museai_id(item, "id")
     result = _museai_call("tasks.runs", body={"job_id": job_id, "limit": 100})
     runs = _museai_records(result.get("runs"))
-    from datetime import datetime, timezone
-
     lines = []
     for run in runs:
         if run.get("job_id") != job_id:
@@ -407,7 +409,7 @@ def museai_schedule_history(item: dict) -> str:
         try:
             if not isinstance(stamp, (str, int, float)):
                 raise ValueError("Missing run time")
-            when = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
+            when = _spoken_time(float(stamp))
         except (TypeError, ValueError, OverflowError, OSError):
             when = "Unknown time"
         lines.append(
@@ -428,7 +430,7 @@ def museai_schedule_history(item: dict) -> str:
 
 def museai_item_links(item: dict) -> list[str]:
     text = str(item.get("body_md") or "")
-    urls = re.findall(r"https?://[^\s<>\"()]+", text)
+    urls = re.findall(r"https?://(?:[^\s<>\"()]|\([^\s<>\"()]*\))+", text)
     attachment = item.get("attachment")
     if isinstance(attachment, dict):
         urls += [
@@ -555,13 +557,18 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
     """
     found = _cli_json(["history", "--thread", session_id, "--limit", str(limit), "--raw"])
     events = found.get("chat_events") if isinstance(found, dict) else None
-    events = events if isinstance(events, list) else []
+    if not isinstance(events, list):
+        # Shown as an empty chat, this would look like a lost conversation.
+        # The main chat may also be another account's by now, so ask again.
+        global _MAIN_SESSION
+        _MAIN_SESSION = None
+        raise ValueError("muse.ai's chat could not be read. Check your connection and sign-in.")
     # The newest decision in the chat is presented at the very end of the
     # transcript, after the latest message: a reader working from the
     # bottom of the list (where the newest message is) finds the question
     # and its options there, not buried above whatever was said after it.
     # Older decisions stay attached to their own messages.
-    from museai_worker import message_choices
+    from museai_worker import is_finished, message_choices, seen_seq, sent_file
 
     newest: tuple[int, int, dict] | None = None
     for position, event in enumerate(events):
@@ -569,29 +576,27 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
             continue
         raw = event.get("payload")
         body: dict = raw if isinstance(raw, dict) else {}
-        if not body.get("status"):
+        if not is_finished(body):
             continue
         for index, choice in enumerate(message_choices(body)):
             newest = (position, index, choice)
     moved = _snapshot_decision_text(newest[2]) if newest else ""
     turns: list[tuple[str, list[str]]] = []
-    sequence = 0
     for position, event in enumerate(events):
         if not isinstance(event, dict):
             continue
         raw = event.get("payload")
         body = raw if isinstance(raw, dict) else {}
-        try:
-            sequence = max(sequence, int(body.get("seq") or event.get("seq") or 0))
-        except (TypeError, ValueError):
-            pass
         if event.get("event_name") == "message.user":
             text = str(body.get("content") or body.get("display_text") or "").strip()
             if text:
                 turns.append((text, []))
+        elif posted := sent_file(event, body):
+            if not turns:
+                turns.append(("", []))
+            turns[-1][1].append(posted)
         elif event.get("event_name") == "message.assistant":
-            # No status yet means the agent is still writing it.
-            if not body.get("status"):
+            if not is_finished(body):
                 continue
             skip = frozenset({newest[1]}) if newest and newest[0] == position else frozenset()
             text = _snapshot_message_text(body, skip)
@@ -601,10 +606,14 @@ def museai_chat_snapshot(session_id: str, limit: int = 300) -> tuple[list[tuple[
                 turns.append(("", []))
             turns[-1][1].append(text)
     pairs = [(prompt, "\n\n".join(said)) for prompt, said in turns]
+    if moved and pairs and not pairs[-1][1]:
+        # The user has written past it, and that message has no answer yet:
+        # with the old question under it, it would look answered.
+        moved = ""
     if moved and pairs:
         prompt, said = pairs[-1]
         pairs[-1] = (prompt, "\n\n".join(part for part in [said, moved] if part))
-    return pairs, sequence
+    return pairs, seen_seq(events)
 
 
 def museai_chat_turns(session_id: str, limit: int = 300) -> list[tuple[str, str]]:
@@ -612,18 +621,24 @@ def museai_chat_turns(session_id: str, limit: int = 300) -> list[tuple[str, str]
 
 
 def museai_latest_seq(session_id: str) -> int:
-    """The newest agent event in a chat, text or not; 0 if it cannot be read.
+    """The newest thing the agent posted in a chat, finished or not; 0 if it
+    cannot be read.
 
     What an open muse.ai tab compares against to notice muse.ai working again
     (or still) after a turn has ended.
     """
     found = _cli_json(["history", "--thread", session_id, "--limit", "5", "--raw"], 30)
     events = found.get("chat_events") if isinstance(found, dict) else None
-    seqs = [
-        int((e.get("payload") or {}).get("seq") or e.get("seq") or 0)
-        for e in (events if isinstance(events, list) else [])
-        if isinstance(e, dict) and e.get("event_name") == "message.assistant"
-    ]
+    from museai_worker import _seq, sent_file
+
+    seqs = []
+    for event in events if isinstance(events, list) else []:
+        raw = event.get("payload") if isinstance(event, dict) else None
+        body = raw if isinstance(raw, dict) else {}
+        if isinstance(event, dict) and (
+            event.get("event_name") == "message.assistant" or sent_file(event, body)
+        ):
+            seqs.append(_seq(event, body))
     return max(seqs, default=0)
 
 

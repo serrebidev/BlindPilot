@@ -1,3 +1,29 @@
+# BlindPilot 0.78.17
+
+This release goes through everything in muse.ai, Hermes and opencode.
+
+**muse.ai**
+
+- The tab waits for the real answer. It used to finish as soon as Muse said something like "Let me look", and when a later answer quoted an earlier message, the tab could stay busy for up to an hour.
+- New messages in an open chat are no longer hidden by an old question you never answered, and sending a message no longer asks those old questions again.
+- Messages appear in the order Muse wrote them, and one that Muse was still writing when you opened the chat is no longer lost.
+- When Muse sends a file or a picture, the list says so and gives its name. BlindPilot does not open it; it is in the muse.ai app.
+- You can paste in long texts, up to about 60 KB. On Windows, anything over 32 KB failed. Longer ones are refused with a clear message.
+- If the connection drops after your message arrived, BlindPilot keeps following the chat instead of saying the message was not taken, so you don't send it twice.
+- A chat that can't be loaded says so, instead of opening as if it were empty.
+- Run history for schedules shows your own local time in words.
+
+**Hermes**
+
+- A conversation you reopened and continued can be reopened again later. It also uses the model you picked.
+- When Hermes finishes background work between your messages, its report is shown as that, and no longer taken for the answer to your next message.
+- The conversation list leaves out sessions Hermes makes for its own use, names untitled conversations after their first message, and finds older conversations in a folder.
+
+**opencode**
+
+- Reopened conversations from opencode 2 show opencode's answers. Only your own messages were shown before.
+- Bypass permissions mode no longer saves permanent permissions in opencode. Earlier versions did, and those stay saved for each project you used that way. If you want opencode to ask again there, remove them in opencode.
+
 # BlindPilot 0.78.16
 
 This release goes through everything in backup, restore and kept transcripts.

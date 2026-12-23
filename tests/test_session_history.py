@@ -810,8 +810,9 @@ def test_a_store_belonging_to_wsl_is_read_through_wsl(home: Path, monkeypatch) -
                 }
             ]
         return [
-            {"role": "user", "content": "hello", "display_kind": None},
-            {"role": "assistant", "content": "hi", "display_kind": None},
+            # Newest first, as the query asks for them.
+            {"role": "assistant", "content": "hi", "display_kind": None, "slot": 2},
+            {"role": "user", "content": "hello", "display_kind": None, "slot": 1},
         ]
 
     monkeypatch.setattr(hermes_backend, "wsl_sqlite_query", _fake_query)
@@ -1379,3 +1380,142 @@ def test_opencode_2_history_is_read_without_writing(home: Path) -> None:
     entries = list_history("opencode", OPENCODE_CWD)
     session_history.load_turns(entries[0])
     assert db.read_bytes() == before
+
+
+def test_opencode_2_answers_kept_inside_the_message_are_replayed(home: Path) -> None:
+    """opencode 2.6 writes an answer's parts into the message itself and leaves
+    session_part empty, so every conversation reopened without its answers."""
+    content = [
+        {"type": "reasoning", "text": "Thinking."},
+        {"type": "text", "text": "First."},
+        {"type": "tool", "id": "t1", "name": "read", "state": {}},
+        {"type": "text", "text": "Second."},
+    ]
+    _write_opencode2(
+        home,
+        "ses_v26",
+        "Inline",
+        [("user", {"text": "Hello"}, []), ("assistant", {"content": content}, [])],
+    )
+
+    turns = load_turns(list_history("opencode", OPENCODE_CWD)[0])
+
+    assert [(turn.prompt, turn.response) for turn in turns] == [("Hello", "First.\n\nSecond.")]
+
+
+def test_a_relative_opencode_data_folder_is_read(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _write_opencode2(home, "ses_rel", "Relative", _LIVE_TURN)
+    monkeypatch.chdir(db.parent.parent)
+    monkeypatch.setenv("OPENCODE_DATA", "opencode")
+    assert [entry.title for entry in list_history("opencode")] == ["Relative"]
+
+
+def _write_current_hermes(home: Path, sessions: list[dict], messages: list[dict]) -> None:
+    """The same store with the columns a current Hermes adds."""
+    path = _write_hermes(home, sessions, messages)
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        for column, default in (
+            ("active", 1),
+            ("compacted", 0),
+            ("_compressed_summary", 0),
+            ("display_order", "NULL"),
+        ):
+            connection.execute(
+                f"ALTER TABLE messages ADD COLUMN {column} INTEGER DEFAULT {default}"
+            )
+        for session in sessions:
+            connection.execute(
+                "UPDATE sessions SET hidden = ? WHERE id = ?",
+                (session.get("hidden", 0), session["id"]),
+            )
+        for number, message in enumerate(messages, 1):
+            connection.execute(
+                "UPDATE messages SET active = ?, compacted = ?, _compressed_summary = ?, "
+                "display_order = ? WHERE id = ?",
+                (
+                    message.get("active", 1),
+                    message.get("compacted", 0),
+                    message.get("summary", 0),
+                    message.get("order", number),
+                    number,
+                ),
+            )
+    connection.close()
+
+
+def test_hermes_lists_only_a_persons_conversations_and_names_untitled_ones(home: Path) -> None:
+    _write_current_hermes(
+        home,
+        [
+            {"id": "mine"},
+            {"id": "agent", "source": "subagent"},
+            {"id": "once", "source": "oneshot"},
+            {"id": "plumbing", "hidden": 1},
+        ],
+        [
+            {"session_id": "mine", "role": "user", "content": "x", "display_kind": "hidden"},
+            {"session_id": "mine", "role": "user", "content": "Fix the radio"},
+        ],
+    )
+    entries = list_history("hermes")
+    assert [(entry.session_id, entry.title) for entry in entries] == [("mine", "Fix the radio")]
+
+
+def test_hermes_replays_what_was_said_once_and_leaves_its_machinery_out(home: Path) -> None:
+    def row(role: str, content: str, **extra) -> dict:
+        return {"session_id": "s", "role": role, "content": content, **extra}
+
+    parts = "\x00json:" + json.dumps(
+        [{"type": "text", "text": "Look at this"}, {"type": "image_url", "image_url": {}}]
+    )
+    steer = "[OUT-OF-BAND USER MESSAGE \u2014 direct]\nAnd hurry\n[/OUT-OF-BAND USER MESSAGE]"
+    _write_current_hermes(
+        home,
+        [{"id": "s", "title": "T"}],
+        [
+            row("user", "One", active=0, compacted=1, order=1),
+            row("assistant", "Answer one", active=0, compacted=1, order=2),
+            row("user", "Summary for the model", summary=1, order=3),
+            row("assistant", "Answer one", order=2),
+            row("user", "Taken back", active=0, order=5),
+            row("user", parts, order=6),
+            row("user", "[model changed]", display_kind="model_switch", order=7),
+            row("assistant", "Answer two", order=8),
+            row("user", "[process 3 exited]", display_kind="process_complete", order=9),
+            row("assistant", "It built", order=10),
+            row("user", steer, display_kind="steer", order=11),
+        ],
+    )
+    turns = load_turns(list_history("hermes")[0])
+    assert [(turn.prompt, turn.response) for turn in turns] == [
+        ("One", "Answer one"),
+        ("Look at this", "Answer two\n\nIt built"),
+        ("And hurry", ""),
+    ]
+
+
+def test_a_very_long_hermes_conversation_keeps_its_newest_messages(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(session_history, "_HERMES_MAX_ROWS", 2)
+    texts = [("user", "old"), ("assistant", "old answer"), ("user", "new"), ("assistant", "newest")]
+    _write_current_hermes(
+        home,
+        [{"id": "s", "title": "T"}],
+        [{"session_id": "s", "role": role, "content": text} for role, text in texts],
+    )
+    turns = load_turns(list_history("hermes")[0])
+    assert [(turn.prompt, turn.response) for turn in turns] == [("new", "newest")]
+
+
+def test_a_folders_older_hermes_conversation_survives_many_newer_elsewhere(home: Path) -> None:
+    elsewhere = [
+        {"id": f"o{n}", "title": "O", "cwd": "/elsewhere", "started_at": 2_000.0 + n}
+        for n in range(501)
+    ]
+    _write_hermes(home, [{"id": "here", "title": "Here"}, *elsewhere], [])
+    assert [entry.title for entry in list_history("hermes", HERMES_CWD)] == ["Here"]

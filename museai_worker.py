@@ -9,7 +9,9 @@ chat's history and prints the agent's reply as JSON once it is complete.
 While it waits, the chat is read every few seconds and each status update the
 agent posts (``## Status ...``, progress notes) goes into the conversation as
 it arrives, so the transcript holds everything the agent said, not only its
-last word. Connection notices are left out. Alongside, ``muse-cli watch``
+last word. ``send`` returns the first thing the agent says, which may be only
+what it is about to do (commentary); the turn then goes on until it answers
+or the live stream says it is idle. Connection notices are left out. Alongside, ``muse-cli watch``
 (patched by ``museai_cli_patch`` to subscribe like the web client) streams the
 chat's live activity, and its text ("Fetching release") goes on the status
 line as the web client shows it. The same watcher follows muse.ai's Activity
@@ -75,6 +77,13 @@ STATUS_SKEW_SECONDS = 60
 # A reply whose first status is stamped this much before the sent message
 # still counts as its answer: the two clocks are the server's, but not one event.
 REPLY_SLACK_MS = 2000
+# With no live status to go by, a chat this quiet has nothing more coming.
+QUIET_SECONDS = 600
+# Windows starts no process with more than 32,767 characters of arguments, so
+# a longer message goes to muse-cli on standard input (see museai_cli_patch).
+_MAX_ARGUMENTS = 30_000
+# muse-cli sends a message as one encrypted frame of at most 65,535 bytes.
+MAX_MESSAGE_BYTES = 60_000
 _TITLE_CHARS = 60
 # The agent coming online is not something it said about the work.
 _CONNECTION_NOTICES = (
@@ -132,6 +141,65 @@ def strip_widget_tokens(text: str) -> str:
     choices travel in the message payload, never in the token the text
     holds in their place."""
     return _WIDGET_TOKEN_RE.sub("", text)
+
+
+def is_commentary(body: dict) -> bool:
+    """ "Let me look at that", said before the work: part of the turn, never
+    its answer."""
+    metadata = body.get("metadata")
+    return isinstance(metadata, dict) and metadata.get("message_kind") == "commentary"
+
+
+def is_finished(body: dict) -> bool:
+    """A message being written has no status yet. A notice of the chat's own
+    (a connected service) never gets one."""
+    metadata = body.get("metadata")
+    kind = metadata.get("message_kind") if isinstance(metadata, dict) else None
+    return bool(body.get("status")) or kind not in (None, "message", "commentary")
+
+
+def sent_file(event: dict, body: dict) -> str:
+    """What to say for a file or picture the agent posted; "" for anything
+    else. It comes as an event of its own, with no message text."""
+    if event.get("event_name") != "delta.presentation":
+        return ""
+    kind = body.get("kind")
+    name = str(body.get("display_text") or "").strip()
+    if kind not in ("image", "file", "video", "audio") or not name:
+        return ""
+    return f"muse.ai sent {'an' if kind in ('image', 'audio') else 'a'} {kind}: {name}"
+
+
+def _seq(event: dict, body: dict) -> int:
+    try:
+        return int(body.get("seq") or event.get("seq") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def seen_seq(events: object) -> int:
+    """How far the agent's side of a chat has been read. A message still being
+    written keeps its number when it is finished, so reading stops short of
+    it: counted as read now, its finished text would never be shown."""
+    newest, writing = 0, []
+    fresh = (time.time() - QUIET_SECONDS) * 1000
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
+            continue
+        raw = event.get("payload")
+        body: dict = raw if isinstance(raw, dict) else {}
+        if event.get("event_name") != "message.assistant" and not sent_file(event, body):
+            continue
+        seq = _seq(event, body)
+        newest = max(newest, seq)
+        if (
+            event.get("event_name") == "message.assistant"
+            and not is_finished(body)
+            and (body.get("content") or body.get("display_text"))
+            and (event.get("occurred_at_ms") or 0) > fresh
+        ):
+            writing.append(seq)
+    return min([newest, *(seq - 1 for seq in writing)])
 
 
 def _plain(text: object) -> str:
@@ -261,6 +329,11 @@ class MuseAiWorker(_TurnWorker):
         # this turn sends is the first user message past it. -1 until a read
         # succeeds: with no boundary, no status becomes a row.
         self._chat_seq = -1
+        # The newest message from the user, here or on another client.
+        self._user_seq = -1
+        self._read_error = ""
+        # Whether the live stream says the agent has nothing left to do.
+        self._idle = False
         self._connected_said = False
         # The agent's messages already in the conversation, from the live
         # stream or a history read, whichever came first; only ones past
@@ -405,6 +478,8 @@ class MuseAiWorker(_TurnWorker):
             body: dict = raw if isinstance(raw, dict) else {}
             name = event.get("event") or event.get("type")
             stamped = event.get("ts_ms")
+            if name == "agent.status" and body.get("session_id") in (None, session):
+                self._idle = body.get("activity_code") == "online"
             if name in ("agent.status", "task.status") and body.get("session_id") in (
                 None,
                 session,
@@ -466,7 +541,7 @@ class MuseAiWorker(_TurnWorker):
             else:
                 waiting.append((reply, text))
         # The stream ended early, so the step count takes over again.
-        self._live_status = False
+        self._live_status = self._idle = False
 
     def _relay(self, seq: int, message_id: str, text: str) -> bool:
         """Put one of the agent's messages in the conversation, once, whether
@@ -475,8 +550,22 @@ class MuseAiWorker(_TurnWorker):
             if self._baseline is None or seq <= self._baseline or message_id in self._relayed:
                 return False
             self._relayed.add(message_id)
+            self.last_seq = max(self.last_seq, seq)
         self._on_activity("assistant", text)
         return True
+
+    def _relay_message(self, message: tuple[int, str, str, bool, list]) -> None:
+        """One message as read from the history: its text, then its choices.
+        Of the messages from before this turn only the picks are news, for the
+        decisions already in the list."""
+        seq, message_id, text, _answers, choices = message
+        if self._baseline is None or seq <= self._baseline:
+            self._relay_choices([{**c, "earlier": True} for c in choices if c.get("selected")])
+            return
+        if text:
+            self._relay(seq, message_id, text)
+        self._relayed.add(message_id)
+        self._relay_choices(choices)
 
     def _relay_choices(self, choices: list[dict]) -> None:
         """Show each decision line once, as a "decision" activity the panel
@@ -536,15 +625,23 @@ class MuseAiWorker(_TurnWorker):
             end_process_group(proc)
 
     def _run(
-        self, binary: str, args: list[str], timeout: Optional[float], track: bool = False
+        self,
+        binary: str,
+        args: list[str],
+        timeout: Optional[float],
+        track: bool = False,
+        text: Optional[str] = None,
     ) -> tuple[Optional[int], str, str]:
-        """Run muse-cli once. `track` marks the send, the one Stop ends."""
+        """Run muse-cli once. `track` marks the send, the one Stop ends.
+        `text` is a message too long to be an argument."""
         env = subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
+        if text is not None:
+            env["BLINDPILOT_MUSEAI_STDIN"] = "1"
         try:
             proc = owned_popen(  # noqa: S603 - fixed argv, no shell
                 [binary, *args],
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if text is None else subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -559,14 +656,14 @@ class MuseAiWorker(_TurnWorker):
         if track:
             self._proc = proc
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(input=text, timeout=timeout)
         except subprocess.TimeoutExpired:
             end_process_group(proc)
             # A child that survives the kill cannot be reaped here, and
             # waiting on it forever would keep the turn -- and Send --
             # stuck, so the second wait is bounded too.
             try:
-                out, err = proc.communicate(timeout=timeout)
+                out, err = proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:
                 out, err = "", ""
         finally:
@@ -576,19 +673,20 @@ class MuseAiWorker(_TurnWorker):
 
     def _messages(self, binary: str, session: str) -> list[tuple[int, str, str, bool, list]]:
         """The chat's finished agent messages, oldest first, as (seq, message
-        id, text, direct, choices). Direct means an answer to a message, rather
-        than an update the agent posted on its own (those carry a reply-to id).
-        Choices are the message's decision lines (see `message_choices`)."""
+        id, text, answers, choices). Everything the agent says answers, quoting
+        an earlier message or not, except its commentary before the work and
+        the files it sends. Choices are the message's decision lines (see
+        `message_choices`)."""
         now = time.monotonic()
         if now - self._approvals_at >= APPROVAL_CHECK_SECONDS:
             self._approvals_at = now
             self._check_approvals(binary)
-        code, out, _err = self._run(
+        code, out, err = self._run(
             binary, ["history", "--thread", session, "--limit", "40", "--raw"], 60
         )
         payload = _json_from(out) if code == 0 else None
         events = (payload or {}).get("chat_events") or []
-        found = []
+        found: list[tuple[int, str, str, bool, list]] = []
         steps = []
         newest = 0
         for event in events if isinstance(events, list) else []:
@@ -596,33 +694,33 @@ class MuseAiWorker(_TurnWorker):
                 continue
             raw = event.get("payload")
             body: dict = raw if isinstance(raw, dict) else {}
-            newest = max(newest, int(body.get("seq") or event.get("seq") or 0))
+            seq = _seq(event, body)
+            newest = max(newest, seq)
+            message_id = str(body.get("message_id") or event.get("message_id") or "")
+            if event.get("event_name") == "message.user":
+                self._user_seq = max(self._user_seq, seq)
+            posted = sent_file(event, body)
+            if posted:
+                found.append((seq, message_id, posted, False, []))
             if event.get("event_name") != "message.assistant":
                 continue
-            steps.append(
-                (
-                    int(body.get("seq") or event.get("seq") or 0),
-                    int(event.get("occurred_at_ms") or 0),
-                )
-            )
+            steps.append((seq, int(event.get("occurred_at_ms") or 0)))
             text = str(body.get("content") or body.get("display_text") or "").strip()
             choices = message_choices(body)
             if choices:
                 # The decision is the message's payload; its text holds only
                 # the placeholder the web app swaps for the choices.
                 text = _WIDGET_TOKEN_RE.sub("", text).strip()
-            # No status yet means the agent is still writing it.
-            if not body.get("status") or _is_connection_notice(text):
+            if not is_finished(body) or _is_connection_notice(text):
                 continue
             if not text and not choices:
                 continue
-            seq = body.get("seq") or event.get("seq") or 0
-            message_id = str(body.get("message_id") or event.get("message_id") or "")
             for index, choice in enumerate(choices):
                 if not choice["id"]:
                     choice["id"] = f"{message_id}#{index}"
-            direct = not (body.get("reply_to_message_id") or event.get("reply_to_message_id"))
-            found.append((int(seq), message_id, text, direct, choices))
+            found.append((seq, message_id, text, not is_commentary(body), choices))
+        if payload is None:
+            self._read_error = (err or out).strip()[-300:]
         if code == 0:
             if isinstance(payload, dict) and isinstance(events, list):
                 self._chat_seq = max(self._chat_seq, newest)
@@ -630,8 +728,7 @@ class MuseAiWorker(_TurnWorker):
                     self._connected_said = True
                     self._on_activity("notice", "Connected to muse.ai.")
             self._steps = steps
-            if steps:
-                self.last_seq = max(self.last_seq, max(seq for seq, _when in steps))
+            self.last_seq = max(self.last_seq, seen_seq(events))
         return sorted(found)
 
     def _report_steps(self, baseline: int) -> None:
@@ -658,6 +755,16 @@ class MuseAiWorker(_TurnWorker):
         self._last_text = {m[1]: m[2] for m in current}
         return ready
 
+    def _finish(self, text: str) -> None:
+        """End the turn. What was read but not yet shown is left for the
+        window's idle watch, so it must not count as seen."""
+        for seq, message_id, *_rest in self._current_messages:
+            if self._baseline is not None and seq > self._baseline:
+                if message_id not in self._relayed:
+                    self.last_seq = min(self.last_seq, seq - 1)
+        self._settled.set()
+        self._on_complete(text)
+
     def _do_run(self) -> None:
         if self._cancelled:
             return
@@ -665,12 +772,20 @@ class MuseAiWorker(_TurnWorker):
         if not binary:
             self._fail("muse-cli is not installed. Run: uv tool install muse-cli")
             return
+        size = len(json.dumps(self._prompt or ""))
+        if size > MAX_MESSAGE_BYTES:
+            self._fail(
+                f"This message is too long for muse.ai: about {size // 1000} KB, and the most "
+                f"it takes at once is {MAX_MESSAGE_BYTES // 1000} KB. It was not sent. "
+                "Send it in parts."
+            )
+            return
         session = self._session_id or ""
         if self._prompt:
             self._on_activity("notice", "Connecting to muse.ai.")
         if not session:
             title = " ".join((self._prompt or "").split())[:_TITLE_CHARS] or "BlindPilot"
-            code, out, err = self._run(binary, ["session-start", "--title", title], 120)
+            code, out, err = self._run(binary, ["session-start", f"--title={title}"], 120)
             started = _json_from(out) if code == 0 else None
             session = str((started or {}).get("session_id") or "")
             if not session:
@@ -686,31 +801,41 @@ class MuseAiWorker(_TurnWorker):
         self._on_started()
         # Everything the agent says in this chat from here on is part of the
         # turn: its status updates while it works as well as the answer.
-        baseline = max((m[0] for m in self._messages(binary, session)), default=0)
+        before = self._messages(binary, session)
+        if self._chat_seq < 0:
+            before = self._messages(binary, session)
+        if self._cancelled:
+            return
+        if self._chat_seq < 0:
+            # Without it, everything already in the chat would come in as new.
+            self._fail(
+                f"muse.ai's chat could not be read, so the message was not sent. {self._read_error}".strip()
+            )
+            return
+        baseline = max((m[0] for m in before), default=0)
+        boundary = self._chat_seq
         self._baseline = baseline
         self._on_activity("notice", "Sent to muse.ai. Waiting for its reply.")
         self._start_status(binary, session)
         if self._cancelled:
             return
 
-        def relay(skip: str = "", wait: bool = True) -> list:
-            skipped: list = []
-            for seq, message_id, text, _direct, choices in self._steady(binary, session, wait):
-                if message_id == skip:
-                    # The caller puts the answer's own text in itself; its
-                    # decision lines are handed back so they land after it.
-                    skipped = choices
-                    continue
-                if text:
-                    self._relay(seq, message_id, text)
-                self._relay_choices(choices)
-            return skipped
+        def follow_on() -> None:
+            """The message is with the agent, but what came back is not its answer."""
+            self._watch_to_end(binary, session, max(baseline, self._user_seq))
 
         sent: dict[str, tuple[Optional[int], str, str]] = {}
-        args = ["send", "--thread", session, "--wait", str(REPLY_WAIT_SECONDS), self._prompt]
+        # After "--", a message that starts with a dash is not taken for an option.
+        args = ["send", "--thread", session, "--wait", str(REPLY_WAIT_SECONDS), "--"]
+        extra: dict = {}
+        if len(subprocess.list2cmdline([binary, *args, self._prompt])) > _MAX_ARGUMENTS:
+            extra["text"] = self._prompt
+            args.append("(on standard input)")
+        else:
+            args.append(self._prompt)
         sender = threading.Thread(
             target=lambda: sent.update(
-                result=self._run(binary, args, REPLY_WAIT_SECONDS + 120, track=True)
+                result=self._run(binary, args, REPLY_WAIT_SECONDS + 120, track=True, **extra)
             ),
             daemon=True,
         )
@@ -720,8 +845,21 @@ class MuseAiWorker(_TurnWorker):
             if self._cancelled:
                 break
             if sender.is_alive():
-                relay()
+                for message in self._steady(binary, session):
+                    self._relay_message(message)
                 self._report_steps(baseline)
+                if self._user_seq > boundary and any(
+                    m[3] and m[0] > self._user_seq and m[1] in self._relayed
+                    for m in self._current_messages
+                ):
+                    # Already answered: muse-cli lost its connection, which it
+                    # would go on asking about for the rest of the hour.
+                    proc = self._proc
+                    if proc is not None:
+                        end_process_group(proc)
+                    sender.join(10)
+                    follow_on()
+                    return
         sender.join(10)
         code, out, err = sent.get("result", (None, "", ""))
         if self._cancelled:
@@ -733,18 +871,34 @@ class MuseAiWorker(_TurnWorker):
             return
         result = _json_from(out) if code == 0 else None
         if not result or not result.get("sent"):
+            self._steady(binary, session)
+            if self._user_seq > boundary:
+                # It arrived all the same. Reported as not taken, it would be
+                # sent twice.
+                follow_on()
+                return
             detail = (err or out).strip()[-400:]
             self._fail(f"muse.ai did not take the message. {detail}".strip())
             return
         reply = result.get("reply")
         text = str(reply.get("text") or "").strip() if isinstance(reply, dict) else ""
         final_id = str(reply.get("message_id") or "") if isinstance(reply, dict) else ""
-        # Status updates posted just before the answer, in order, then the answer.
-        final_choices = relay(skip=final_id, wait=False)
-        if final_choices:
-            # The reply's text holds only the placeholder for its choices.
-            text = _WIDGET_TOKEN_RE.sub("", text).strip()
-        if not text and not final_choices:
+        if isinstance(reply, dict):
+            self.last_seq = max(self.last_seq, _seq(reply, {}))
+        current = self._steady(binary, session, wait=False)
+        answered = [m for m in current if final_id and m[1] == final_id]
+        if answered and not answered[0][3]:
+            follow_on()
+            return
+        # Everything posted up to now, in the order it was said: more may have
+        # come after the reply by the time the chat is read.
+        for message in current:
+            self._relay_message(message)
+        if answered:
+            said = [m[2] for m in current if m[3] and m[0] >= answered[0][0] and m[2]][-1:]
+            self._finish(said[0] if said else "")
+            return
+        if not text:
             self._fail(
                 "muse.ai has the message but did not answer within an hour. "
                 "Its reply will appear in the muse.ai chat."
@@ -753,19 +907,15 @@ class MuseAiWorker(_TurnWorker):
         with self._relay_lock:
             fresh = not final_id or final_id not in self._relayed
             self._relayed.add(final_id)
-        if fresh and text:
-            self._on_activity("assistant", text)
-        # The answer's decision lines, after the answer itself: the agent is
-        # waiting on the user's pick, and the turn still ends here.
-        self._relay_choices(final_choices)
+        if fresh:
+            self._on_activity("assistant", strip_widget_tokens(text).strip())
         # The reply is the turn's answer, and the turn ends with it. muse.ai
         # often carries on after answering (background workers, follow-up
         # updates), but the window watches the chat while it is idle and
         # follows whatever arrives after the answer, so staying open for it
         # here would only hold the finished answer out of the list and keep
         # the tab in its responding state long after the reply completed.
-        self._settled.set()
-        self._on_complete(text)
+        self._finish(text)
 
     def _follow(self, binary: str, session: str) -> None:
         """Sit in on a chat whose last message has no answer yet.
@@ -775,8 +925,10 @@ class MuseAiWorker(_TurnWorker):
         turn ends once it has answered.
         """
         self._on_started()
-        self._on_activity("notice", "muse.ai is still working on this. Following it.")
         messages = self._messages(binary, session)
+        if self._chat_seq < 0 and self.follow_after is None:
+            self._fail(f"muse.ai's chat could not be read. {self._read_error}".strip())
+            return
         # This read is the two-read rule's first look: prime it, so the
         # follow's first `_steady` is the agreeing second read for a message
         # that is already finished, instead of spending a whole poll cycle
@@ -792,68 +944,82 @@ class MuseAiWorker(_TurnWorker):
         # A decision the agent is still waiting on belongs to whoever opens
         # the chat: show the newest unanswered one even though it predates
         # the follow, and end there — the agent cannot go on until it is
-        # answered, so there is nothing more to follow.
-        for _seq, _message_id, _text, _direct, choices in reversed(messages):
-            waiting = [choice for choice in choices if not choice.get("selected")]
-            if waiting:
-                self._relay_choices(waiting)
-                self._settled.set()
-                self._on_complete("")
-                return
+        # answered, so there is nothing more to follow. One the user has
+        # written past is not waiting any more, and with anything new in the
+        # chat it is the new messages that are wanted.
+        if not any(m[0] > baseline for m in messages):
+            for seq, _message_id, _text, _answers, choices in reversed(messages):
+                waiting = [choice for choice in choices if not choice.get("selected")]
+                if waiting and seq > self._user_seq:
+                    self._relay_choices(waiting)
+                    self._finish("")
+                    return
         self._start_status(binary, session)
-        answer = self._watch(binary, session, baseline)
+        # With the user's last message answered already, whatever comes next
+        # is all there is to wait for.
+        owed = not any(m[3] and self._user_seq < m[0] <= baseline for m in messages)
+        self._watch_to_end(binary, session, baseline, owed)
+
+    def _watch_to_end(self, binary: str, session: str, baseline: int, owed: bool = True) -> None:
+        answer = self._watch(binary, session, baseline, owed)
         if self._cancelled:
             self._settled.set()
             self._on_complete("Stopped following. muse.ai keeps working on its own machine.")
             return
         if answer is not None:
-            self._settled.set()
-            self._on_complete(answer)
+            self._finish(answer)
             return
         self._fail(
             "muse.ai is still working after an hour. Reopen the chat later to read its answer."
         )
 
-    def _watch(self, binary: str, session: str, baseline: int, answer: str = "") -> Optional[str]:
+    def _watch(self, binary: str, session: str, baseline: int, owed: bool = True) -> Optional[str]:
         """Relay what the agent posts until it has answered.
 
-        Its latest direct answer is the turn's answer, and the turn ends the
-        moment that answer has been relayed: steps or follow-up updates the
-        agent posts afterwards are the window idle watch's to follow, and
-        waiting here for the chat to go quiet first kept a finished answer
-        out of the list and the tab in its responding state. A direct
-        message carrying a decision is an answer too — the agent is waiting
+        Its latest answer past `baseline` is the turn's answer, and the turn
+        ends the moment that answer has been relayed: steps or follow-up
+        updates the agent posts afterwards are the window idle watch's to
+        follow, and waiting here for the chat to go quiet first kept a
+        finished answer out of the list and the tab in its responding state.
+        A message carrying a decision is an answer too — the agent is waiting
         on the user — and ends the turn with whatever text it had, possibly
-        none. Returns None if Stop was pressed or the wait ran out with no
-        answer.
+        none. When no answer is `owed`, any message ends it. It also ends when
+        the agent has nothing left to do, with the last thing it said.
+        Returns None if Stop was pressed or the wait ran out with no answer.
         """
-        answered = bool(answer)
+        answer = ""
+        answered = False
+        idle_reads = 0
+        newest, moved = self._chat_seq, time.monotonic()
         deadline = time.monotonic() + REPLY_WAIT_SECONDS
         while time.monotonic() < deadline:
+            idle_reads = idle_reads + 1 if self._idle else 0
             ready = self._steady(binary, session)
             self._report_steps(baseline)
-            for seq, message_id, text, direct, choices in ready:
-                if seq <= baseline:
-                    continue
+            for message in ready:
                 # The live stream may have put it in the conversation already;
                 # it is still the answer.
-                if text:
-                    self._relay(seq, message_id, text)
-                self._relay_choices(choices)
-                if direct:
-                    if text:
-                        answer = text
-                    if text or choices:
-                        answered = True
+                self._relay_message(message)
+                seq, _message_id, text, answers, _choices = message
+                if seq > baseline:
+                    answer = text or answer
+                    answered = answered or answers or not owed
             if answered:
                 return answer
+            if self._chat_seq != newest:
+                newest, moved = self._chat_seq, time.monotonic()
+            # Three reads, so that a last message has been read twice.
+            if idle_reads >= 3 or (
+                not self._live_status and time.monotonic() - moved > QUIET_SECONDS
+            ):
+                return answer
             # The live stream relays a message only once it is complete,
-            # so a direct answer it has already put in the conversation
+            # so an answer it has already put in the conversation
             # needs no second read: it is the answer now. Waiting for the
             # poll to agree kept a followed turn open for a full poll cycle
             # or two after its answer was already on screen.
-            for seq, message_id, text, direct, choices in self._current_messages:
-                if seq <= baseline or not direct:
+            for seq, message_id, text, answers, choices in self._current_messages:
+                if seq <= baseline or not (answers or not owed):
                     continue
                 if message_id in self._relayed and (text or choices):
                     return text
@@ -861,7 +1027,7 @@ class MuseAiWorker(_TurnWorker):
                 if self._cancelled:
                     return None
                 time.sleep(0.1)
-        return answer if answered else None
+        return None
 
     def _teardown(self) -> None:
         for proc in (self._proc, self._watcher):

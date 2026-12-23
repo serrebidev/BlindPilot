@@ -1899,19 +1899,18 @@ def test_a_reused_connection_does_not_create_a_second_session():
 # -- the reply wait, the turn's end, and the held connection --------------
 
 
-def test_a_turn_that_ends_before_the_reply_reports_one_terminal_callback():
+def test_an_error_before_the_reply_reports_one_terminal_callback():
     """A turn whose end arrives before the awaited reply used to end twice.
 
     The ending event went to _handle_event, whose "turn over" answer was
-    dropped, so the worker reported the completion and then a failure when
-    the reply never came. Exactly one terminal callback is the property.
+    dropped, so the worker reported that end and then a failure when the
+    reply never came. Exactly one terminal callback is the property.
     """
     from hermes_worker import HeldConnection
 
     events: list[tuple[str, str]] = []
     held = HeldConnection()
-    transport = _FakeTransport([_event("message.complete", {"status": "complete", "text": "hi"})])
-    held.keep(transport, "live-1")
+    held.keep(_FakeTransport([_event("error", {"message": "no provider"})]), "live-1")
     worker = _worker(
         on_complete=lambda text: events.append(("complete", text)),
         on_failed=lambda text: events.append(("failed", text)),
@@ -1920,7 +1919,7 @@ def test_a_turn_that_ends_before_the_reply_reports_one_terminal_callback():
 
     worker._do_run()
 
-    assert events == [("complete", "hi")]
+    assert events == [("failed", "no provider")]
 
 
 def test_a_reply_wait_runs_out_by_the_clock_not_by_empty_reads(monkeypatch):

@@ -53,3 +53,16 @@ The web client's working line ("Fetching release", "Searching") comes from `agen
 During a turn, BlindPilot runs `muse-cli watch` with `BLINDPILOT_MUSEAI_WATCH=<chat id>`; the compatibility hook then subscribes as the web client does and prints each event line as it arrives. Activity text for the turn's chat goes on the status line and the live step row; `online` is skipped. If the stream ends early, the history-based step count takes over again. The watcher ends with the turn.
 
 The web client's Activity panel is a second subscription on the same connection: `activity.subscribe` with `{capabilities: ["ACTIVITY_FEED_GOALS"]}` (verified live on 2026-10-09). It then delivers `activity.updated` events for the whole account as work happens. Each carries one task: `message_id` (`activity_thread:<id>`), `title`, `status_title` ("Running commands", "Finished activity"), `subtitle` (what it is doing now), `timestamp`, and `details` with `activity_thread_agent_id` (the chat's agent) and `goal_actions`, one per tool call: `id`, `kind` (`tool_call`), `status` (`SUCCESS` when done), `title` ("Deleted /home/hatch/workspace/bp-test.txt"), `subtitle`, and `report`, whose first backquoted span is the command ("Executed `rm -f ...` in `/home/hatch`"). Every event repeats the whole task, so a client keeps what it has shown per task and per call. The saved `activity.list` log is not the same thing: it lags, and a web search seen live never appeared in it. The compatibility hook's watcher opens both subscriptions; BlindPilot keeps only tasks whose agent is one seen in the turn's chat, and turns each task, step and call into a conversation row as it arrives. `delta.message_done` on the chat stream carries each finished message's text in `transcript.messages[].content[]` (`type: "text"`), so status messages reach the conversation without waiting for a history read.
+
+## Messages and the end of a turn
+
+Checked on 2026-12-23 against muse-cli 0.3.35 with read-only history of 18 chats and two test messages in a side chat.
+
+- `metadata.message_kind` is `commentary` for what the agent says before the work ("Let me look"). It is never the answer, but `muse-cli send --wait` returns it, because it returns the first finished message.
+- `reply_to_message_id` says nothing about whether a message answers. Half of all agent messages carry one, final answers included.
+- A message being written has text but no `status`, and keeps its `seq` when it is finished. A notice such as `connection_link_followup` never gets a `status`.
+- `agent.status` with `activity_code: online` means the agent has nothing left to do. It is also sent when a subscription starts on an idle chat.
+- Files and pictures are `delta.presentation` events with `kind` `file` or `image` and the name in `display_text`. Other kinds (`browser_task`, `navigation`, `pairing_launcher`) are controls of the web client.
+- `chat.history` returns at most 200 events, whatever `limit` says.
+- muse-cli percent-encodes `--param` values itself.
+- An outgoing message is one Noise frame, so at most 65,535 bytes. Messages too long for a Windows command line go through standard input with `BLINDPILOT_MUSEAI_STDIN` set.

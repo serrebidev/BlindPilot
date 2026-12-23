@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.17 - 2026-12-23
+
+An audit of muse.ai, Hermes and opencode.
+
+- muse.ai: a turn no longer ends on "let me look", and an answer that quotes an earlier message now ends it instead of leaving the tab working for up to an hour. An old unanswered question no longer hides new messages or is asked again on every send. Messages keep their order, one still being written is not lost, and sent files are named. A message that arrived is no longer reported as refused. Messages up to 60 KB can be sent (Windows stopped at 32 KB), and ones starting with a dash. A chat that cannot be read says so instead of opening empty. Schedule history uses local time.
+- Hermes: a reopened conversation can be reopened again, and takes the picked model. Background work that reports between messages is no longer taken for the answer to yours. The history list leaves out Hermes's internal sessions, names untitled ones, and finds older conversations in a folder. A lost connection is reported at once.
+- opencode: reopened opencode 2 conversations show the answers. Bypass permissions no longer saves permanent grants in opencode, and a relative data folder works.
+
 ## v0.78.16 - 2026-12-23
 
 An audit of backup, restore and kept transcripts. v0.78.15 was tagged but never published; its fix is in this release.

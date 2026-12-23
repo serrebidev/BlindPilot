@@ -129,6 +129,7 @@ FAKES: list[tuple[str, str, str, bool]] = [
     # Cancels the worker on the first empty read; the stream still ends like a
     # pipe when the frames run out.
     ("test_hermes_worker", "_CancelOnEmptyRead", "kl([])", True),
+    ("test_hermes_worker", "_Gateway", "kl([], {}, {}, {})", False),
 ]
 
 REAL: list[tuple[str, object, bool]] = [

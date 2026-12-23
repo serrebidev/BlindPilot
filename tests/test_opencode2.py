@@ -668,7 +668,7 @@ def test_plan_mode_selects_the_plan_agent_and_fails_clearly_without_one(monkeypa
 @pytest.mark.parametrize(
     "mode, action, decision",
     [
-        ("bypassPermissions", "bash", "always"),
+        ("bypassPermissions", "bash", "once"),
         ("auto", "bash", "once"),
         ("acceptEdits", "edit", "once"),
         ("acceptEdits", "bash", "reject"),

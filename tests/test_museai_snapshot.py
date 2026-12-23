@@ -10,6 +10,8 @@ fixtures are the real payload shape muse-cli returns for such a message
 fields the snapshot does not read.
 """
 
+import pytest
+
 import museai_backend
 
 
@@ -184,3 +186,51 @@ def test_snapshot_keeps_older_decisions_with_their_messages(monkeypatch):
     assert "to choose" not in second.split("All done.")[0]
     assert second.index("All done.") < second.index("Muse asks you to choose:")
     assert second.count("Option:") == 2
+
+
+def test_a_chat_that_cannot_be_read_is_an_error_not_an_empty_chat(monkeypatch):
+    monkeypatch.setattr(museai_backend, "_cli_json", lambda *_a, **_k: None)
+    with pytest.raises(ValueError, match="could not be read"):
+        museai_backend.museai_chat_snapshot("chat-1")
+
+
+def test_an_unanswered_message_does_not_look_answered_by_an_older_question(monkeypatch):
+    turns, _sequence = _snapshot(
+        monkeypatch,
+        [
+            _event("message.user", 1, content="First"),
+            _decision_event(2),
+            _event("message.user", 3, content="Something else"),
+        ],
+    )
+    assert turns[-1] == ("Something else", "")
+
+
+def test_snapshot_names_sent_files_and_connection_notices(monkeypatch):
+    turns, sequence = _snapshot(
+        monkeypatch,
+        [
+            _event("message.user", 1, content="Draw a cat"),
+            _event("delta.presentation", 2, kind="image", display_text="cat.webp"),
+            _event("delta.presentation", 3, kind="browser_task", display_text="Browsing"),
+            _event(
+                "message.assistant",
+                4,
+                content="WhatsApp is connected.",
+                metadata={"message_kind": "connection_link_followup"},
+            ),
+        ],
+    )
+    assert turns == [("Draw a cat", "muse.ai sent an image: cat.webp\n\nWhatsApp is connected.")]
+    assert sequence == 4
+
+
+def test_the_idle_check_survives_events_it_does_not_know(monkeypatch):
+    events = [
+        "junk",
+        {"event_name": "message.assistant", "seq": 7, "payload": ["odd"]},
+        _event("delta.presentation", 8, kind="file", display_text="notes.md"),
+        _event("delta.presentation", 9, kind="navigation"),
+    ]
+    monkeypatch.setattr(museai_backend, "_cli_json", lambda *_a, **_k: {"chat_events": events})
+    assert museai_backend.museai_latest_seq("chat-1") == 8

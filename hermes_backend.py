@@ -1727,7 +1727,7 @@ def _model_rows(payload: dict) -> tuple[list[str], str]:
     return models, current
 
 
-SESSION_DENY_SOURCES = ("kanban", "tool")
+SESSION_DENY_SOURCES = ("kanban", "tool", "oneshot", "subagent")
 
 
 def _ready_or_fail(transport: Transport, deadline_seconds: float) -> str:
@@ -1747,6 +1747,25 @@ def _ready_or_fail(transport: Transport, deadline_seconds: float) -> str:
         if isinstance(params, dict) and params.get("type") == "gateway.ready":
             return ""
     return "Hermes did not respond in time."
+
+
+def _ask(transport: Transport, request_id: int, method: str, params: dict) -> tuple[Any, str]:
+    """One request and its result, or ``(None, why)``; a dropped connection ends the wait."""
+    transport.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+    deadline = time.monotonic() + MODEL_QUERY_TIMEOUT
+    while time.monotonic() < deadline:
+        frame = transport.receive(0.5)
+        if frame is None:
+            if not transport.connected():
+                return None, transport.failure_detail() or "Hermes closed the connection."
+            continue
+        if frame.get("id") != request_id:
+            continue
+        error = frame.get("error")
+        if isinstance(error, dict):
+            return None, str(error.get("message") or f"Hermes refused {method}.")
+        return frame.get("result"), ""
+    return None, "Hermes did not answer in time."
 
 
 def hermes_session_catalog(
@@ -1790,71 +1809,43 @@ def hermes_session_catalog(
         if problem:
             return [], set(), problem
 
-        transport.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "session.list", "params": {"limit": 200}}
-        )
+        result, problem = _ask(transport, 1, "session.list", {"limit": 200})
+        if problem:
+            return [], set(), problem
+        if not isinstance(result, dict):
+            return [], set(), "Hermes returned no session list."
         sessions: list[dict] = []
-        error = ""
-        deadline = time.monotonic() + MODEL_QUERY_TIMEOUT
-        while time.monotonic() < deadline:
-            frame = transport.receive(0.5)
-            if frame is None:
+        for row in result.get("sessions") or []:
+            if not isinstance(row, dict):
                 continue
-            if frame.get("id") != 1:
+            source = str(row.get("source") or "").strip().lower()
+            if source in SESSION_DENY_SOURCES:
                 continue
-            if isinstance(frame.get("error"), dict):
-                error = str(frame["error"].get("message") or "Hermes could not list its sessions.")
-                break
-            result = frame.get("result")
-            if not isinstance(result, dict):
-                error = "Hermes returned no session list."
-                break
-            for row in result.get("sessions") or []:
-                if not isinstance(row, dict):
-                    continue
-                source = str(row.get("source") or "").strip().lower()
-                if source in SESSION_DENY_SOURCES:
-                    continue
-                try:
-                    sessions.append(
-                        {
-                            "id": str(row.get("id") or ""),
-                            "title": str(row.get("title") or ""),
-                            "preview": str(row.get("preview") or ""),
-                            "message_count": int(row.get("message_count") or 0),
-                            "source": source,
-                            "started_at": float(row.get("started_at") or 0),
-                        }
-                    )
-                except (TypeError, ValueError):
-                    # One row with a field that does not parse must not lose
-                    # the whole list.
-                    continue
-            break
-        if error:
-            return [], set(), error
+            try:
+                sessions.append(
+                    {
+                        "id": str(row.get("id") or ""),
+                        "title": str(row.get("title") or ""),
+                        "preview": str(row.get("preview") or ""),
+                        "message_count": int(row.get("message_count") or 0),
+                        "source": source,
+                        "started_at": float(row.get("started_at") or 0),
+                    }
+                )
+            except (TypeError, ValueError):
+                # One row with a field that does not parse must not lose
+                # the whole list.
+                continue
 
-        transport.send({"jsonrpc": "2.0", "id": 2, "method": "session.active_list", "params": {}})
-        live: set[str] = set()
-        deadline = time.monotonic() + MODEL_QUERY_TIMEOUT
-        while time.monotonic() < deadline:
-            frame = transport.receive(0.5)
-            if frame is None:
-                continue
-            if frame.get("id") != 2:
-                continue
-            if isinstance(frame.get("error"), dict):
-                # Attaching is a bonus on top of the list; a refusal to
-                # enumerate live sessions must not lose the list itself.
-                break
-            result = frame.get("result")
-            if isinstance(result, dict):
-                for row in result.get("sessions") or []:
-                    if isinstance(row, dict):
-                        key = str(row.get("session_key") or "")
-                        if key:
-                            live.add(key)
-            break
+        # Attaching is a bonus on top of the list; a refusal to enumerate
+        # live sessions must not lose the list itself.
+        result, _problem = _ask(transport, 2, "session.active_list", {})
+        rows = result.get("sessions") if isinstance(result, dict) else None
+        live = {
+            str(row["session_key"])
+            for row in rows or []
+            if isinstance(row, dict) and row.get("session_key")
+        }
         return sessions, live, ""
     finally:
         transport.close()
@@ -1877,16 +1868,7 @@ def hermes_slash_commands(cwd: Optional[str] = None) -> list[tuple[str, str]]:
     try:
         if _ready_or_fail(transport, MODEL_QUERY_TIMEOUT):
             return []
-        transport.send(
-            {"jsonrpc": "2.0", "id": 1, "method": "complete.slash", "params": {"text": "/"}}
-        )
-        deadline = time.monotonic() + MODEL_QUERY_TIMEOUT
-        while time.monotonic() < deadline:
-            frame = transport.receive(0.5)
-            if frame is None or frame.get("id") != 1:
-                continue
-            return _slash_rows(frame.get("result"))
-        return []
+        return _slash_rows(_ask(transport, 1, "complete.slash", {"text": "/"})[0])
     finally:
         transport.close()
 
@@ -1940,28 +1922,17 @@ def hermes_model_options(
         if problem:
             return [], [], "", "", problem
 
-        transport.send({"jsonrpc": "2.0", "id": 1, "method": "model.options", "params": {}})
-        deadline = time.monotonic() + MODEL_QUERY_TIMEOUT
-        while time.monotonic() < deadline:
-            frame = transport.receive(0.5)
-            if frame is None:
-                continue
-            if frame.get("id") != 1:
-                continue
-            error = frame.get("error")
-            if isinstance(error, dict):
-                message = error.get("message")
-                return [], [], "", "", str(message or "Hermes could not list its models.")
-            result = frame.get("result")
-            if not isinstance(result, dict):
-                return [], [], "", "", "Hermes returned no model list."
-            models, current = _model_rows(result)
-            if not models:
-                return [], [], "", "", "Hermes reported no usable models."
-            # The catalog does not carry the reasoning levels, because they are
-            # not per-provider: Hermes accepts the same fixed set for every
-            # model and simply ignores one a model cannot use.
-            return models, list(HERMES_EFFORTS), current, "", ""
-        return [], [], "", "", "Hermes did not answer the model request in time."
+        result, problem = _ask(transport, 1, "model.options", {})
+        if problem:
+            return [], [], "", "", problem
+        if not isinstance(result, dict):
+            return [], [], "", "", "Hermes returned no model list."
+        models, current = _model_rows(result)
+        if not models:
+            return [], [], "", "", "Hermes reported no usable models."
+        # The catalog does not carry the reasoning levels, because they are
+        # not per-provider: Hermes accepts the same fixed set for every
+        # model and simply ignores one a model cannot use.
+        return models, list(HERMES_EFFORTS), current, "", ""
     finally:
         transport.close()

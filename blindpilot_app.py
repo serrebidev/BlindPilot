@@ -470,7 +470,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.16"
+APP_VERSION = "0.78.17"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -4049,7 +4049,13 @@ class MuseAiDialog(wx.Dialog):
             self.status.SetLabel(message)
             announce(message)
             return
-        done(result)
+        try:
+            done(result)
+        except ValueError as exc:
+            # Something in the answer cannot be read. Silence would leave the
+            # user waiting for a window that is not coming.
+            self.status.SetLabel(str(exc))
+            announce(str(exc))
 
     def Destroy(self) -> bool:  # type: ignore[override]
         self._action_task.close()
@@ -4236,7 +4242,7 @@ class MuseAiDialog(wx.Dialog):
         item = cast(dict, value)
         choices = [
             part
-            for part in item.get("items", [])
+            for part in item.get("items") or []
             if isinstance(part, dict) and part.get("selectable") is not False and part.get("id")
         ]
         parts = None
@@ -13418,7 +13424,7 @@ class SessionPanel(wx.Panel):
             from museai_backend import museai_latest_seq
 
             latest = museai_latest_seq(session)
-            wx.CallAfter(self._museai_checked, session, latest)
+            _call_after_alive(self._museai_checked, session, latest)
 
         threading.Thread(target=look, daemon=True).start()
 
@@ -13427,13 +13433,17 @@ class SessionPanel(wx.Panel):
             return
         seen = getattr(self, "_museai_seen", None)
         if seen is not None and latest > seen and not self._run_in_progress():
-            self._follow_museai()
+            self._follow_museai(said="More from muse.ai.")
             return
         if latest and not seen:
             self._museai_seen = latest
         self._watch_museai_later()
 
-    def _follow_museai(self, session: Optional[str] = None) -> None:
+    def _follow_museai(
+        self,
+        session: Optional[str] = None,
+        said: str = "muse.ai is still working on this. Following it.",
+    ) -> None:
         """A turn with nothing to send that reads what muse.ai posts next."""
         if (
             not self
@@ -13449,7 +13459,7 @@ class SessionPanel(wx.Panel):
         self._streamed_assistant = ""
         self._stopping = False
         self._turns.append(Turn(prompt="", response_number=self._response_count + 1))
-        self._announce("muse.ai is still working on this. Following it.")
+        self._announce(said)
         self.send_btn.Disable()
         self._earcons.start_progress()
         self._show_working()
@@ -13789,10 +13799,16 @@ class SessionPanel(wx.Panel):
         if not widget_id or not options:
             return
         existing = [row for row in self._rows if row.decision_id == widget_id]
+        if choice.get("earlier") and not existing:
+            # Settled before this turn, and in the list as text.
+            return
         if existing:
             # Already in the list; the only news a decision can still bring
-            # is its pick.
-            if picked:
+            # is its pick, and every turn reads the chat's older picks again.
+            if picked and not any(
+                row.kind == "option" and row.label.endswith(("(answered)", "(your answer)"))
+                for row in existing
+            ):
                 for row in existing:
                     if row.kind == "option" and row.payload == picked:
                         row.label = f"Option: {picked} (answered)"

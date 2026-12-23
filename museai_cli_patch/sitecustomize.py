@@ -44,6 +44,21 @@ def install():
     if installed == "0.3.2":
         _reassemble_chunks(gateway)
     _stream_watch()
+    _long_send()
+
+
+def _long_send():
+    from muse_cli import cli
+
+    plain_send = cli.cmd_send
+
+    # Windows starts no process with more than 32,767 characters of arguments.
+    def send(args):
+        if os.environ.get("BLINDPILOT_MUSEAI_STDIN"):
+            args.text = sys.stdin.buffer.read().decode("utf-8")
+        return plain_send(args)
+
+    cli.cmd_send = send
 
 
 def _reassemble_chunks(gateway):
