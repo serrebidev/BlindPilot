@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Calls to Muse: what is asked of muse-cli's engine, and what is said."""
 
+import logging
 import os
 import subprocess
 import sys
@@ -302,3 +303,40 @@ def test_the_window_has_the_item_and_its_key_and_hangs_up_on_close(wx_app, monke
         assert hung_up == [True]
     finally:
         frame.Destroy()
+
+
+def test_the_engines_errors_land_in_the_call_log(engine, monkeypatch, tmp_path):
+    """The engine's stderr used to go to DEVNULL, so a call that failed
+    in its audio layer left nothing anywhere. It is appended to a file
+    in the log directory now, where a bug report can reach it."""
+    monkeypatch.setattr(museai_call.diagnostics, "log_dir", lambda: tmp_path)
+    engine('print("engine trouble", file=sys.stderr, flush=True)')
+    call, _said, active = _call()
+    assert active.wait(20)
+    call.hang_up()
+    _finish(call)
+    assert "engine trouble" in (tmp_path / museai_call.ENGINE_LOG_NAME).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_a_failed_call_is_logged_with_its_reason(engine, caplog):
+    """The words a call ends with are in the log as well as said, so a
+    failure reported later can be checked against what happened."""
+    engine("say(state='error', message='No microphone')")
+    with caplog.at_level(logging.WARNING, logger="blindpilot.museai_call"):
+        call, _said, _active = _call()
+        _finish(call)
+    assert any(
+        "No microphone" in record.getMessage() for record in caplog.records
+    )
+
+
+def test_the_engines_exit_code_is_logged(engine, caplog):
+    """An engine that stops mid-call says so in the log, with the code
+    it exited with; a clean exit logs nothing at warning level."""
+    engine("raise SystemExit(3)")
+    with caplog.at_level(logging.WARNING, logger="blindpilot.museai_call"):
+        call, _said, _active = _call()
+        _finish(call)
+    assert any("code 3" in record.getMessage() for record in caplog.records)

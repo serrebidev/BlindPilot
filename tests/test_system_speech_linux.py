@@ -9,15 +9,20 @@ a fake client that stands in for the server.
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import pytest
 
 import system_speech
 from system_speech import (
+    LindaFirstOutput,
+    LindaNotHeard,
+    LindaOutput,
     SpeechdOutput,
     SystemSpeech,
     collect_speechd_voices,
+    linda_timeout,
     parse_speechd_voice_label,
     primary_language,
     speechd_rate,
@@ -175,6 +180,157 @@ def test_system_speech_on_linux_goes_through_speech_dispatcher(monkeypatch):
     assert "Alan (rhvoice, en-GB)" in speech.voices()
     speech.speak("Hello.", threading.Event())
     assert client.spoken == ["Hello."]
+
+
+class FakeLindaProc:
+    """One scripted ``linda say`` process."""
+
+    def __init__(self, code=0, err=b""):
+        self.returncode = None
+        self._code = code
+        self._err = err
+        self.argv = None
+        self.terminated = False
+
+    def communicate(self, timeout=None):
+        self.returncode = self._code
+        return b"", self._err
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.returncode = -9
+
+
+class FakeLindaPopen:
+    def __init__(self, code=0, err=b""):
+        self._code = code
+        self._err = err
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        proc = FakeLindaProc(self._code, self._err)
+        proc.argv = argv
+        self.calls.append(argv)
+        return proc
+
+
+class FakeLinda:
+    """A Linda output that speaks, or reports it could not."""
+
+    def __init__(self, error=None):
+        self.spoken = []
+        self.error = error
+        self.silenced = 0
+
+    def speak(self, text, interrupt=False):
+        if self.error is not None:
+            raise self.error
+        self.spoken.append(text)
+
+    def silence(self):
+        self.silenced += 1
+
+
+def test_linda_speaks_with_lindas_own_voice_and_settings():
+    """``linda say`` is handed the text and a timeout, nothing else:
+    no voice, rate or volume of BlindPilot's, because speaking through
+    Linda means Linda's own configuration rules what is heard."""
+    popen = FakeLindaPopen()
+    output = LindaOutput(path="/usr/local/bin/linda", popen=popen)
+    output.speak("Hello there.")
+    assert popen.calls == [
+        ["/usr/local/bin/linda", "say", "--timeout", "30", "--", "Hello there."]
+    ]
+    assert linda_timeout("x" * 10) == 30.0
+    assert linda_timeout("x" * 1000) == 200.0
+    assert linda_timeout("x" * 100000) == 900.0
+
+
+@pytest.mark.parametrize("code", [2, 3, 4])
+def test_linda_codes_that_mean_nothing_was_heard_raise(code):
+    """A mistake in the request, a synthesizer that did not load and
+    audio that could not be set up all mean the text was not heard, so
+    the caller can fall back to Speech Dispatcher for that utterance."""
+    popen = FakeLindaPopen(code=code, err=b"linda say: it failed\n")
+    output = LindaOutput(path="/usr/local/bin/linda", popen=popen)
+    with pytest.raises(LindaNotHeard):
+        output.speak("Hello there.")
+
+
+@pytest.mark.parametrize("code", [1, 5, 6])
+def test_linda_codes_after_speech_started_do_not_raise(code, caplog):
+    """An error after speech started, a timeout and an interruption
+    mean the text may have been heard in part: falling back would say
+    it twice, so these are logged and left spoken."""
+    popen = FakeLindaPopen(code=code, err=b"linda say: stopped\n")
+    output = LindaOutput(path="/usr/local/bin/linda", popen=popen)
+    with caplog.at_level(logging.WARNING, logger="blindpilot.system_speech"):
+        output.speak("Hello there.")
+    assert any(f"exited {code}" in record.getMessage() for record in caplog.records)
+
+
+def test_linda_missing_from_the_path_raises_not_heard(monkeypatch):
+    """No linda on the path is the ordinary case on most machines, and
+    it is a fallback like any other, not an error."""
+    monkeypatch.setattr(system_speech.shutil, "which", lambda _name: None)
+    output = LindaOutput(popen=FakeLindaPopen())
+    with pytest.raises(LindaNotHeard):
+        output.speak("Hello there.")
+
+
+def test_linux_speech_prefers_linda_and_falls_back_per_utterance():
+    """Linda speaks while it can; the utterance it reports unheard,
+    and only that one, goes to Speech Dispatcher instead."""
+    linda = FakeLinda()
+    client = FakeSpeechdClient()
+    output = LindaFirstOutput(linda=linda, speechd=SpeechdOutput(client))
+    output.speak("One.")
+    assert linda.spoken == ["One."]
+    assert client.spoken == []
+    linda.error = LindaNotHeard("linda say exited 3: no synthesizer")
+    output.speak("Two.")
+    assert linda.spoken == ["One."]
+    assert client.spoken == ["Two."]
+    output.silence()
+    assert linda.silenced == 1
+    assert client.cancelled == 1
+
+
+def test_a_chosen_voice_chooses_speech_dispatcher():
+    """The voices BlindPilot offers on Linux are Speech Dispatcher
+    labels, so picking one is picking Speech Dispatcher; Linda speaks
+    only while no voice has been chosen."""
+    linda = FakeLinda()
+    client = FakeSpeechdClient()
+    output = LindaFirstOutput(linda=linda, speechd=SpeechdOutput(client))
+    assert "Alan (rhvoice, en-GB)" in output.list_voices()
+    output.set_voice("Alan (rhvoice, en-GB)")
+    output.speak("Three.")
+    assert client.spoken == ["Three."]
+    assert linda.spoken == []
+
+
+def test_system_speech_on_linux_speaks_through_linda_first(monkeypatch):
+    """End to end through SystemSpeech on Linux: with Linda there, it
+    speaks, and Speech Dispatcher is not asked to."""
+    monkeypatch.setattr(system_speech.sys, "platform", "linux")
+    linda = FakeLinda()
+    monkeypatch.setattr(system_speech, "LindaOutput", lambda: linda)
+    client = FakeSpeechdClient()
+    monkeypatch.setattr(system_speech, "SpeechdOutput", lambda: SpeechdOutput(client))
+    monkeypatch.setattr(system_speech, "sapi32_helper_path", lambda: None)
+    prim = pytest.importorskip("prism_speech", reason="prism_speech not importable")
+    monkeypatch.setattr(prim, "prism_library_path", lambda: None)
+    speech = SystemSpeech()
+    speech.speak("Hello.", threading.Event())
+    assert linda.spoken == ["Hello."]
+    assert client.spoken == []
 
 
 def test_live_voices_skip_when_no_server_is_reachable():

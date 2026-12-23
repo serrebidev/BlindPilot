@@ -1,8 +1,10 @@
 """Independent system speech: a voice separate from the screen reader.
 
-``SAPI5`` speaks through module-level SAPI directly on Windows, and Speech
-Dispatcher directly on Linux, so nothing here changes NVDA/JAWS/Orca
-navigation speech. Settings persist per user (voice, rate, volume,
+``SAPI5`` speaks through module-level SAPI directly on Windows. On Linux
+the speech goes through Linda when Linda is there (``linda say``, with
+Linda's own voice and settings) and through Speech Dispatcher directly
+when it is not, so nothing here changes NVDA/JAWS/Orca/Linda navigation
+speech. Settings persist per user (voice, rate, volume,
 enabled, speak-responses); a per-conversation override (inherit/on/off)
 lives in the preferences config keyed by session id.
 """
@@ -10,13 +12,17 @@ lives in the preferences config keyed by session id.
 from __future__ import annotations
 
 import atexit
+import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+
+logger = logging.getLogger("blindpilot.system_speech")
 
 DEFAULT_RATE = 0
 DEFAULT_VOLUME = 100
@@ -246,6 +252,191 @@ class SpeechdOutput:
     def silence(self) -> None:
         # Default scope is this client only: Orca keeps speaking.
         self._client.cancel()
+
+
+# ----- Linux: Linda first, Speech Dispatcher behind it -----
+#
+# ``linda say`` is the command Linda offers other programs: it loads
+# Linda's configured synthesizer with Linda's own voice, rate and volume
+# and speaks the text, and its exit code says whether the text was heard
+# (linda-say(1)): 2 is a mistake in what it was given, 3 the synthesizer
+# did not load, 4 nothing could be heard. Those three mean the utterance
+# never reached the user's ears, so the caller falls back to Speech
+# Dispatcher for it. Any other failure (1, 5, 6) means speech started
+# and may have been heard in part, so falling back would say it twice;
+# those are logged instead. What Linda says is never overridden from
+# here: its voice and rate are Linda's own settings, which is the point
+# of speaking through it.
+
+#: `linda say` exit codes that mean the text was not heard at all.
+LINDA_NOT_HEARD_CODES = frozenset({2, 3, 4})
+
+
+class LindaNotHeard(Exception):
+    """Linda was asked to speak and reported that nothing was heard."""
+
+
+def linda_timeout(text: str) -> float:
+    """Seconds ``linda say`` is given to finish one utterance.
+
+    Its own default is 30, which a long response spoken at a normal
+    rate outlasts; the allowance grows with the text and is capped.
+    """
+    return min(900.0, max(30.0, len(text) / 5.0))
+
+
+class LindaOutput:
+    """Speech through Linda, one ``linda say`` process per utterance.
+
+    Speaking waits until the utterance ends, as the system voice's
+    callers expect: they speak on their own thread, and ``silence``
+    ends the process, which ends the wait. Linda's own configuration
+    rules the voice, so there is no voice, rate or volume to set here.
+    """
+
+    def __init__(self, path: Optional[str] = None, popen: Any = None) -> None:
+        self._path = path
+        self._popen = popen if popen is not None else subprocess.Popen
+        self._proc: Any = None
+        self._lock = threading.Lock()
+
+    def _binary(self) -> Optional[str]:
+        return self._path or shutil.which("linda")
+
+    def speak(self, text: str, interrupt: bool = False) -> None:
+        if interrupt:
+            self.silence()
+        binary = self._binary()
+        if binary is None:
+            raise LindaNotHeard("linda is not on the path")
+        timeout = linda_timeout(text)
+        argv = [binary, "say", "--timeout", f"{timeout:.0f}", "--", text]
+        try:
+            proc = self._popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as error:
+            raise LindaNotHeard(f"linda say could not start: {error}") from error
+        with self._lock:
+            self._proc = proc
+        try:
+            _out, err = proc.communicate(timeout=timeout + 30.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            logger.warning(
+                "linda say did not finish a %d-character utterance; killed", len(text)
+            )
+            return
+        finally:
+            with self._lock:
+                if self._proc is proc:
+                    self._proc = None
+        code = proc.returncode
+        if code == 0:
+            return
+        lines = (err or b"").decode("utf-8", "replace").strip().splitlines()
+        detail = lines[0] if lines else ""
+        if code in LINDA_NOT_HEARD_CODES:
+            raise LindaNotHeard(f"linda say exited {code}: {detail}")
+        logger.warning("linda say exited %s: %s", code, detail)
+
+    def silence(self) -> None:
+        with self._lock:
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+
+    def list_voices(self) -> list[str]:
+        """The synthesizer voices Linda reports, for completeness; the
+        voice itself is chosen in Linda, not here."""
+        binary = self._binary()
+        if binary is None:
+            return []
+        try:
+            done = subprocess.run(
+                [binary, "say", "--list-voices"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if done.returncode != 0:
+            return []
+        return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+
+
+class LindaFirstOutput:
+    """Linda when it can speak, Speech Dispatcher when it cannot.
+
+    A voice chosen in BlindPilot is a Speech Dispatcher label, so
+    choosing one chooses Speech Dispatcher; with none chosen, Linda
+    speaks, with its own voice and settings. Rate and volume are
+    BlindPilot's own, so they belong to the Speech Dispatcher side;
+    Linda keeps its own.
+    """
+
+    def __init__(
+        self,
+        linda: Any = None,
+        speechd: Any = None,
+        linda_factory: Any = None,
+        speechd_factory: Any = None,
+    ) -> None:
+        self._linda = linda
+        self._speechd = speechd
+        self._linda_factory = linda_factory
+        self._speechd_factory = speechd_factory
+        self._chose_speechd = False
+
+    def _ensure_linda(self) -> Any:
+        if self._linda is None:
+            factory = self._linda_factory or LindaOutput
+            self._linda = factory()
+        return self._linda
+
+    def _ensure_speechd(self) -> Any:
+        if self._speechd is None:
+            factory = self._speechd_factory or SpeechdOutput
+            self._speechd = factory()
+        return self._speechd
+
+    def list_voices(self) -> list[str]:
+        try:
+            return list(self._ensure_speechd().list_voices())
+        except Exception:
+            return []
+
+    def set_voice(self, label: str) -> None:
+        self._ensure_speechd().set_voice(label)
+        self._chose_speechd = True
+
+    def set_rate(self, rate: int) -> None:
+        try:
+            self._ensure_speechd().set_rate(rate)
+        except Exception:
+            pass
+
+    def set_volume(self, volume: int) -> None:
+        try:
+            self._ensure_speechd().set_volume(volume)
+        except Exception:
+            pass
+
+    def speak(self, text: str, interrupt: bool = False) -> None:
+        if not self._chose_speechd:
+            try:
+                self._ensure_linda().speak(text, interrupt)
+                return
+            except LindaNotHeard as error:
+                logger.warning("%s; speaking through Speech Dispatcher instead", error)
+        self._ensure_speechd().speak(text, interrupt)
+
+    def silence(self) -> None:
+        for ensure in (self._ensure_linda, self._ensure_speechd):
+            try:
+                ensure().silence()
+            except Exception:
+                pass
 
 
 # ----- Windows: 32-bit SAPI voices through the helper -----
@@ -598,11 +789,12 @@ class WindowsSpeechOutput(LayeredSpeechOutput):
 
 
 class LinuxSpeechOutput(LayeredSpeechOutput):
-    """Layered speech on Linux: Speech Dispatcher natively, Prism beside it."""
+    """Layered speech on Linux: Linda natively, with Speech Dispatcher
+    behind it, and Prism beside them."""
 
     def _ensure_native(self) -> Any:
         if self._native is None:
-            self._native = SpeechdOutput()
+            self._native = LindaFirstOutput()
         return self._native
 
 
@@ -676,5 +868,8 @@ class SystemSpeech:
             output.speak(text)
             if cancel.is_set():  # Stop came while the engine was starting.
                 output.silence()
-        except Exception:
-            pass
+        except Exception as error:
+            # A speech failure used to vanish here, and a silent voice is
+            # indistinguishable from nothing to say. The log is the one
+            # place it can always be said; the text itself is never logged.
+            logger.warning("system speech could not speak: %s", error)

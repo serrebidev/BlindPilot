@@ -9,6 +9,7 @@ away cannot leave a call running.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -18,11 +19,18 @@ from typing import Callable, Optional
 import wx
 
 import agent_backends
+import diagnostics
 import museai_backend
 import owned_process
 from process_utils import end_process_group, no_window_kwargs, own_group_kwargs
 
+logger = logging.getLogger("blindpilot.museai_call")
+
 _ATTEMPT = "blindpilot"
+#: Where the call engine's own output goes. The engine reports its
+#: troubles (its audio layer among them) on stderr, and sending that to
+#: DEVNULL left a failed call with nothing anywhere saying why.
+ENGINE_LOG_NAME = "muse-call.log"
 # The engine allows itself about 15 seconds to close the audio and hang up.
 _HANG_UP_SECONDS = 25.0
 _INSTALL_SECONDS = 600.0
@@ -32,13 +40,28 @@ _calls_lock = threading.Lock()
 
 
 def _start_process(argv: list[str], **kwargs) -> subprocess.Popen:
+    kwargs.setdefault("stderr", subprocess.DEVNULL)
     return owned_process.owned_popen(  # noqa: S603 - fixed argv, no shell
         argv,
-        stderr=subprocess.DEVNULL,
         **kwargs,
         **own_group_kwargs(),
         **no_window_kwargs(),
     )
+
+
+def _engine_error_stream():
+    """The file the call engine's stderr is appended to, or None.
+
+    One file per log directory, appended across calls; the engine's own
+    lines carry its timestamps. None when the log directory cannot be
+    opened, in which case the caller keeps the old DEVNULL behaviour:
+    losing the diagnostics is bad, losing the call over them is worse.
+    """
+    try:
+        path = diagnostics.log_dir() / ENGINE_LOG_NAME
+        return open(path, "a", encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def engine_running() -> bool:
@@ -110,6 +133,10 @@ class MuseCall:
         finally:
             with _calls_lock:
                 _calls -= 1
+        if message.startswith("Call failed"):
+            logger.warning("call ended: %s", message)
+        else:
+            logger.info("call ended: %s", message)
         self._post(self._on_state, "ended", message)
 
     def _talk(self) -> str:
@@ -122,38 +149,52 @@ class MuseCall:
         env = agent_backends.subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         env["BLINDPILOT_MUSEAI_CALL"] = "1"
-        proc = _start_process(
-            [binary, "watch"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-        )
+        errors = _engine_error_stream()
+        logger.info("call engine starting: %s", binary)
         try:
-            with self._lock:
-                self._proc = proc
+            proc = _start_process(
+                [binary, "watch"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                stderr=errors if errors is not None else subprocess.DEVNULL,
+            )
+            try:
+                with self._lock:
+                    self._proc = proc
+                    if self.hanging_up:
+                        return "Call ended."
+                    self._send(proc, "voice_call_start")
+                for line in proc.stdout or ():
+                    message = self._heard(line)
+                    if message:
+                        return message
                 if self.hanging_up:
                     return "Call ended."
-                self._send(proc, "voice_call_start")
-            for line in proc.stdout or ():
-                message = self._heard(line)
-                if message:
-                    return message
-            if self.hanging_up:
-                return "Call ended."
-            return "Call failed. muse-cli stopped. Update muse.ai in Model, Manage Backends."
+                return "Call failed. muse-cli stopped. Update muse.ai in Model, Manage Backends."
+            finally:
+                with self._lock:
+                    self._close_input(proc)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                end_process_group(proc)
+                code = proc.poll()
+                if code:
+                    logger.warning(
+                        "call engine exited with code %s; its output is in %s",
+                        code,
+                        ENGINE_LOG_NAME,
+                    )
+                if proc.stdout is not None:
+                    proc.stdout.close()
         finally:
-            with self._lock:
-                self._close_input(proc)
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            end_process_group(proc)
-            if proc.stdout is not None:
-                proc.stdout.close()
+            if errors is not None:
+                errors.close()
 
     def _install_voice(self) -> None:
         """Make voice support part of the uv tool, so its updates keep it.
@@ -165,6 +206,7 @@ class MuseCall:
         uv = museai_backend.find_uv()
         if not uv or not museai_backend.museai_lacks_voice(uv):
             return
+        logger.info("installing voice support for muse-cli through uv")
         self._post(self._on_state, "installing", "")
         proc = _start_process(
             [uv, "tool", "install", "muse-cli[voice]"],
@@ -199,6 +241,7 @@ class MuseCall:
             reason = str(data.get("reason") or "")
             return "Call ended." if reason in ("", "hung up", "ended") else f"Call ended: {reason}."
         if state in ("installing", "connecting", "active") and not self.hanging_up:
+            logger.info("call state: %s", state)
             self._post(self._on_state, state, "")
         return ""
 
