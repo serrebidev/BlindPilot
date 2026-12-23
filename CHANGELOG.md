@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.8 - 2026-12-23
+
+JAWS users hear live announcements again. The screen-reader speaker is built on BlindPilot's announcement worker thread, and that thread never initialized COM. The COM-based outputs (JAWS, SAPI, Window-Eyes) cannot be created on such a thread, so accessible_output2 dropped them while scanning for a reader, and only the DLL-based outputs survived the scan. NVDA's controller client is a plain DLL, so NVDA users heard everything; a JAWS user, with NVDA not running, heard nothing at all while work was happening. The announcement worker now initializes COM on its own thread before the first line is spoken. Not yet heard with a real JAWS: there is no JAWS on the test machine, so the fix is proven with SAPI, the other COM output, which failed the same way on a bare worker thread and works once the thread initializes COM.
+
 ## v0.79.7 - 2026-12-23
 
 Steering a muse.ai conversation whose turn is running on the server now works: the message queues and goes out when the current work ends. Before, it fell through to a worker steer that muse.ai does not have, was dropped, and announced "The run already finished" while the run was still going.

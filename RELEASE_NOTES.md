@@ -1,3 +1,7 @@
+# BlindPilot 0.79.8
+
+**JAWS users hear live announcements again.** BlindPilot builds its screen-reader speaker on a background thread that never initialized COM, and the JAWS output is a COM object: it could not be created there, so it was silently left out, and JAWS users heard nothing while work was happening. NVDA was unaffected because its connection is a plain DLL. The background thread now initializes COM before speaking. This has not yet been heard with a real JAWS (the test machine has none); it is proven with the SAPI voice, the other COM output, which failed the same way and now works.
+
 # BlindPilot 0.79.7
 
 **Steering a muse.ai conversation works while it is working on the server.** Type your instruction and press Steer: it queues and goes out when the current work ends. Before, the instruction was dropped and you were told the run had already finished when it had not.

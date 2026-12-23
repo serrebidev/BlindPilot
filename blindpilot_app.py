@@ -360,7 +360,34 @@ def _speak_windows_announcement(text: str) -> None:
                 _SPEAKER = None
 
 
+def _initialize_announcement_com() -> None:
+    """Initialize COM on the announcement worker thread, where it is needed.
+
+    The Windows outputs that speak through COM (JAWS, SAPI, Window-Eyes) can
+    only be created on a thread that has initialized COM. The GUI thread gets
+    that from wx; this worker thread does not, and win32com only papers over
+    the omission for whichever thread happens to create a dispatch object
+    first. So when the speaker was built here, accessible_output2 quietly
+    dropped every COM output during its scan, leaving an Auto output whose
+    only working readers were the DLL-based ones. A JAWS user heard no
+    announcements at all while an NVDA user heard everything, because NVDA's
+    controller client is a plain DLL and never needed COM. Measured on a real
+    Windows box: SAPI5, the COM canary, constructs on a COM-initialized
+    thread and fails with OutputError on a bare worker thread.
+
+    A failure here (pywin32 missing, COM already initialized another way)
+    must not stop the queue: the DLL-based outputs do not need COM.
+    """
+    try:
+        import pythoncom  # type: ignore
+
+        pythoncom.CoInitialize()
+    except Exception:
+        pass
+
+
 def _announcement_worker(messages: queue.Queue[str]) -> None:
+    _initialize_announcement_com()
     while True:
         text = messages.get()
         try:
@@ -471,7 +498,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.7"
+APP_VERSION = "0.79.8"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
