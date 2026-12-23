@@ -273,6 +273,170 @@ def test_macos_installer_is_preflighted_started_detached_and_reports_failures(
         helper.unlink(missing_ok=True)
 
 
+def _linux_install(monkeypatch, tmp_path):
+    """A frozen Linux run from a plain folder, with its data dir redirected."""
+    install_dir = tmp_path / "opt" / "blindpilot"
+    executable = install_dir / "BlindPilot"
+    install_dir.mkdir(parents=True)
+    executable.write_bytes(b"old application")
+    archive = tmp_path / "BlindPilot-Linux-x64.tar.gz"
+    archive.write_bytes(b"verified archive")
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(executable))
+    monkeypatch.setattr("app_updater.platform.system", lambda: "Linux")
+    monkeypatch.setattr("app_updater.app_data_dir", lambda: data)
+    monkeypatch.setattr("app_updater.tempfile.gettempdir", lambda: str(tmp_path))
+    return install_dir, executable, archive
+
+
+def test_linux_installer_starts_the_helper_detached(monkeypatch, tmp_path):
+    install_dir, _executable, archive = _linux_install(monkeypatch, tmp_path)
+    launched = {}
+
+    def popen(argv, **kwargs):
+        launched["argv"] = argv
+        launched["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr(
+        "app_updater._start_linux_helper_elevated",
+        lambda _command: (_ for _ in ()).throw(AssertionError("no elevation expected")),
+    )
+
+    schedule_install(archive)
+
+    argv = launched["argv"]
+    helper = Path(argv[1])
+    try:
+        assert argv[0] == "/bin/sh"
+        assert argv[2] == str(os.getpid())
+        assert argv[3] == str(archive)
+        assert argv[4] == str(install_dir.resolve())
+        assert argv[5].endswith(".log")
+        assert argv[6].endswith(app_updater.STATUS_FILE_NAME)
+        assert launched["kwargs"]["start_new_session"] is True
+        assert launched["kwargs"]["close_fds"] is True
+        assert "BlindPilot-stage" in helper.read_text(encoding="utf-8")
+    finally:
+        helper.unlink(missing_ok=True)
+
+
+def test_linux_installer_elevates_when_the_parent_is_not_writable(monkeypatch, tmp_path):
+    install_dir, _executable, archive = _linux_install(monkeypatch, tmp_path)
+    elevated = {}
+
+    def start_elevated(command):
+        elevated["command"] = command
+        return True
+
+    monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
+    monkeypatch.setattr("app_updater.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("app_updater._start_linux_helper_elevated", start_elevated)
+    monkeypatch.setattr(
+        "app_updater.subprocess.Popen",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("the helper must not start unprivileged")
+        ),
+    )
+
+    schedule_install(archive)
+
+    command = elevated["command"]
+    helper = Path(command[1])
+    try:
+        assert command[0] == "/bin/sh"
+        assert command[2] == str(os.getpid())
+        assert command[3] == str(archive)
+        assert command[4] == str(install_dir.resolve())
+        assert command[5].endswith(".log")
+        assert command[6].endswith(app_updater.STATUS_FILE_NAME)
+    finally:
+        helper.unlink(missing_ok=True)
+
+
+def test_linux_installer_refuses_when_pkexec_is_missing(monkeypatch, tmp_path):
+    _install_dir, _executable, archive = _linux_install(monkeypatch, tmp_path)
+    monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
+    monkeypatch.setattr("app_updater.shutil.which", lambda _name: None)
+
+    with pytest.raises(UpdateError, match="cannot replace itself"):
+        schedule_install(archive)
+
+
+def test_linux_installer_refuses_when_authorisation_is_declined(monkeypatch, tmp_path):
+    _install_dir, _executable, archive = _linux_install(monkeypatch, tmp_path)
+    elevated = {}
+
+    def start_elevated(command):
+        elevated["command"] = command
+        return False
+
+    monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
+    monkeypatch.setattr("app_updater.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("app_updater._start_linux_helper_elevated", start_elevated)
+
+    with pytest.raises(UpdateError, match="cannot replace itself"):
+        schedule_install(archive)
+
+    # The helper is of no use to anyone once the update is off.
+    assert not Path(elevated["command"][1]).exists()
+
+
+def test_the_elevated_start_detaches_the_helper_and_keeps_the_display(monkeypatch, tmp_path):
+    ran = {}
+
+    class Result:
+        returncode = 0
+
+    def run(argv, **kwargs):
+        ran["argv"] = argv
+        ran["kwargs"] = kwargs
+        return Result()
+
+    monkeypatch.setattr("app_updater.subprocess.run", run)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    command = ["/bin/sh", str(tmp_path / "helper script.sh"), "123", "a b.tar.gz"]
+
+    assert app_updater._start_linux_helper_elevated(command) is True
+
+    argv = ran["argv"]
+    assert argv[0] == "pkexec"
+    assert "DISPLAY=:0" in argv
+    assert not any(part.startswith("XAUTHORITY=") for part in argv)
+    script = argv[-1]
+    assert script.startswith("setsid ")
+    assert "helper script.sh" in script
+    assert "'a b.tar.gz'" in script
+    assert ran["kwargs"]["stdin"] is subprocess.DEVNULL
+
+
+def test_the_elevated_start_reports_a_declined_authorisation(monkeypatch):
+    class Result:
+        returncode = 126  # pkexec: the user dismissed the prompt.
+
+    monkeypatch.setattr("app_updater.subprocess.run", lambda *_args, **_kwargs: Result())
+
+    assert app_updater._start_linux_helper_elevated(["/bin/sh", "helper"]) is False
+
+    def missing(*_args, **_kwargs):
+        raise OSError("no such file")
+
+    monkeypatch.setattr("app_updater.subprocess.run", missing)
+
+    assert app_updater._start_linux_helper_elevated(["/bin/sh", "helper"]) is False
+
+
+def test_linux_helper_hands_an_elevated_relaunch_back_to_the_user():
+    script = app_updater._LINUX_HELPER
+
+    assert "PKEXEC_UID" in script
+    assert 'setpriv --reuid="$PKEXEC_UID"' in script
+
+
 def test_macos_update_rejects_a_translocated_application():
     problem = app_updater.macos_install_problem(
         PurePosixPath("/private/var/folders/example/AppTranslocation/token/d/BlindPilot.app")

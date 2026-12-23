@@ -13,6 +13,8 @@ import json
 import os
 import platform
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,7 @@ from urllib.request import Request
 
 from accessible_ai.storage.paths import app_data_dir
 from certificates import open_url
+from process_utils import no_window_kwargs
 
 
 GITHUB_REPOSITORY = "serrebidev/BlindPilot"
@@ -978,6 +981,23 @@ start_blindpilot() {
         log "Cannot restart: $executable is missing."
         return 1
     fi
+    # An elevated helper runs as root, and BlindPilot must not. pkexec names
+    # the person who authorised it in PKEXEC_UID, so hand the new copy back
+    # to them: their account, their home, the session environment this
+    # helper was given at the start.
+    if [ "$(id -u)" = "0" ] && [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != "0" ] \
+        && command -v setpriv >/dev/null 2>&1; then
+        launch_home="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f6)"
+        launch_gid="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f4)"
+        if [ -n "$launch_home" ] && [ -n "$launch_gid" ]; then
+            (cd "$launch_home" && setpriv --reuid="$PKEXEC_UID" --regid="$launch_gid" \
+                --clear-groups env HOME="$launch_home" \
+                nohup "$executable" >/dev/null 2>&1 &)
+            return 0
+        fi
+        log "Cannot restart BlindPilot as the person who authorised the update."
+        return 1
+    fi
     (cd "$HOME" && nohup "$executable" >/dev/null 2>&1 &)
     return 0
 }
@@ -1220,6 +1240,53 @@ def _start_windows_helper(command: list[str]) -> None:
         _spawn_detached(command, flags & ~breakaway)
 
 
+def _start_linux_helper_elevated(command: list[str]) -> bool:
+    """Start the Linux update helper as root through pkexec.
+
+    pkexec waits for whatever it runs, and the helper waits for BlindPilot
+    to close, so the helper is detached inside a short elevated shell and
+    pkexec returns as soon as the helper is on its way. The session's
+    display variables travel with it: pkexec strips them from the
+    environment, and the helper needs them to put BlindPilot back on the
+    screen it came from. False means the authorisation was declined or
+    polkit would not run the helper at all, and BlindPilot has not closed
+    yet, so the caller can still say so.
+    """
+    inner = " ".join(shlex.quote(part) for part in command)
+    assignments = [
+        f"{name}={os.environ[name]}"
+        for name in (
+            "DISPLAY",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        )
+        if os.environ.get(name)
+    ]
+    try:
+        result = subprocess.run(
+            [
+                "pkexec",
+                "env",
+                *assignments,
+                "/bin/sh",
+                "-c",
+                f"setsid {inner} >/dev/null 2>&1 &",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            # Empty off Windows, where this path never runs; the flag is
+            # passed anyway so the launch reads the same as every other.
+            **no_window_kwargs(),
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def schedule_install(archive: Path) -> None:
     """Install the verified archive after this packaged process exits."""
     if not getattr(sys, "frozen", False):
@@ -1320,34 +1387,51 @@ def schedule_install(archive: Path) -> None:
         return
     if platform.system() == "Linux":
         install_dir = executable.parent
-        if not os.access(install_dir.parent, os.W_OK):
-            raise UpdateError(
-                f"BlindPilot cannot replace itself in {install_dir}: that folder's parent "
-                "is not writable. Unpack the new release there yourself."
-            )
+        refusal = (
+            f"BlindPilot cannot replace itself in {install_dir}: that folder's parent "
+            "is not writable. Unpack the new release there yourself."
+        )
+        # An install in a folder this account cannot change, /opt being the
+        # usual one, is not the dead end the refusal says it is: the same
+        # helper can run as root through pkexec. Elevation moves only the
+        # archive that was downloaded and verified before it was ever asked
+        # for; the helper itself does no network work at any privilege.
+        elevated = not os.access(install_dir.parent, os.W_OK)
+        if elevated and shutil.which("pkexec") is None:
+            raise UpdateError(refusal)
         log = Path(tempfile.gettempdir()) / f"{TEMPORARY_PREFIX}{os.getpid()}.log"
         clear_pending_failure()
         helper = None
+        started = False
         try:
             fd, helper_name = tempfile.mkstemp(prefix=TEMPORARY_PREFIX, suffix=".sh")
             os.close(fd)
             helper = Path(helper_name)
             helper.write_text(_LINUX_HELPER, encoding="utf-8")
             helper.chmod(0o700)
-            _spawn_detached(
-                [
-                    "/bin/sh",
-                    str(helper),
-                    str(os.getpid()),
-                    str(archive),
-                    str(install_dir),
-                    str(log),
-                    str(_status_path()),
-                ]
-            )
+            command = [
+                "/bin/sh",
+                str(helper),
+                str(os.getpid()),
+                str(archive),
+                str(install_dir),
+                str(log),
+                str(_status_path()),
+            ]
+            if elevated:
+                started = _start_linux_helper_elevated(command)
+            else:
+                _spawn_detached(command)
+                started = True
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
             raise UpdateError(f"Could not start the update installer: {exc}") from exc
+        if not started:
+            # Declined at the authorisation prompt, while BlindPilot is
+            # still open to hear it: the refusal is the honest report.
+            if helper is not None:
+                helper.unlink(missing_ok=True)
+            raise UpdateError(refusal)
         return
     raise UpdateError("Automatic installation is not supported on this platform.")
