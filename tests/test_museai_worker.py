@@ -551,7 +551,7 @@ def test_approval_checks_do_not_ride_on_every_history_read(monkeypatch):
     assert len(approvals) == 1
 
 
-def test_a_message_still_growing_is_relayed_once_at_its_final_text(monkeypatch):
+def test_a_follow_shows_a_message_still_growing_and_completes_it_once(monkeypatch):
     monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
     old = [_event(5, "An answer from an earlier turn")]
     growing = old + [_event(9, "Draft", message_id="a")]
@@ -562,9 +562,11 @@ def test_a_message_still_growing_is_relayed_once_at_its_final_text(monkeypatch):
     worker._prompt = None
     worker.follow_after = 5
     worker.run()
-    # Two reads must agree before a message is taken, so the half-grown text
-    # never becomes a row; the finished text arrives once, whole.
-    assert _said(events) == ["Draft, complete"]
+    # A follow shows a message as it grows, a piece at a time, so it is in
+    # the list while it is being spoken; the pieces join into the finished
+    # text exactly, and the finished text is what completes the turn, once.
+    assert _said(events) == ["Draft", ", complete"]
+    assert "".join(_said(events)) == "Draft, complete"
     assert ("complete", "Draft, complete") in events
 
 
@@ -725,6 +727,74 @@ def test_a_follow_holds_an_answer_still_growing_past_its_first_read(monkeypatch)
     assert ("complete", "Draft, complete") in events
     history = [c for c in calls if c[0] == "history"]
     assert len(history) == 3
+
+
+def test_a_follow_shows_the_users_first_message_of_a_call(monkeypatch):
+    """A call opens with what the user said, and that message is the
+    chat's first event: it reaches the list, ahead of the answer, even
+    though no turn in this window ever sent it."""
+    opening = [_user(1, "What is the weather in Vancouver?")]
+    answered = opening + [_event(2, "Rain, 12 degrees.", message_id="a2")]
+    _worker_, _calls, events = _followed(monkeypatch, [opening, answered], after=None)
+
+    you = [e for e in events if e[0] == "activity" and e[1] == "you"]
+    assert you == [("activity", "you", "What is the weather in Vancouver?")]
+    assert events.index(you[0]) < events.index(("activity", "assistant", "Rain, 12 degrees."))
+    assert ("complete", "Rain, 12 degrees.") in events
+
+
+def test_a_follow_shows_a_spoken_turn_between_answers(monkeypatch):
+    """A message spoken mid-call lands in the list as the user's own,
+    between the answer before it and the answer it draws."""
+    old = [_event(5, "Earlier answer")]
+    chat = old + [_user(6, "And tomorrow?"), _event(7, "Sun again.", message_id="a7")]
+    _worker_, _calls, events = _followed(monkeypatch, [chat], after=5)
+
+    you = [e for e in events if e[0] == "activity" and e[1] == "you"]
+    assert you == [("activity", "you", "And tomorrow?")]
+    assert events.index(you[0]) < events.index(("activity", "assistant", "Sun again."))
+    assert _said(events) == ["Sun again."]
+    assert ("complete", "Sun again.") in events
+
+
+def test_a_follow_shows_an_answer_as_it_is_written(monkeypatch):
+    """An answer being spoken reaches the list as it arrives, a piece at
+    a time, instead of only once it is finished; the pieces join into the
+    finished text exactly, with nothing repeated when it settles."""
+    old = [_event(5, "Earlier answer")]
+    part = old + [_event(7, "Hel", message_id="a", status="")]
+    more = old + [_event(7, "Hello, how are", message_id="a", status="")]
+    full = old + [_event(7, "Hello, how are you", message_id="a")]
+    _worker_, _calls, events = _followed(monkeypatch, [part, more, full], after=5)
+
+    assert _said(events) == ["Hello, how are", " you"]
+    assert "".join(_said(events)) == "Hello, how are you"
+    assert ("complete", "Hello, how are you") in events
+
+
+def test_a_typed_turn_does_not_show_user_messages_from_the_chat(monkeypatch):
+    """Showing the user's messages is the follow's job alone: a typed
+    turn's history reads never turn another client's message, or one
+    typed on the phone mid-turn, into a row here."""
+    old = [_event(5, "An earlier answer")]
+    later = old + [
+        _user(6, "Typed on the phone mid-turn"),
+        _event(7, "The new answer.", message_id="n7"),
+    ]
+    worker, _calls, events = _worker(
+        monkeypatch,
+        send=(
+            0,
+            json.dumps({"sent": True, "reply": {"text": "The new answer.", "message_id": "n7"}}),
+            "",
+        ),
+        histories=[old, later],
+        session_id="chat-9",
+    )
+    worker.run()
+
+    assert [e for e in events if e[0] == "activity" and e[1] == "you"] == []
+    assert _said(events) == ["The new answer."]
 
 
 def test_a_follow_ends_when_the_stream_relayed_the_answer(monkeypatch):

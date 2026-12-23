@@ -346,6 +346,21 @@ class MuseAiWorker(_TurnWorker):
         # answered on another client (the phone, the web) so the list can
         # mark it answered there too.
         self._choice_state: dict[str, Optional[str]] = {}
+        # The user's messages as last read, by event number: (message id,
+        # text). A message this window sent is put in the list by the
+        # window itself, but one spoken on a call, or sent from another
+        # client, exists only here, and a follow shows it from this.
+        self._user_messages: dict[int, tuple[str, str]] = {}
+        # Event numbers of the user's messages a follow has already shown.
+        self._user_shown: set[int] = set()
+        # How much of a message's text a follow has already shown while
+        # the message was still being written, by message id: when the
+        # message settles, only the rest of it is new.
+        self._streamed: dict[str, str] = {}
+        # The agent's messages still being written as last read, as
+        # (seq, message id, text): not settled messages yet, but a follow
+        # shows them growing instead of waiting for them to finish.
+        self._writing: list[tuple[int, str, str]] = []
 
     def _check_approvals(self, binary: str) -> None:
         from museai_backend import (
@@ -549,13 +564,46 @@ class MuseAiWorker(_TurnWorker):
 
     def _relay(self, seq: int, message_id: str, text: str) -> bool:
         """Put one of the agent's messages in the conversation, once, whether
-        the live stream or a history read gets to it first."""
+        the live stream or a history read gets to it first. A follow may
+        already have shown the message's first pieces while it was still
+        being written; then only the rest of it is new, and only the rest
+        is added, so the list ends up holding the message exactly once."""
         with self._relay_lock:
             if self._baseline is None or seq <= self._baseline or message_id in self._relayed:
                 return False
             self._relayed.add(message_id)
             self.last_seq = max(self.last_seq, seq)
-        self._on_activity("assistant", text)
+        shown = self._streamed.pop(message_id, "")
+        if shown and text.startswith(shown):
+            text = text[len(shown) :]
+        if text:
+            self._on_activity("assistant", text)
+        return True
+
+    def _show_growing(self, seq: int, message_id: str, text: str) -> bool:
+        """Show the new part of a message that is still being written.
+
+        A spoken answer reaches the chat a piece at a time, over as long
+        as the speaking takes, and waiting for the finished message left
+        the list empty for all of it. So a follow shows what has arrived
+        since the last read, as streamed activity, the way a typed turn's
+        answer streams in; `_relay` adds only the remainder once the
+        message settles. Returns True when something was shown. A message
+        rewritten rather than extended cannot be added to, so its pieces
+        stop here and the settled message is shown whole instead.
+        """
+        if (
+            not message_id
+            or self._baseline is None
+            or seq <= self._baseline
+            or message_id in self._relayed
+        ):
+            return False
+        shown = self._streamed.get(message_id, "")
+        if not text.startswith(shown) or len(text) <= len(shown):
+            return False
+        self._streamed[message_id] = text
+        self._on_activity("assistant", text[len(shown) :])
         return True
 
     def _relay_message(self, message: tuple[int, str, str, bool, list]) -> None:
@@ -698,6 +746,7 @@ class MuseAiWorker(_TurnWorker):
         events = (payload or {}).get("chat_events") or []
         found: list[tuple[int, str, str, bool, list]] = []
         steps = []
+        writing: list[tuple[int, str, str]] = []
         newest = 0
         for event in events if isinstance(events, list) else []:
             if not isinstance(event, dict):
@@ -709,6 +758,9 @@ class MuseAiWorker(_TurnWorker):
             message_id = str(body.get("message_id") or event.get("message_id") or "")
             if event.get("event_name") == "message.user":
                 self._user_seq = max(self._user_seq, seq)
+                user_text = str(body.get("content") or body.get("display_text") or "").strip()
+                if user_text:
+                    self._user_messages[seq] = (message_id, user_text)
             posted = sent_file(event, body)
             if posted:
                 found.append((seq, message_id, posted, False, []))
@@ -721,7 +773,14 @@ class MuseAiWorker(_TurnWorker):
                 # The decision is the message's payload; its text holds only
                 # the placeholder the web app swaps for the choices.
                 text = _WIDGET_TOKEN_RE.sub("", text).strip()
-            if not is_finished(body) or _is_connection_notice(text):
+            if not is_finished(body):
+                # Still being written: not a settled message, and the
+                # settled reads below never carry it, but a follow shows
+                # it growing, so its text is kept for that.
+                if text and not _is_connection_notice(text):
+                    writing.append((seq, message_id, text))
+                continue
+            if _is_connection_notice(text):
                 continue
             if not text and not choices:
                 continue
@@ -738,6 +797,7 @@ class MuseAiWorker(_TurnWorker):
                     self._connected_said = True
                     self._on_activity("notice", "Connected to muse.ai.")
             self._steps = steps
+            self._writing = writing
             self.last_seq = max(self.last_seq, seen_seq(events))
         return sorted(found)
 
@@ -968,10 +1028,12 @@ class MuseAiWorker(_TurnWorker):
         # With the user's last message answered already, whatever comes next
         # is all there is to wait for.
         owed = not any(m[3] and self._user_seq < m[0] <= baseline for m in messages)
-        self._watch_to_end(binary, session, baseline, owed)
+        self._watch_to_end(binary, session, baseline, owed, sit_in=True)
 
-    def _watch_to_end(self, binary: str, session: str, baseline: int, owed: bool = True) -> None:
-        answer = self._watch(binary, session, baseline, owed)
+    def _watch_to_end(
+        self, binary: str, session: str, baseline: int, owed: bool = True, sit_in: bool = False
+    ) -> None:
+        answer = self._watch(binary, session, baseline, owed, sit_in)
         if self._cancelled:
             self._settled.set()
             self._on_complete("Stopped following. muse.ai keeps working on its own machine.")
@@ -983,7 +1045,53 @@ class MuseAiWorker(_TurnWorker):
             "muse.ai is still working after an hour. Reopen the chat later to read its answer."
         )
 
-    def _watch(self, binary: str, session: str, baseline: int, owed: bool = True) -> Optional[str]:
+    def _relay_chat_order(self, baseline: int, ready: list, owed: bool) -> tuple[str, bool]:
+        """Show one read of a chat being sat in on, in the order it happened.
+
+        Sitting in is the one run where both sides of the conversation are
+        news: the user's messages were never sent by this window, so
+        nothing else puts them in the list, and the agent's are still
+        being written as they are spoken. Everything new in this read -
+        the user's messages, the settled answers, and the new pieces of
+        answers still growing - is shown in event order, so the list
+        reads as the conversation happened, first message included.
+        Returns the latest answer's text and whether an answer has come.
+        """
+        answer = ""
+        answered = False
+        ready_ids = {m[1] for m in ready}
+        items: list[tuple[int, str, tuple]] = [(m[0], "agent", m) for m in ready]
+        for seq, (message_id, text) in self._user_messages.items():
+            if seq > baseline and seq not in self._user_shown:
+                items.append((seq, "user", (seq, message_id, text)))
+        for m in self._current_messages:
+            if m[1] not in ready_ids:
+                items.append((m[0], "growing", (m[0], m[1], m[2])))
+        items += [(seq, "growing", (seq, mid, text)) for seq, mid, text in self._writing]
+        answered_at: Optional[int] = None
+        for _seq, kind, item in sorted(items, key=lambda entry: entry[0]):
+            if kind == "user":
+                self._user_shown.add(item[0])
+                self._on_activity("you", item[2])
+            elif kind == "growing":
+                # A message past the answer this follow was waiting for is
+                # the start of a later turn, not this one growing: showing
+                # its pieces here would put words in the list that the
+                # follow then ends without finishing.
+                if answered_at is None or item[0] < answered_at:
+                    self._show_growing(item[0], item[1], item[2])
+            else:
+                self._relay_message(item)
+                if item[0] > baseline:
+                    answer = item[2] or answer
+                    answered = answered or item[3] or not owed
+                    if answered and answered_at is None:
+                        answered_at = item[0]
+        return answer, answered
+
+    def _watch(
+        self, binary: str, session: str, baseline: int, owed: bool = True, sit_in: bool = False
+    ) -> Optional[str]:
         """Relay what the agent posts until it has answered.
 
         Its latest answer past `baseline` is the turn's answer, and the turn
@@ -1006,14 +1114,19 @@ class MuseAiWorker(_TurnWorker):
             idle_reads = idle_reads + 1 if self._idle else 0
             ready = self._steady(binary, session)
             self._report_steps(baseline)
-            for message in ready:
-                # The live stream may have put it in the conversation already;
-                # it is still the answer.
-                self._relay_message(message)
-                seq, _message_id, text, answers, _choices = message
-                if seq > baseline:
-                    answer = text or answer
-                    answered = answered or answers or not owed
+            if sit_in:
+                latest, came = self._relay_chat_order(baseline, ready, owed)
+                answer = latest or answer
+                answered = answered or came
+            else:
+                for message in ready:
+                    # The live stream may have put it in the conversation already;
+                    # it is still the answer.
+                    self._relay_message(message)
+                    seq, _message_id, text, answers, _choices = message
+                    if seq > baseline:
+                        answer = text or answer
+                        answered = answered or answers or not owed
             if answered:
                 return answer
             if self._chat_seq != newest:

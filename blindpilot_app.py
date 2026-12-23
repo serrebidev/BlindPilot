@@ -10752,8 +10752,19 @@ class SessionPanel(wx.Panel):
         self.focus_prompt()
 
     def _announce(self, text: str, urgent: bool = False) -> None:
-        """Speak a confirmation and mirror it to the status bar as a fallback."""
-        announce(text, urgent=urgent)
+        """Speak a confirmation and mirror it to the status bar as a fallback.
+
+        During a voice call the speaking is left out. This is the panel's
+        other speech exit, beside `_say`: "Receiving response" as a turn
+        starts, "Answer sent", a peer tab's news, error lines. The call
+        owns the ear while it lasts, so all of it would only talk over the
+        conversation; the status bar still gets the line, so nothing is
+        lost. The call's own announcements (the greeting, the farewell)
+        travel the frame's `_announce_setting`, not this, so they are not
+        quieted.
+        """
+        if not museai_call.engine_running():
+            announce(text, urgent=urgent)
         self._set_status(text)
 
     # ----- Prompt focus / key handling -----
@@ -14092,13 +14103,16 @@ class SessionPanel(wx.Panel):
         the list and it is under the review cursor.
         """
         self._set_status(text[:99] + "…" if len(text) > 100 else text)
-        if kind != "assistant" and museai_call.engine_running():
-            # A voice call owns the ear while it lasts. The event stream -
-            # notices, tool steps, results, thinking - would only talk over
-            # the conversation, so it waits in the list and on the status
-            # bar. The assistant's own words are the conversation, and the
-            # call's own announcements (the greeting, the farewell) travel
-            # the frame's path rather than this one, so neither is quieted.
+        if museai_call.engine_running():
+            # A voice call owns the ear while it lasts, and the call
+            # carries the conversation itself: muse-cli's own voice says
+            # the assistant's words. Everything this panel would narrate -
+            # the event stream, and the answer rows as they land in the
+            # list - is that same conversation read aloud a second time
+            # over the top of it, so it all waits in the list and on the
+            # status bar, whatever its kind. The call's own announcements
+            # (the greeting, the farewell) travel the frame's path rather
+            # than this one, so they are not quieted.
             return False
         if not SETTINGS.speak_live:
             return False
@@ -14124,6 +14138,11 @@ class SessionPanel(wx.Panel):
         override (stored by session id in the preferences config) decides.
         Runs on a worker thread; stopping interrupts the playback.
         """
+        if museai_call.engine_running():
+            # A second voice reading a finished answer aloud would talk
+            # straight over a live call, whose own voice is already saying
+            # those words.
+            return
         from system_speech import SpeechSettings, resolve_override
 
         cfg = _load_config()
