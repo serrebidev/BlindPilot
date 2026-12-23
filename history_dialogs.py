@@ -12,7 +12,7 @@ from accessible_ai.storage.database import Database
 from accessible_ai.storage.paths import app_data_dir, database_path
 
 import history_backup as backup
-from history_backup import HistoryBackupError, KeptTranscripts
+from history_backup import KeptTranscripts
 
 
 def _kept_dir() -> Path:
@@ -149,7 +149,7 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
                 "Save backup to",
                 defaultDir=str(Path.home()),
                 defaultFile=default,
-                style=wx.FD_SAVE,
+                style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
                 wildcard="Backup files (*.zip)|*.zip",
             )
             try:
@@ -186,6 +186,10 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
         def _done(self, destination, name, error) -> None:
             self.save.Enable()
             self.cancel.Disable()
+            if error == "Cancelled.":
+                self.status.SetLabel("Backup cancelled.")
+                speak("Backup cancelled.")
+                return
             if error:
                 self.status.SetLabel(f"Backup failed: {error}")
                 speak(f"Backup failed: {error}")
@@ -204,7 +208,8 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
     BackupDialog().ShowModal()
 
 
-def show_restore_dialog(parent, speak: Callable[[str], None]) -> None:
+def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
+    """Show the dialog. True when a backup was restored."""
     import wx
     from dialog_tasks import TaskSlot
 
@@ -213,12 +218,14 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> None:
             super().__init__(parent, title="Restore from Backup", style=wx.DEFAULT_DIALOG_STYLE)
             self._tasks = TaskSlot(wx.CallAfter)
             self._archive: Path | None = None
-            self._preview: backup.BackupPreview | None = None
+            self.restored = False
+            self._restoring = False
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
             outer.Add(wx.StaticText(self, label="&Backup archive:"), 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.path = wx.TextCtrl(self)
+            # Read-only: Choose previews the file, and only a previewed one restores.
+            self.path = wx.TextCtrl(self, style=wx.TE_READONLY)
             self.path.SetName("Backup archive path")
             row.Add(self.path, 1, wx.RIGHT, pad)
             self.choose = wx.Button(self, label="&Choose…")
@@ -252,37 +259,38 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> None:
             try:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
                     return
-                self._archive = Path(dialog.GetPath())
+                archive = self._archive = Path(dialog.GetPath())
             finally:
                 dialog.Destroy()
-            self.path.SetValue(str(self._archive))
+            self.path.SetValue(str(archive))
             self.restore.Disable()
             self.detail.SetLabel("Reading the backup…")
-            try:
-                self._tasks.start(lambda: backup.preview_backup(self._archive), self._previewed)
-            except HistoryBackupError as exc:
-                self.detail.SetLabel(f"Could not read that backup: {exc}")
+            self._tasks.start(lambda: backup.preview_backup(archive), self._previewed)
 
         def _previewed(self, preview, error) -> None:
             if error:
                 self.detail.SetLabel(f"Could not read that backup: {error}")
                 speak(f"Could not read that backup: {error}")
                 return
-            self._preview = preview
-            self.detail.SetLabel(
+            summary = (
                 f"Created {preview.created_at} by BlindPilot {preview.app_version}: "
                 f"{preview.accounts} accounts, {preview.profiles} profiles, "
                 f"{preview.conversations} conversations, {preview.messages} messages."
                 + (" Includes kept transcripts." if preview.includes_kept_transcripts else "")
                 + " Your current history is kept aside before restoring."
             )
+            self.detail.SetLabel(summary)
+            speak(summary)
             self.restore.Enable()
 
         def _restore(self, _event) -> None:
             if self._archive is None:
                 return
             self.restore.Disable()
+            self.choose.Disable()
+            self._restoring = True
             archive = self._archive
+            self.detail.SetLabel("Restoring…")
 
             def work() -> str:
                 backup.restore_backup(archive, database_path(), _config_path(), _kept_dir())
@@ -294,18 +302,33 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> None:
             )
 
         def _restored(self, error) -> None:
+            self._restoring = False
+            self.choose.Enable()
             if error:
                 self.detail.SetLabel(f"Restore failed: {error}")
                 speak(f"Restore failed: {error}")
                 return
-            self.detail.SetLabel("Restored. Your previous history was kept aside.")
-            speak("Restore finished. Your previous history was kept aside.")
+            self.restored = True
+            done = (
+                "Restore finished. Your previous history was kept aside. "
+                "Restart BlindPilot to use the restored settings."
+            )
+            self.detail.SetLabel(done)
+            speak(done)
 
         def _close(self, _event) -> None:
+            if self._restoring:
+                speak("Wait for the restore to finish.")
+                return
             self._tasks.close()
-            self.Destroy()
+            self.EndModal(wx.ID_CLOSE)
 
-    RestoreDialog().ShowModal()
+    dialog = RestoreDialog()
+    try:
+        dialog.ShowModal()
+        return dialog.restored
+    finally:
+        dialog.Destroy()
 
 
 def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
@@ -433,21 +456,25 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
             self.keep_check.Bind(wx.EVT_CHECKBOX, self._toggle)
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
-            self._tasks.start(KeptTranscripts(_kept_dir()).entries, self._loaded)
+            self._tasks.start(self._load, self._loaded)
             self.list.SetFocus()
             self.CentreOnParent()
 
-        def _loaded(self, entries, error) -> None:
+        @staticmethod
+        def _load():
+            kept = KeptTranscripts(_kept_dir())
+            return kept.entries(), kept.storage_report()
+
+        def _loaded(self, result, error) -> None:
             if error:
                 self.storage.SetLabel(f"Could not list kept copies: {error}")
                 return
-            self._entries = list(entries or [])
+            self._entries, (count, total) = result
             self.list.Clear()
             for entry in self._entries:
                 self.list.Append(
                     f"{Path(entry.source_path).name} ({entry.size} bytes, kept {entry.kept_at})"
                 )
-            count, total = KeptTranscripts(_kept_dir()).storage_report()
             self.storage.SetLabel(
                 f"{count} copies use {total} bytes. Copies never expire by themselves; "
                 "deleting a copy never deletes the original."
@@ -479,9 +506,22 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
             )
             if confirm != wx.YES:
                 return
-            removed = KeptTranscripts(_kept_dir()).delete(names)
+            self.delete.Disable()
+
+            def work():
+                # In a worker: a running backup holds the kept copies until it ends.
+                return KeptTranscripts(_kept_dir()).delete(names), self._load()
+
+            self._tasks.start(work, self._deleted)
+
+        def _deleted(self, result, error) -> None:
+            self.delete.Enable()
+            if error:
+                speak(f"Could not delete the kept copies: {error}")
+                return
+            removed, loaded = result
             speak(f"Deleted {removed} kept copies.")
-            self._tasks.start(KeptTranscripts(_kept_dir()).entries, self._loaded)
+            self._loaded(loaded, "")
 
         def _close(self, _event) -> None:
             self._tasks.close()

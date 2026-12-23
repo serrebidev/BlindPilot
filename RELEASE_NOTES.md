@@ -1,6 +1,29 @@
-# BlindPilot 0.78.15
+# BlindPilot 0.78.16
+
+This release goes through everything in backup, restore and kept transcripts.
 
 **Backups work even if you have never used Chat mode.** Back Up BlindPilot stopped with "Backup failed: no such table: accounts" for anyone who had only used the coding agents, because the Chat history it saves did not exist yet. The backup now goes through, with your settings and, if you choose, your kept transcripts. If it failed for you before, just run it again; there is nothing to clean up.
+
+**Backups**
+
+- Large backups can be restored. BlindPilot used to make them and then refuse to read them back. If you have one that was refused, it should restore now.
+- A message that arrives while the backup runs no longer makes it fail.
+- API keys you typed into an account's custom HTTP headers stay out of the backup, and so does text from chats you deleted. Backups made with earlier versions can contain both, so keep those private.
+- Saving over an existing file asks first.
+
+**Restoring**
+
+- If anything goes wrong, your history and your settings are both put back.
+- A backup that holds no settings leaves yours alone, and you can restore over a damaged history file.
+- When you restore a backup from another computer, its accounts can no longer pick up an API key that belongs to a different service on this one. You enter the key for such an account again.
+- Open Chat tabs start a new conversation after a restore, so your next message cannot land in the wrong one. A message you had not sent yet stays in the box.
+- What the backup contains is now spoken as soon as it has been read, and you are told to restart BlindPilot to use the restored settings.
+
+**Kept transcripts**
+
+- When two tabs finished at the same moment, one of their copies could go missing from the list. It no longer does.
+- Copies of Hermes and opencode histories could be damaged or miss the newest messages. New copies are complete.
+- A conversation that only grows keeps its newest copy instead of one more after every answer.
 
 # BlindPilot 0.78.14
 

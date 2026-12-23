@@ -470,7 +470,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.78.15"
+APP_VERSION = "0.78.16"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -20182,7 +20182,14 @@ class MainFrame(wx.Frame):
     def _restore_history_active(self) -> None:
         from history_dialogs import show_restore_dialog
 
-        show_restore_dialog(self, announce)
+        book = self.chat_book
+        panels: list[Any] = [book.GetPage(i) for i in range(book.GetPageCount())] if book else []
+        if any(panel.generating or panel._recovery_busy for panel in panels):
+            announce("Wait for the Chat response to finish, or stop it, before restoring.")
+            return
+        if show_restore_dialog(self, announce):
+            for panel in panels:
+                panel.database_replaced()
 
     def _import_history_active(self) -> None:
         from history_dialogs import show_import_dialog

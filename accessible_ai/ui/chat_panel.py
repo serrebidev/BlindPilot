@@ -1375,6 +1375,14 @@ class ChatPanel(wx.Panel):
                 self,
             )
             return
+        self._forget_conversation()
+        self.message_input.Clear()
+        self.pending_attachments.clear()
+        self._refresh_attachment_list()
+        self.SetStatusText("New conversation")
+        self.message_input.SetFocus()
+
+    def _forget_conversation(self) -> None:
         self._auto_compact = False
         self._set_speech_mode("Live")
         self.current_conversation_id = None
@@ -1385,13 +1393,24 @@ class ChatPanel(wx.Panel):
         self._pending_transcript.clear()
         self.transcript.Clear()
         self._replace_history_entries([])
-        self.message_input.Clear()
-        self.pending_attachments.clear()
-        self._refresh_attachment_list()
         self.regenerating_message_id = None
         self._update_regenerate_enabled()
-        self.SetStatusText("New conversation")
-        self.message_input.SetFocus()
+
+    def database_replaced(self) -> None:
+        """Let go of everything read from a database a restore has replaced.
+
+        The numbers held here now mean other conversations, profiles and
+        accounts, or none: the next message would join somebody else's chat.
+        The unsent message and its files stay.
+        """
+        for drive in self._computer_sessions.values():
+            drive.stop()
+        self._computer_sessions.clear()
+        self._forget_conversation()
+        self.accounts = []
+        self.profiles = []
+        self.reload_accounts()
+        self.reload_profiles()
 
     def _ensure_conversation(self, first_message: str, account: Account, model: str) -> None:
         # Recent Conversations can delete the open one (Delete, Clear All): then

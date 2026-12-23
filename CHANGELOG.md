@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.78.16 - 2026-12-23
+
+An audit of backup, restore and kept transcripts. v0.78.15 was tagged but never published; its fix is in this release.
+
+- Backup: large backups restore again (they were held to limits meant for imported conversations), and archives no longer pass through memory. A message saved during a backup no longer fails it. Credentials in custom HTTP headers and the remains of deleted chats stay out. Saving over an existing file asks first, and a cancelled backup says so.
+- Restore: the live database is never missing, even for a moment, and a failure puts both files back. A backup without settings no longer resets them, and a damaged database can be restored over. An account whose number belongs to another service here gets a new number, so it cannot use that service's API key. Open chats start afresh instead of writing into another conversation. The remote sign-in identity of another computer is not copied.
+- Kept transcripts: two tabs finishing together no longer lose one from the list. SQLite histories (Hermes, opencode) are copied consistently instead of torn. A growing transcript keeps its newest copy instead of one per turn. A restored copy never replaces a live one of the same name, and a kept list cannot name files outside its folder.
+
 ## v0.78.15 - 2026-12-23
 
 Back Up BlindPilot now works when Chat mode was never used. The backup expected Chat's database, which only Chat created, so it failed with "no such table: accounts" for anyone who had only used the agents. It now creates the empty database first, which also repairs the empty file a failed backup left behind.

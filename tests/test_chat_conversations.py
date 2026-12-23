@@ -18,7 +18,7 @@ from pathlib import Path
 
 import wx
 
-from accessible_ai.models import Account, Message, Profile
+from accessible_ai.models import Account, Conversation, Message, Profile
 from accessible_ai.services.generation_service import GenerationService
 from accessible_ai.services.model_service import ModelService
 from accessible_ai.storage.credentials import CredentialStore
@@ -458,6 +458,31 @@ def test_a_message_after_its_conversation_was_deleted_starts_a_new_one(tmp_path)
         _started(panel, first, "a/one", "after")
         assert panel.current_conversation_id not in (None, gone)
         assert [each.title for each in db.list_conversations()] == ["after"]
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_a_restored_database_starts_the_open_chat_afresh(tmp_path: Path) -> None:
+    """Its number can belong to another conversation in the restored database."""
+    app = _app()
+    frame = wx.Frame(None)
+    try:
+        db, first, _other = _seeded(tmp_path)
+        panel = _panel(frame, db)
+        old = _started(panel, first, "a/one", "before the restore")
+        panel.message_input.SetValue("not sent yet")
+        (tmp_path / "chat.sqlite3").unlink()
+        fresh = Database(tmp_path / "chat.sqlite3")
+        account = Account(name="Restored", provider="openrouter", base_url="https://r")
+        fresh.save_account(account)
+        theirs = Conversation(title="Theirs", account_id=account.id)
+        assert fresh.create_conversation(theirs) == old
+        panel.database_replaced()
+        assert panel.current_conversation_id is None
+        assert [item.name for item in panel.accounts] == ["Restored"]
+        assert panel.message_input.GetValue() == "not sent yet"
+        assert _started(panel, account, "a/one", "after") != old
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()

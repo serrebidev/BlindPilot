@@ -9,8 +9,8 @@ Backups never contain API keys, sign-in tokens, cookies or secret-bearing
 backend configuration: keys live in the OS credential store / keyring
 (``accessible_ai.storage.credentials``), outside the files copied here, and the
 manifest lists the exclusions so the absence is checkable. Restoring never
-overwrites live state in place: the live database and settings move aside to
-a timestamped copy before the backup installs, and credentials are never
+overwrites live state in place: the live database and settings are copied to a
+timestamped file before the backup installs, and credentials are never
 touched. Kept transcripts never expire automatically and deleting a copy never
 deletes the provider original.
 
@@ -25,16 +25,20 @@ import base64
 import hashlib
 import json
 import os
+import re
+import shutil
 import sqlite3
 import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from accessible_ai.models import Conversation, Message, MessageAttachment
+from accessible_ai.storage import preferences
 from accessible_ai.storage.database import Database
 
 BACKUP_FORMAT_VERSION = 1
@@ -42,12 +46,20 @@ INTERCHANGE_FORMAT = "blindpilot.interchange"
 INTERCHANGE_VERSION = 1
 BSKC_FORMAT_VERSION = 3
 
-# Bomb guardrails for archive readers. A single conversation body or a backup
-# of a single machine's state is far below every one of these; anything past
-# them is not a conversation file at all.
+# Bomb guardrails for conversation imports, which are read into memory. A
+# single conversation is far below every one of these. A backup is not held to
+# them: it unpacks to disk, so free space is its limit.
 _MAX_ENTRIES = 2000
 _MAX_TOTAL_BYTES = 512 * 1024 * 1024
 _MAX_ENTRY_BYTES = 128 * 1024 * 1024
+
+_KEPT = "kept_transcripts/"
+
+# Custom HTTP headers are the one place in the database that can hold a key.
+_SECRET_HEADER = re.compile("auth|key|token|secret|password|cookie", re.IGNORECASE)
+
+# Every caller makes its own KeptTranscripts, so the lock belongs to the module.
+_KEPT_LOCK = threading.RLock()
 
 
 class HistoryBackupError(RuntimeError):
@@ -80,48 +92,23 @@ class ImportReport:
     unsupported: tuple[str, ...] = ()
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _sha256_file(path: Path) -> str:
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def _without_sign_in(raw: bytes) -> bytes:
-    """The settings file as a backup may hold it: no remote sign-in token."""
+def _read_settings(path: Path) -> dict[str, Any] | None:
+    """A settings file as an object, or None when it does not hold one."""
     try:
-        settings = json.loads(raw)
-    except ValueError:
-        return raw
-    remote = settings.get("brynify") if isinstance(settings, dict) else None
-    if not isinstance(remote, dict) or "token" not in remote:
-        return raw
-    del remote["token"]
-    return json.dumps(settings, indent=2).encode("utf-8")
-
-
-def _with_live_sign_in(raw: bytes, settings_path: Path) -> bytes:
-    """Backed-up settings, keeping this computer's own remote sign-in."""
-    try:
-        live = json.loads(settings_path.read_bytes())
-        settings = json.loads(raw)
+        data = json.loads(path.read_bytes())
     except (OSError, ValueError):
-        return raw
-    if not isinstance(live, dict) or not isinstance(settings, dict) or "brynify" not in live:
-        return raw
-    settings["brynify"] = live["brynify"]
-    return json.dumps(settings, indent=2).encode("utf-8")
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def _merged_kept_index(live_path: Path, raw: bytes) -> bytes:
-    """The backup's kept list added to the live one, so neither loses copies."""
-    try:
-        live = json.loads(live_path.read_bytes())
-        restored = json.loads(raw)
-    except (OSError, ValueError):
-        return raw
-    if not isinstance(live, list) or not isinstance(restored, list):
-        return raw
-    known = {item.get("copy_name") for item in live if isinstance(item, dict)}
-    live += [i for i in restored if isinstance(i, dict) and i.get("copy_name") not in known]
-    return json.dumps(live, indent=2).encode("utf-8")
+def _plain_name(name: str) -> bool:
+    """True for a bare file name: a kept list can come from someone's archive."""
+    return bool(name) and not name.startswith(".") and not any(c in name for c in "/\\:")
 
 
 def _now_stamp() -> str:
@@ -141,16 +128,21 @@ def _safe_entry_name(name: str) -> bool:
     return all(part not in ("", ".", "..") for part in parts[:-1]) and ".." not in parts
 
 
-def _check_archive_limits(infos: list[zipfile.ZipInfo]) -> None:
-    if len(infos) > _MAX_ENTRIES:
-        raise HistoryBackupError(f"Archive has too many entries ({len(infos)}).")
-    total = 0
+def _check_entry_names(infos: list[zipfile.ZipInfo]) -> None:
     for info in infos:
         if not _safe_entry_name(info.filename):
             raise HistoryBackupError(f"Archive entry {info.filename!r} is not a safe name.")
         is_symlink = (info.external_attr >> 16) & 0o170000 == 0o120000
         if is_symlink:
             raise HistoryBackupError(f"Archive entry {info.filename!r} is a link.")
+
+
+def _check_archive_limits(infos: list[zipfile.ZipInfo]) -> None:
+    if len(infos) > _MAX_ENTRIES:
+        raise HistoryBackupError(f"Archive has too many entries ({len(infos)}).")
+    _check_entry_names(infos)
+    total = 0
+    for info in infos:
         if info.file_size > _MAX_ENTRY_BYTES:
             raise HistoryBackupError(f"Archive entry {info.filename!r} is too large.")
         total += info.file_size
@@ -160,6 +152,8 @@ def _check_archive_limits(infos: list[zipfile.ZipInfo]) -> None:
 
 def _read_manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
     try:
+        if archive.getinfo("manifest.json").file_size > _MAX_ENTRY_BYTES:
+            raise HistoryBackupError("The backup manifest is too large.")
         raw = archive.read("manifest.json")
     except KeyError:
         raise HistoryBackupError("This archive has no manifest.json.") from None
@@ -174,21 +168,106 @@ def _read_manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
     return data
 
 
-def _copy_db_consistent(db_path: Path, out_path: Path) -> None:
+def _copy_db_consistent(db_path: Path, out_path: Path, uri: bool = False) -> None:
     """Copy the live database without corrupting it under a writer.
 
     ``Connection.backup`` reads a consistent snapshot, so copying the file
     bytes would be the wrong way; anything open at copy time stays readable.
+    ``uri`` opens the source read-only, for a database another program owns.
     """
-    source = sqlite3.connect(str(db_path))
+    source = sqlite3.connect(
+        f"{db_path.absolute().as_uri()}?mode=ro" if uri else str(db_path), uri=uri
+    )
     try:
         target = sqlite3.connect(str(out_path))
         try:
             source.backup(target)
+            # One file: a copy of a write-ahead database would want its log too.
+            target.execute("PRAGMA journal_mode=DELETE")
         finally:
             target.close()
     finally:
         source.close()
+
+
+def _headers(raw: Any) -> dict[str, Any]:
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _drop_secrets(db_path: Path) -> None:
+    """Take credentials and the remains of deleted chats out of a database copy."""
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for account_id, raw in conn.execute(
+            "SELECT id, custom_headers_json FROM accounts"
+        ).fetchall():
+            headers = _headers(raw)
+            safe = {k: v for k, v in headers.items() if not _SECRET_HEADER.search(k)}
+            if safe != headers:
+                conn.execute(
+                    "UPDATE accounts SET custom_headers_json = ? WHERE id = ?",
+                    (json.dumps(safe, ensure_ascii=False), account_id),
+                )
+        conn.commit()
+        conn.execute("VACUUM")  # SQLite leaves deleted rows readable in the file.
+    finally:
+        conn.close()
+
+
+def _match_accounts(staged: Path, live: Path) -> dict[int, int]:
+    """Fit a backup's accounts to the keys this computer holds.
+
+    API keys are stored by account number. An account whose number belongs to a
+    different service here would send that service's key to its own address, so
+    it moves to an unused number. Returns {old number: new number}. An account
+    that is the same one gets back the secret headers its backup left out.
+    """
+    query = "SELECT id, provider, base_url, custom_headers_json FROM accounts"
+    live_db = sqlite3.connect(str(live))
+    try:
+        here = {row[0]: row[1:] for row in live_db.execute(query)}
+        used = live_db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'accounts'").fetchone()
+    finally:
+        live_db.close()
+    moved: dict[int, int] = {}
+    conn = sqlite3.connect(str(staged))
+    try:
+        rows = conn.execute(query).fetchall()
+        last = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'accounts'").fetchone()
+        highest = max([0, *here, *(row[0] for row in rows), *(used or ()), *(last or ())])
+        for account_id, provider, base_url, raw in rows:
+            if account_id not in here:
+                continue
+            live_provider, live_url, live_raw = here[account_id]
+            if (provider, base_url) == (live_provider, live_url):
+                secrets = {k: v for k, v in _headers(live_raw).items() if _SECRET_HEADER.search(k)}
+                conn.execute(
+                    "UPDATE accounts SET custom_headers_json = ? WHERE id = ?",
+                    (json.dumps(secrets | _headers(raw), ensure_ascii=False), account_id),
+                )
+                continue
+            highest += 1
+            moved[account_id] = highest
+            for table, column in (
+                ("accounts", "id"),
+                ("profiles", "default_account_id"),
+                ("conversations", "account_id"),
+                ("model_cache", "account_id"),
+            ):
+                conn.execute(
+                    f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (highest, account_id)
+                )
+        # The next new account must not take a number that has a key either.
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'accounts'")
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('accounts', ?)", (highest,))
+        conn.commit()
+    finally:
+        conn.close()
+    return moved
 
 
 def _db_counts(db_path: Path) -> dict[str, int]:
@@ -221,28 +300,33 @@ def create_backup(
         "API keys and sign-in tokens (OS credential store / keyring, never in this file)",
         "Cookies",
         "Secret-bearing backend configuration",
+        "Custom HTTP headers that hold credentials",
     )
-    entries: list[tuple[str, bytes]] = []
-    with tempfile.TemporaryDirectory(prefix="blindpilot-backup-") as tmp:
+    entries: list[tuple[str, Path]] = []
+    # Held to the end, so no kept copy goes away between the list and the archive.
+    with _KEPT_LOCK, tempfile.TemporaryDirectory(prefix="blindpilot-backup-") as tmp:
         temp = Path(tmp)
         # Only Chat makes the database: without this, a backup before its first use fails.
         Database(db_path)
-        counts = _db_counts(db_path)
-        _copy_db_consistent(db_path, temp / "chat.sqlite3")
+        db_copy = temp / "chat.sqlite3"
+        _copy_db_consistent(db_path, db_copy)
         _check_cancelled(cancel)
-        if _db_counts(temp / "chat.sqlite3") != counts:
-            raise HistoryBackupError("The database copy did not match the live database.")
-        db_bytes = (temp / "chat.sqlite3").read_bytes()
-        entries.append(("chat.sqlite3", db_bytes))
-        if settings_path is not None and Path(settings_path).is_file():
-            entries.append(("settings.json", _without_sign_in(Path(settings_path).read_bytes())))
+        _drop_secrets(db_copy)
+        counts = _db_counts(db_copy)
+        entries.append(("chat.sqlite3", db_copy))
+        settings = _read_settings(Path(settings_path)) if settings_path is not None else None
+        if settings is not None:
+            if isinstance(settings.get("brynify"), dict):
+                settings["brynify"].pop("token", None)
+            settings_copy = temp / "settings.json"
+            settings_copy.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+            entries.append(("settings.json", settings_copy))
         kept_entries = []
         if include_kept and kept_dir is not None and Path(kept_dir).is_dir():
             for path in sorted(Path(kept_dir).rglob("*")):
-                if path.is_file():
-                    data = path.read_bytes()
+                if path.is_file() and not path.name.startswith("."):
                     name = path.relative_to(kept_dir).as_posix()
-                    kept_entries.append((f"kept_transcripts/{name}", data))
+                    kept_entries.append((f"{_KEPT}{name}", path))
         manifest = {
             "format": "blindpilot.backup",
             "version": BACKUP_FORMAT_VERSION,
@@ -252,18 +336,19 @@ def create_backup(
             "exclusions": list(exclusions),
             "counts": counts,
             "entries": [
-                {"name": name, "size": len(data), "sha256": _sha256(data)}
-                for name, data in entries + kept_entries
+                {"name": name, "size": path.stat().st_size, "sha256": _sha256_file(path)}
+                for name, path in entries + kept_entries
             ],
         }
-        all_entries = [("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))]
-        all_entries += entries + kept_entries
         tmp_archive = archive_path.with_name(f".{archive_path.name}.tmp-{os.getpid()}")
         try:
-            with zipfile.ZipFile(tmp_archive, "w", zipfile.ZIP_DEFLATED) as archive:
-                for name, data in all_entries:
+            with zipfile.ZipFile(
+                tmp_archive, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False
+            ) as archive:
+                archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+                for name, path in entries + kept_entries:
                     _check_cancelled(cancel)
-                    archive.writestr(name, data)
+                    archive.write(path, name)
             os.replace(tmp_archive, archive_path)
         finally:
             if tmp_archive.exists():
@@ -279,31 +364,44 @@ def _app_version() -> str:
         return "unknown"
 
 
-def preview_backup(archive_path: Path) -> BackupPreview:
-    """Validate an archive and report what restoring it would install."""
-    archive_path = Path(archive_path)
+def _unpack(archive_path: Path, into: Path) -> tuple[BackupPreview, dict[str, Path]]:
+    """Validate a backup and unpack it: what it holds, and {entry: file}.
+
+    Only entries the manifest lists, with the hash it lists, are unpacked.
+    """
     if not zipfile.is_zipfile(archive_path):
         raise HistoryBackupError("This file is not a BlindPilot backup archive.")
-    with zipfile.ZipFile(archive_path) as archive:
-        _check_archive_limits(archive.infolist())
-        manifest = _read_manifest(archive)
-        names = {info.filename for info in archive.infolist()}
-        if "chat.sqlite3" not in names:
-            raise HistoryBackupError("The backup has no chat database.")
-        for entry in manifest.get("entries", []):
-            name = entry.get("name", "")
-            if name not in names:
-                raise HistoryBackupError(f"The backup is missing entry {name!r}.")
-            data = archive.read(name)
-            if _sha256(data) != entry.get("sha256", ""):
-                raise HistoryBackupError(f"Entry {name!r} does not match the manifest.")
-        db_bytes = archive.read("chat.sqlite3")
-    with tempfile.TemporaryDirectory(prefix="blindpilot-preview-") as tmp:
-        temp_db = Path(tmp) / "chat.sqlite3"
-        temp_db.write_bytes(db_bytes)
-        counts = _db_counts(temp_db)
-    total = sum(int(e.get("size") or 0) for e in manifest.get("entries", []))
-    return BackupPreview(
+    files: dict[str, Path] = {}
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            infos = {info.filename: info for info in archive.infolist()}
+            _check_entry_names(archive.infolist())
+            manifest = _read_manifest(archive)
+            if "chat.sqlite3" not in infos:
+                raise HistoryBackupError("The backup has no chat database.")
+            listed = {
+                str(entry.get("name") or ""): entry.get("sha256")
+                for entry in manifest.get("entries", [])
+            }
+            for name in listed:
+                if name not in infos:
+                    raise HistoryBackupError(f"The backup is missing entry {name!r}.")
+            total = sum(infos[name].file_size for name in listed)
+            if total > shutil.disk_usage(into).free:
+                raise HistoryBackupError("There is not enough free disk space for this backup.")
+            for number, (name, digest) in enumerate(listed.items()):
+                # Numbered: a name that is safe in a zip can still mean something here.
+                files[name] = into / f"entry-{number}"
+                with archive.open(name) as source, open(files[name], "wb") as target:
+                    shutil.copyfileobj(source, target)
+                if _sha256_file(files[name]) != digest:
+                    raise HistoryBackupError(f"Entry {name!r} does not match the manifest.")
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise HistoryBackupError(f"The backup archive is damaged: {exc}") from None
+    if "chat.sqlite3" not in files:
+        raise HistoryBackupError("The backup manifest does not list its chat database.")
+    counts = _db_counts(files["chat.sqlite3"])
+    preview = BackupPreview(
         created_at=str(manifest.get("created_at") or ""),
         app_version=str(manifest.get("app_version") or ""),
         accounts=counts.get("accounts", 0),
@@ -314,10 +412,17 @@ def preview_backup(archive_path: Path) -> BackupPreview:
         total_bytes=total,
         exclusions=tuple(manifest.get("exclusions") or ()),
     )
+    return preview, files
 
 
-def _move_aside(path: Path) -> Path | None:
-    """Move a live file to a timestamped ``.before-restore-<stamp>`` copy."""
+def preview_backup(archive_path: Path) -> BackupPreview:
+    """Validate an archive and report what restoring it would install."""
+    with tempfile.TemporaryDirectory(prefix="blindpilot-preview-") as tmp:
+        return _unpack(Path(archive_path), Path(tmp))[0]
+
+
+def _copy_aside(path: Path) -> Path | None:
+    """Copy a live file to a timestamped ``.before-restore-<stamp>`` file."""
     if not path.is_file():
         return None
     stamp = _now_stamp()
@@ -326,8 +431,45 @@ def _move_aside(path: Path) -> Path | None:
     while target.exists():
         target = path.with_name(f"{path.name}.before-restore-{stamp}-{counter}")
         counter += 1
-    os.replace(path, target)
+    shutil.copy2(path, target)
     return target
+
+
+def _install_kept(kept_dir: Path, files: dict[str, Path]) -> None:
+    """Add a backup's kept transcripts to the live ones, replacing none."""
+    kept = KeptTranscripts(kept_dir)
+    try:
+        restored = json.loads(files[f"{_KEPT}index.json"].read_bytes())
+    except (KeyError, ValueError):
+        return
+    with _KEPT_LOCK:
+        entries = kept._load_index()
+        known = {item.get("copy_name") for item in entries}
+        for item in restored if isinstance(restored, list) else []:
+            name = str(item.get("copy_name") or "") if isinstance(item, dict) else ""
+            # Backups made before 0.78.4 listed the copies beside the index.
+            source = files.get(f"{_KEPT}copies/{name}") or files.get(f"{_KEPT}{name}")
+            if source is None or not _plain_name(name):
+                continue
+            digest = _sha256_file(source)
+            target = kept.copies / name
+            counter = 1
+            # Another computer can have used this name for something else.
+            while target.is_file() and _sha256_file(target) != digest:
+                target = kept.copies / f"{Path(name).stem}-r{counter}{Path(name).suffix}"
+                counter += 1
+            if not target.is_file():
+                kept.copies.mkdir(parents=True, exist_ok=True)
+                staged = kept.copies / f".restore.tmp-{os.getpid()}"
+                try:
+                    shutil.copyfile(source, staged)
+                    os.replace(staged, target)
+                finally:
+                    staged.unlink(missing_ok=True)
+            if target.name not in known:
+                known.add(target.name)
+                entries.append({**item, "copy_name": target.name})
+        kept._save_index(entries)
 
 
 def restore_backup(
@@ -337,69 +479,71 @@ def restore_backup(
     kept_dir: Path | None,
     cancel: Any | None = None,
 ) -> BackupPreview:
-    """Install a backup. Live state moves aside first; credentials are untouched.
+    """Install a backup. Live state is copied aside first; credentials are untouched.
 
-    The preview runs first, so an invalid archive changes nothing. The live
-    database and settings file move to timestamped copies, then the backup's
-    database installs and re-opens through ``Database`` as proof. Kept
-    transcripts install only entries the destination does not already hold at
-    the same hash. Returns the preview that was installed.
+    Everything is unpacked, checked and prepared before the live files change,
+    and each of those is replaced in one step, so there is a whole database in
+    place at every moment. Kept transcripts are only ever added. Returns the
+    preview that was installed.
     """
-    archive_path = Path(archive_path)
     db_path = Path(db_path)
-    preview = preview_backup(archive_path)
-    with zipfile.ZipFile(archive_path) as archive:
-        db_bytes = archive.read("chat.sqlite3")
-        settings_bytes = (
-            archive.read("settings.json") if "settings.json" in archive.namelist() else None
-        )
-        kept = [n for n in archive.namelist() if n.startswith("kept_transcripts/")]
-        kept_data = {n: archive.read(n) for n in kept}
-    if settings_bytes is not None and settings_path is not None:
-        settings_bytes = _with_live_sign_in(settings_bytes, Path(settings_path))
-    _check_cancelled(cancel)
-    moved_db = _move_aside(db_path)
-    moved_settings = _move_aside(Path(settings_path)) if settings_path else None
-    try:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            prefix=".chat-", suffix=".sqlite3", dir=str(db_path.parent), delete=False
-        ) as handle:
-            handle.write(db_bytes)
-            staged = Path(handle.name)
-        os.replace(staged, db_path)
-        Database(db_path)  # Re-open: proves the restored database works.
-        if settings_bytes is not None and settings_path is not None:
-            staged_settings = Path(str(settings_path) + f".tmp-{os.getpid()}")
-            staged_settings.write_bytes(settings_bytes)
-            os.replace(staged_settings, settings_path)
-        if kept_dir is not None and kept_data:
-            kept_target = Path(kept_dir)
-            (kept_target / "copies").mkdir(parents=True, exist_ok=True)
-            for name, data in kept_data.items():
-                # Only the file name is taken from the archive. Backups made
-                # before 0.78.4 listed the copies beside the index.
-                if name == "kept_transcripts/index.json":
-                    destination = kept_target / "index.json"
-                    data = _merged_kept_index(destination, data)
-                else:
-                    destination = kept_target / "copies" / Path(name).name
-                if destination.is_file() and _sha256(destination.read_bytes()) == _sha256(data):
-                    continue
-                staged_kept = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
-                staged_kept.write_bytes(data)
-                os.replace(staged_kept, destination)
-    except (OSError, sqlite3.Error) as exc:
-        # Put the live state back: a failed restore leaves the old state whole.
-        if db_path.exists():
-            db_path.unlink()
-        if moved_db is not None:
-            os.replace(moved_db, db_path)
-        if settings_path is not None and moved_settings is not None:
-            if Path(settings_path).exists():
-                Path(settings_path).unlink()
-            os.replace(moved_settings, settings_path)
-        raise HistoryBackupError(f"Restore failed and live state was kept: {exc}") from None
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    # Unpacked beside the live database, so installing it is a rename.
+    with tempfile.TemporaryDirectory(prefix=".restore-", dir=db_path.parent) as tmp:
+        preview, files = _unpack(Path(archive_path), Path(tmp))
+        staged = files["chat.sqlite3"]
+        try:
+            Database(staged)  # Proves it opens, and brings an older one up to date.
+            moved: dict[int, int] = {}
+            if db_path.is_file():
+                try:
+                    # Opening it also finishes a write a crash interrupted.
+                    Database(db_path)
+                    moved = _match_accounts(staged, db_path)
+                except sqlite3.DatabaseError as exc:
+                    if isinstance(exc, sqlite3.OperationalError):
+                        raise  # Busy or unreadable, not damaged.
+            settings = _read_settings(files["settings.json"]) if "settings.json" in files else None
+            if settings is not None and settings_path is not None:
+                # The remote sign-in belongs to this computer, not to the backup.
+                settings.pop("brynify", None)
+                live_settings = _read_settings(Path(settings_path)) or {}
+                if "brynify" in live_settings:
+                    settings["brynify"] = live_settings["brynify"]
+                plan = settings.get("codex_plan_account")
+                if isinstance(plan, dict) and plan.get("account_id") in moved:
+                    plan["account_id"] = moved[plan["account_id"]]
+            _check_cancelled(cancel)
+            if kept_dir is not None:
+                _install_kept(Path(kept_dir), files)
+            old_db = _copy_aside(db_path)
+            if old_db is not None:
+                # A damaged database's journal would be replayed onto the new one.
+                journal = db_path.with_name(f"{db_path.name}-journal")
+                if journal.exists():
+                    os.replace(journal, old_db.with_name(f"{old_db.name}-journal"))
+            try:
+                os.replace(staged, db_path)
+            except OSError:
+                if old_db is not None:
+                    old_db.unlink()
+                raise
+            if settings is not None and settings_path is not None:
+                old_settings = None
+                try:
+                    old_settings = _copy_aside(Path(settings_path))
+                    if not preferences.save_config(Path(settings_path), settings):
+                        raise OSError("the settings file could not be written")
+                except OSError:
+                    if old_db is not None:
+                        os.replace(old_db, db_path)
+                    else:
+                        db_path.unlink()
+                    if old_settings is not None:
+                        old_settings.unlink()
+                    raise
+        except (OSError, sqlite3.Error) as exc:
+            raise HistoryBackupError(f"Restore failed and live state was kept: {exc}") from None
     return preview
 
 
@@ -423,20 +567,22 @@ class KeptTranscripts:
     Copies live in ``<kept_dir>/copies/`` with an ``index.json`` mapping each
     kept source path to its copy. Copies never expire automatically; deleting
     one never deletes the provider original. All mutations hold one lock.
+    A copy the newer one wholly contains is replaced by it, since a transcript
+    is kept again after every turn.
     """
 
     def __init__(self, kept_dir: Path):
         self.dir = Path(kept_dir)
         self.copies = self.dir / "copies"
         self.index_path = self.dir / "index.json"
-        self._lock = threading.Lock()
 
     def _load_index(self) -> list[dict[str, Any]]:
         try:
             data = json.loads(self.index_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
+        # Any other failure is raised: a save after it would empty the list.
+        except (FileNotFoundError, ValueError):
             return []
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
     def _save_index(self, entries: list[dict[str, Any]]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -454,7 +600,6 @@ class KeptTranscripts:
                 kept_at=str(item.get("kept_at") or ""),
             )
             for item in self._load_index()
-            if isinstance(item, dict)
         ]
 
     def storage_report(self) -> tuple[int, int]:
@@ -473,41 +618,65 @@ class KeptTranscripts:
         source = Path(source_path)
         if not source.is_file():
             return False
-        try:
-            data = source.read_bytes()
-        except OSError:
-            return False
-        digest = _sha256(data)
-        with self._lock:
+        with _KEPT_LOCK:
             entries = self._load_index()
-            if any(
-                item.get("source_path") == str(source) and item.get("sha256") == digest
-                for item in entries
-            ):
-                return True
             _check_cancelled(cancel)
-            self.copies.mkdir(parents=True, exist_ok=True)
-            stamp = _now_stamp()
-            copy_name = f"{source.stem}-{stamp}{source.suffix}"
-            counter = 1
-            # Copilot names every session's transcript events.jsonl.
-            while (self.copies / copy_name).exists():
-                copy_name = f"{source.stem}-{stamp}-{counter}{source.suffix}"
-                counter += 1
-            staged = self.copies / f".{copy_name}.tmp-{os.getpid()}"
-            staged.write_bytes(data)
-            os.replace(staged, self.copies / copy_name)
-            entries.append(
-                {
-                    "source_path": str(source),
-                    "copy_name": copy_name,
-                    "sha256": digest,
-                    "size": len(data),
-                    "kept_at": stamp,
-                }
-            )
-            self._save_index(entries)
+            staged = self.copies / f".keep.tmp-{os.getpid()}"
+            try:
+                self.copies.mkdir(parents=True, exist_ok=True)
+                with open(source, "rb") as handle:
+                    is_database = handle.read(16) == b"SQLite format 3\0"
+                if is_database:
+                    _copy_db_consistent(source, staged, uri=True)
+                else:
+                    shutil.copyfile(source, staged)
+                digest = _sha256_file(staged)
+                earlier = [item for item in entries if item.get("source_path") == str(source)]
+                if any(
+                    item.get("sha256") == digest
+                    and (self.copies / str(item.get("copy_name") or "")).is_file()
+                    for item in earlier
+                ):
+                    return True
+                stamp = _now_stamp()
+                copy_name = f"{source.stem}-{stamp}{source.suffix}"
+                counter = 1
+                # Copilot names every session's transcript events.jsonl.
+                while (self.copies / copy_name).exists():
+                    copy_name = f"{source.stem}-{stamp}-{counter}{source.suffix}"
+                    counter += 1
+                contained = [] if is_database else self._contained_in(staged, earlier)
+                size = staged.stat().st_size
+                os.replace(staged, self.copies / copy_name)
+                entries = [item for item in entries if item not in contained]
+                entries.append(
+                    {
+                        "source_path": str(source),
+                        "copy_name": copy_name,
+                        "sha256": digest,
+                        "size": size,
+                        "kept_at": stamp,
+                    }
+                )
+                self._save_index(entries)
+                for item in contained:
+                    (self.copies / item["copy_name"]).unlink(missing_ok=True)
+            except (OSError, sqlite3.Error):
+                return False
+            finally:
+                staged.unlink(missing_ok=True)
         return True
+
+    def _contained_in(self, newer: Path, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The copies whose whole content the newer one starts with."""
+        found = []
+        data = newer.read_bytes()
+        for item in items:
+            name = str(item.get("copy_name") or "")
+            path = self.copies / name
+            if _plain_name(name) and path.is_file() and data.startswith(path.read_bytes()):
+                found.append(item)
+        return found
 
     def delete(self, copy_names: list[str]) -> int:
         """Remove the named copies. Returns how many were removed.
@@ -516,20 +685,21 @@ class KeptTranscripts:
         directory's ``copies`` folder, named in the index, are removed.
         """
         removed = 0
-        with self._lock:
-            entries = self._load_index()
-            wanted = {name for name in copy_names if name in {e["copy_name"] for e in entries}}
+        with _KEPT_LOCK:
             kept = []
-            for item in entries:
-                if item.get("copy_name") in wanted:
-                    path = self.copies / str(item.get("copy_name") or "")
-                    if path.is_file():
+            for item in self._load_index():
+                name = str(item.get("copy_name") or "")
+                if name not in copy_names:
+                    kept.append(item)
+                    continue
+                path = self.copies / name
+                if _plain_name(name) and path.is_file():
+                    try:
                         path.unlink()
                         removed += 1
-                else:
-                    kept.append(item)
-            if wanted:
-                self._save_index(kept)
+                    except OSError:
+                        kept.append(item)  # In use: still there, so still listed.
+            self._save_index(kept)
         return removed
 
 

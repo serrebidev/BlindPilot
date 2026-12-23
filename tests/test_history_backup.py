@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import zipfile
 
 import pytest
 
 import history_backup as backup
-from accessible_ai.models import Conversation, Message, MessageAttachment
+from accessible_ai.models import Account, Conversation, Message, MessageAttachment
 from accessible_ai.storage.database import Database
 
 
@@ -19,9 +20,7 @@ def live_db(tmp_path):
     db_path = tmp_path / "live" / "chat.sqlite3"
     database = Database(db_path)
     account = database.save_account(
-        __import__("accessible_ai.models", fromlist=["Account"]).Account(
-            name="Acct", provider="openrouter", base_url="https://x.test"
-        )
+        Account(name="Acct", provider="openrouter", base_url="https://x.test")
     )
     conversation_id = database.create_conversation(Conversation(title="T1", account_id=account))
     database.add_message(
@@ -278,3 +277,193 @@ def test_backup_works_before_chat_was_ever_opened(tmp_path, leftover):
     preview = backup.restore_backup(archive, db_path, settings, None)
     assert (preview.accounts, preview.conversations, preview.messages) == (0, 0, 0)
     assert json.loads(settings.read_text("utf-8")) == {"theme": "dark"}
+
+
+def _account(name="Acct", base_url="https://x.test", **extra):
+    return Account(name=name, provider="openrouter", base_url=base_url, **extra)
+
+
+def test_a_message_saved_while_the_backup_runs_does_not_fail_it(live_db, monkeypatch):
+    tmp, db_path, settings = live_db
+    copy = backup._copy_db_consistent
+
+    def copy_after_a_new_message(source, *args, **kwargs):
+        Database(db_path).add_message(Message(conversation_id=1, role="user", content="new"))
+        copy(source, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "_copy_db_consistent", copy_after_a_new_message)
+    backup.create_backup(tmp / "b.zip", db_path, settings, None, False)
+    assert backup.preview_backup(tmp / "b.zip").messages == 3
+
+
+def test_a_backup_past_the_import_limits_still_restores(live_db, monkeypatch):
+    """The limits meant for a shared conversation refused people's own backups."""
+    tmp, db_path, settings = live_db
+    monkeypatch.setattr(backup, "_MAX_ENTRIES", 1)
+    monkeypatch.setattr(backup, "_MAX_ENTRY_BYTES", 5000)
+    monkeypatch.setattr(backup, "_MAX_TOTAL_BYTES", 5000)
+    backup.create_backup(tmp / "b.zip", db_path, settings, None, False)
+    assert backup.restore_backup(tmp / "b.zip", db_path, settings, None).messages == 2
+
+
+def test_credentials_in_custom_headers_and_deleted_chats_stay_out(live_db):
+    tmp, db_path, settings = live_db
+    database = Database(db_path)
+    account = database.list_accounts()[0]
+    account.custom_headers = {"X-Api-Key": "hush-hush", "X-Title": "Mine"}
+    database.save_account(account)
+    gone = database.create_conversation(Conversation(title="Gone"))
+    database.add_message(Message(conversation_id=gone, role="user", content="deleted-words " * 900))
+    database.delete_conversation(gone)
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    with zipfile.ZipFile(archive) as bundle:
+        raw = bundle.read("chat.sqlite3")
+    assert b"hush-hush" not in raw and b"deleted-words" not in raw
+    assert b"X-Title" in raw
+    backup.restore_backup(archive, db_path, settings, None)
+    assert Database(db_path).list_accounts()[0].custom_headers == account.custom_headers
+
+
+def test_a_restored_account_never_takes_another_services_key(live_db):
+    """Keys are stored by account number, and each computer numbers its own."""
+    tmp, db_path, settings = live_db
+    settings.write_text(json.dumps({"codex_plan_account": {"account_id": 1, "name": "A"}}), "utf-8")
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    other = tmp / "other" / "chat.sqlite3"
+    assert Database(other).save_account(_account("Other", "https://other.test")) == 1
+    other_settings = tmp / "other" / "settings.json"
+    backup.restore_backup(archive, other, other_settings, None)
+    restored = Database(other)
+    (account,) = restored.list_accounts()
+    assert (account.id, account.base_url) == (2, "https://x.test")
+    conversation = restored.get_conversation(restored.list_conversations()[0].id)
+    assert conversation is not None and conversation.account_id == 2
+    saved = json.loads(other_settings.read_text("utf-8"))
+    assert saved["codex_plan_account"]["account_id"] == 2
+
+
+def test_a_new_account_after_a_restore_gets_an_unused_number(live_db):
+    tmp, db_path, settings = live_db
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    later = Database(db_path).save_account(_account("Later", "https://later.test"))
+    backup.restore_backup(archive, db_path, settings, None)
+    assert Database(db_path).save_account(_account("New", "https://new.test")) > later
+
+
+def test_a_backup_without_settings_leaves_the_live_settings(live_db):
+    tmp, db_path, settings = live_db
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, None, None, False)
+    backup.restore_backup(archive, db_path, settings, None)
+    assert json.loads(settings.read_text("utf-8")) == {"theme": "dark"}
+
+
+def test_settings_that_cannot_be_saved_put_the_history_back(live_db, monkeypatch):
+    tmp, db_path, settings = live_db
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    Database(db_path).create_conversation(Conversation(title="Later"))
+    monkeypatch.setattr(backup.preferences, "save_config", lambda *_a: False)
+    with pytest.raises(backup.HistoryBackupError):
+        backup.restore_backup(archive, db_path, settings, None)
+    assert {c.title for c in Database(db_path).list_conversations()} == {"T1", "Later"}
+    assert sorted(p.name for p in db_path.parent.iterdir()) == ["chat.sqlite3", "settings.json"]
+
+
+def test_restore_replaces_a_damaged_database(live_db):
+    tmp, db_path, settings = live_db
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    db_path.write_bytes(b"not a database at all" * 500)
+    backup.restore_backup(archive, db_path, settings, None)
+    assert [c.title for c in Database(db_path).list_conversations()] == ["T1"]
+
+
+def test_a_backup_from_another_computer_does_not_bring_its_remote_identity(live_db):
+    tmp, db_path, settings = live_db
+    settings.write_text(json.dumps({"brynify": {"device_id": "d", "token": "t"}}), "utf-8")
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, None, False)
+    settings.unlink()
+    backup.restore_backup(archive, db_path, settings, None)
+    assert "brynify" not in json.loads(settings.read_text("utf-8"))
+
+
+def test_transcripts_kept_at_the_same_moment_are_all_listed(tmp_path):
+    """Two tabs finishing together each make their own KeptTranscripts."""
+    sources = []
+    for number in range(12):
+        source = tmp_path / f"s{number}.jsonl"
+        source.write_text(str(number), encoding="utf-8")
+        sources.append(source)
+    threads = [
+        threading.Thread(target=lambda s=s: backup.KeptTranscripts(tmp_path / "kept").keep(s))
+        for s in sources
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert _contents(backup.KeptTranscripts(tmp_path / "kept")) == {str(n) for n in range(12)}
+
+
+def test_a_growing_transcript_keeps_one_copy_and_a_rewritten_one_keeps_both(tmp_path):
+    source = tmp_path / "s.jsonl"
+    kept = backup.KeptTranscripts(tmp_path / "kept")
+    for text in ("one\n", "one\ntwo\n", "changed\n"):
+        source.write_bytes(text.encode())
+        assert kept.keep(source)
+    assert _contents(kept) == {"one\ntwo\n", "changed\n"}
+    assert len(list(kept.copies.iterdir())) == 2
+
+
+def test_a_kept_database_includes_what_is_still_in_its_write_ahead_log(tmp_path):
+    """Hermes and opencode keep history in SQLite; a plain file copy tears it."""
+    source = tmp_path / "state.db"
+    writer = sqlite3.connect(source)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE messages (body TEXT)")
+        writer.execute("INSERT INTO messages VALUES ('newest')")
+        writer.commit()
+        kept = backup.KeptTranscripts(tmp_path / "kept")
+        assert kept.keep(source) and kept.keep(source)
+        (entry,) = kept.entries()
+    finally:
+        writer.close()
+    copy = sqlite3.connect(kept.copies / entry.copy_name)
+    try:
+        assert copy.execute("SELECT body FROM messages").fetchall() == [("newest",)]
+    finally:
+        copy.close()
+
+
+def test_a_restored_copy_never_replaces_a_live_one_of_the_same_name(live_db, monkeypatch):
+    tmp, db_path, settings = live_db
+    monkeypatch.setattr(backup, "_now_stamp", lambda: "20261222-030000")
+    stores = []
+    for name in ("one", "two"):
+        source = tmp / name / "events.jsonl"
+        source.parent.mkdir()
+        source.write_text(name, encoding="utf-8")
+        stores.append(backup.KeptTranscripts(tmp / f"kept-{name}"))
+        assert stores[-1].keep(source)
+    archive = tmp / "b.zip"
+    backup.create_backup(archive, db_path, settings, stores[0].dir, True)
+    for _ in range(2):  # Restoring twice adds nothing the second time.
+        backup.restore_backup(archive, db_path, settings, stores[1].dir)
+        assert _contents(stores[1]) == {"one", "two"}
+        assert len(stores[1].entries()) == 2
+
+
+def test_a_kept_list_cannot_delete_files_outside_its_folder(tmp_path):
+    kept = backup.KeptTranscripts(tmp_path / "kept")
+    kept.copies.mkdir(parents=True)
+    precious = tmp_path / "config.json"
+    precious.write_text("{}", encoding="utf-8")
+    kept.index_path.write_text(json.dumps([{"copy_name": "../../config.json"}]), encoding="utf-8")
+    kept.delete(["../../config.json"])
+    assert precious.exists()
