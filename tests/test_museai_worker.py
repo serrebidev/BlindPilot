@@ -651,3 +651,79 @@ def test_a_decision_arriving_while_following_ends_the_turn(monkeypatch):
     assert _said(events) == ["Pick a size."]
     assert _decisions(events) == [{"id": "w7", "options": ["Small", "Large"], "selected": None}]
     assert ("complete", "Pick a size.") in events
+
+
+def test_a_follow_takes_a_finished_answer_on_its_first_read(monkeypatch):
+    """The follow's opening read already holds the finished answer (that is
+    why the tab noticed new work at all), so it is the two-read rule's
+    first look: the first `_steady` agrees with it and the answer lands at
+    once instead of a poll cycle later."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = _event(5, "Earlier answer")
+    answer = _event(7, "## Done\n\nReleased v1.2.")
+    worker, calls, events = _worker(
+        monkeypatch, send=None, histories=[[old, answer]], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.follow_after = 5
+    worker.run()
+    assert _said(events) == ["## Done\n\nReleased v1.2."]
+    assert ("complete", "## Done\n\nReleased v1.2.") in events
+    history = [c for c in calls if c[0] == "history"]
+    assert len(history) == 2
+
+
+def test_a_follow_holds_an_answer_still_growing_past_its_first_read(monkeypatch):
+    """Priming the two-read rule with the follow's opening read does not
+    weaken it: an answer whose text changed after that read is held until
+    two later reads agree, and only its final text is said."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = _event(5, "Earlier answer")
+    draft = [old, _event(7, "Draft", message_id="a")]
+    final = [old, _event(7, "Draft, complete", message_id="a")]
+    worker, calls, events = _worker(
+        monkeypatch, send=None, histories=[draft, final], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.follow_after = 5
+    worker.run()
+    assert _said(events) == ["Draft, complete"]
+    assert ("complete", "Draft, complete") in events
+    history = [c for c in calls if c[0] == "history"]
+    assert len(history) == 3
+
+
+def test_a_follow_ends_when_the_stream_relayed_the_answer(monkeypatch):
+    """The live stream relays a message only once it is complete, so when
+    it has already put the followed chat's answer in the conversation, the
+    follow ends with it instead of waiting for the history poll's two
+    reads to agree."""
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 5)
+    old = _event(5, "Earlier answer")
+    answer = _event(7, "## Done\n\nReleased v1.2.")
+    worker, calls, events = _worker(
+        monkeypatch, send=None, histories=[[old], [old, answer]], session_id="chat-9"
+    )
+    worker._prompt = None
+    worker.follow_after = 5
+
+    def start_status(self, binary, session):
+        transcript = {
+            "messages": [{"content": [{"type": "text", "text": "## Done\n\nReleased v1.2."}]}]
+        }
+        self._relay_done(
+            {
+                "message_id": "m7",
+                "message_seq": 7,
+                "session_id": "chat-9",
+                "status": "completed",
+                "transcript": transcript,
+            }
+        )
+
+    monkeypatch.setattr(MuseAiWorker, "_start_status", start_status)
+    worker.run()
+    assert _said(events) == ["## Done\n\nReleased v1.2."]
+    assert ("complete", "## Done\n\nReleased v1.2.") in events
+    history = [c for c in calls if c[0] == "history"]
+    assert len(history) == 2

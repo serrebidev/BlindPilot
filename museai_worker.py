@@ -239,6 +239,10 @@ class MuseAiWorker(_TurnWorker):
         # (seq, when) of every agent event last read, text or not: muse.ai's
         # working steps carry no text, but their count and time say it is busy.
         self._steps: list[tuple[int, int]] = []
+        # The chat's messages as last read, steady or not. `_steady` keeps
+        # it; `_watch` ends a follow with it when the live stream has
+        # already relayed the answer the two-read rule is still waiting on.
+        self._current_messages: list = []
         # The newest event seen in the chat, for the tab to watch past.
         self.last_seq = 0
         self.follow_after = None
@@ -649,6 +653,7 @@ class MuseAiWorker(_TurnWorker):
         when `wait` is false, once the agent has answered and nothing more is
         coming)."""
         current = self._messages(binary, session)
+        self._current_messages = current
         ready = [m for m in current if not wait or self._last_text.get(m[1]) == m[2]]
         self._last_text = {m[1]: m[2] for m in current}
         return ready
@@ -772,6 +777,12 @@ class MuseAiWorker(_TurnWorker):
         self._on_started()
         self._on_activity("tool", "muse.ai is still working on this. Following it.")
         messages = self._messages(binary, session)
+        # This read is the two-read rule's first look: prime it, so the
+        # follow's first `_steady` is the agreeing second read for a message
+        # that is already finished, instead of spending a whole poll cycle
+        # discovering it and another agreeing on it. A message whose text
+        # is still arriving differs on the next read and is held as before.
+        self._last_text = {m[1]: m[2] for m in messages}
         baseline = (
             self.follow_after
             if self.follow_after is not None
@@ -819,10 +830,6 @@ class MuseAiWorker(_TurnWorker):
         answered = bool(answer)
         deadline = time.monotonic() + REPLY_WAIT_SECONDS
         while time.monotonic() < deadline:
-            for _ in range(int(STATUS_POLL_SECONDS * 10) or 1):
-                if self._cancelled:
-                    return None
-                time.sleep(0.1)
             ready = self._steady(binary, session)
             self._report_steps(baseline)
             for seq, message_id, text, direct, choices in ready:
@@ -840,6 +847,20 @@ class MuseAiWorker(_TurnWorker):
                         answered = True
             if answered:
                 return answer
+            # The live stream relays a message only once it is complete,
+            # so a direct answer it has already put in the conversation
+            # needs no second read: it is the answer now. Waiting for the
+            # poll to agree kept a followed turn open for a full poll cycle
+            # or two after its answer was already on screen.
+            for seq, message_id, text, direct, choices in self._current_messages:
+                if seq <= baseline or not direct:
+                    continue
+                if message_id in self._relayed and (text or choices):
+                    return text
+            for _ in range(int(STATUS_POLL_SECONDS * 10) or 1):
+                if self._cancelled:
+                    return None
+                time.sleep(0.1)
         return answer if answered else None
 
     def _teardown(self) -> None:
