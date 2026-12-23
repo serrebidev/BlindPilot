@@ -223,7 +223,7 @@ _FAILED = ("FAILED", "FAILURE", "ERROR", "ERRORED")
 def activity_rows(
     payload: dict, agents: set[str], since_ms: float, said: dict[str, str]
 ) -> list[str]:
-    """New rows from one `activity.updated` event: the task muse.ai started,
+    """New lines from one `activity.updated` event: the task muse.ai started,
     what it says it is doing in it, and each tool call (the command it runs,
     the file it writes) as it starts and as it finishes.
 
@@ -439,7 +439,7 @@ class MuseAiWorker(_TurnWorker):
         # status older than this watcher (less a minute for clock skew) is
         # history, not current work.
         since_ms = (time.time() - STATUS_SKEW_SECONDS) * 1000
-        # Rows are permanent, so they belong to this turn's work only. A sent
+        # A notice is spoken once, for this turn's work only. A sent
         # message is recognised when it comes through the stream, the first
         # user message past the chat as read before sending (a replayed copy
         # of the same words is older). The stream is not in order: the
@@ -453,7 +453,7 @@ class MuseAiWorker(_TurnWorker):
         sent_ms: Optional[float] = None
         first_seen: dict[str, float] = {}
         waiting: list[tuple[str, str]] = []
-        listed = ""
+        announced = ""
 
         def ours(reply: str) -> bool:
             if not prompt:
@@ -462,11 +462,15 @@ class MuseAiWorker(_TurnWorker):
                 not reply or first_seen.get(reply, sent_ms) >= sent_ms - REPLY_SLACK_MS
             )
 
-        def add_row(reply: str, text: str) -> None:
-            nonlocal listed
-            if text != listed and ours(reply):
-                listed = text
-                self._on_activity("tool", text)
+        def announce(reply: str, text: str) -> None:
+            # Backend activity lines (what muse.ai says it is doing, the
+            # commands it runs) are BlindPilot speaking for the work, not
+            # conversation: like the connection and progress lines they are
+            # notices, spoken and never rows in the list.
+            nonlocal announced
+            if text != announced and ours(reply):
+                announced = text
+                self._on_activity("notice", text)
 
         # This chat's agents, from its own statuses: the activity feed is the
         # whole account's, and only work done here belongs in this tab.
@@ -490,7 +494,7 @@ class MuseAiWorker(_TurnWorker):
                     continue
                 for text in activity_rows(body, agents, since_ms, activity_said):
                     if anchored:
-                        add_row("", text)
+                        announce("", text)
                     else:
                         waiting.append(("", text))
                 continue
@@ -510,7 +514,7 @@ class MuseAiWorker(_TurnWorker):
                 if anchored:
                     sent_ms = float(stamped) if isinstance(stamped, (int, float)) else 0.0
                     for reply, text in waiting:
-                        add_row(reply, text)
+                        announce(reply, text)
                     waiting.clear()
                 continue
             if name != "agent.status":
@@ -531,13 +535,13 @@ class MuseAiWorker(_TurnWorker):
                 said = text
                 self._live_status = True
                 self._on_activity("step", text)
-            # What it is actually doing ("Fetching release") also stays in the
-            # conversation; "is working"/"is responding" would only be noise,
+            # What it is actually doing ("Fetching release") is also spoken,
+            # as a notice; "is working"/"is responding" would only be noise,
             # and returning to the same work after one of them is no new step.
             if generic:
                 continue
             if anchored:
-                add_row(reply, text)
+                announce(reply, text)
             else:
                 waiting.append((reply, text))
         # The stream ended early, so the step count takes over again.

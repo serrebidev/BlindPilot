@@ -285,17 +285,18 @@ def _sent(text, seq, ts_ms=None):
 
 def test_live_activity_goes_to_the_status_line_in_the_web_clients_words(monkeypatch):
     """What muse.ai says it is doing ("Fetching release") replaces the step
-    count on the status line, and this turn's real work also gets a row in the
-    conversation; "is working"/"is responding" stay on the status line, and
-    going back to the same work after one of them adds no second row.
+    count on the status line, and this turn's real work is also spoken, as a
+    notice, never a row in the conversation; "is working"/"is responding"
+    stay on the status line, and going back to the same work after one of
+    them is not said a second time.
 
-    Rows are permanent, so they belong to the sent message's reply only: the
+    The spoken lines belong to the sent message's reply only: the
     message is recognised when it comes through the stream past the chat as
     read before sending (a replayed copy of the same words from a quick retry
     does not count), and a reply already being written before it (a job left
     running after Stop) reaches the status line only. The stream is not in
     order: the reply's first steps can arrive before the message's own echo,
-    and they become rows once it does. Coming online, other chats, statuses
+    and they are spoken once it does. Coming online, other chats, statuses
     replayed from long before, and anything after the turn has settled say
     nothing."""
     worker, _calls, events = _worker(monkeypatch, send=None, session_id="chat-9")
@@ -333,10 +334,10 @@ def test_live_activity_goes_to_the_status_line_in_the_web_clients_words(monkeypa
         ("step", "muse.ai: Old job"),
         ("step", "muse.ai is working"),
         ("step", "muse.ai: Fetching release"),
-        ("tool", "muse.ai: Fetching release"),
+        ("notice", "muse.ai: Fetching release"),
         ("step", "muse.ai: Old job still going"),
         ("step", "muse.ai: Just now"),
-        ("tool", "muse.ai: Just now"),
+        ("notice", "muse.ai: Just now"),
         ("step", "muse.ai is responding"),
         ("step", "muse.ai: Just now"),
     ]
@@ -347,14 +348,14 @@ def test_live_activity_goes_to_the_status_line_in_the_web_clients_words(monkeypa
     assert len(seen) == 9
 
 
-def test_following_a_running_chat_lists_its_work_without_a_sent_message(monkeypatch):
+def test_following_a_running_chat_speaks_its_work_without_a_sent_message(monkeypatch):
     """Following sends nothing, so the work under way is the work followed."""
     worker, _calls, events = _worker(monkeypatch, send=None, session_id="chat-9")
     worker._prompt = None
     seen = []
     worker._on_activity = lambda kind, text: seen.append((kind, text))
     worker._read_status(SimpleNamespace(stdout=iter([_status("working", "Searching")])), "chat-9")
-    assert seen == [("step", "muse.ai: Searching"), ("tool", "muse.ai: Searching")]
+    assert seen == [("step", "muse.ai: Searching"), ("notice", "muse.ai: Searching")]
 
 
 def test_without_a_history_boundary_no_status_becomes_a_row(monkeypatch):
@@ -435,13 +436,43 @@ def test_live_activity_says_the_task_and_each_command_as_it_happens(monkeypatch)
         ),
     ]
     worker._read_status(SimpleNamespace(stdout=iter(lines)), "chat-9")
-    assert [text for kind, text in seen if kind == "tool"] == [
+    assert [text for kind, text in seen if kind == "notice"] == [
         "muse.ai started a task: Run system check",
         "muse.ai: Running uname",
         "muse.ai is running rm -f /w/bp-test.txt",
         "muse.ai: Deleted /w/bp-test.txt",
         "muse.ai: Checked disk. Ran df -h /",
     ]
+
+
+def test_a_web_search_status_is_spoken_as_a_notice_never_a_row(monkeypatch):
+    """Brandon, 2026-12-23: under an answer sat a row reading "muse.ai:
+    Found 19 web results for Source Canada phone number". A backend
+    activity line is BlindPilot speaking for the work, like the connection
+    and progress lines: spoken as a notice, never a row in the list,
+    whether it arrives as an agent status or as the activity feed's step."""
+    worker, _calls, _events = _worker(monkeypatch, send=None, session_id="chat-9")
+    worker._prompt = None
+    seen = []
+    worker._on_activity = lambda kind, text: seen.append((kind, text))
+    lines = [_status("working", "Found 19 web results for Source Canada phone number")]
+    worker._read_status(SimpleNamespace(stdout=iter(lines)), "chat-9")
+    assert seen == [
+        ("step", "muse.ai: Found 19 web results for Source Canada phone number"),
+        ("notice", "muse.ai: Found 19 web results for Source Canada phone number"),
+    ]
+
+    seen.clear()
+    agent_line = json.dumps(
+        {"event": "task.status", "payload": {"session_id": "chat-9", "agent_id": "a9"}}
+    )
+    lines = [
+        agent_line + "\n",
+        _activity_event("a9", [], subtitle="Found 19 web results for Source Canada phone number"),
+    ]
+    worker._read_status(SimpleNamespace(stdout=iter(lines)), "chat-9")
+    assert ("notice", "muse.ai: Found 19 web results for Source Canada phone number") in seen
+    assert not [text for kind, text in seen if kind == "tool"]
 
 
 def test_a_finished_message_arrives_at_once_and_only_once(monkeypatch):

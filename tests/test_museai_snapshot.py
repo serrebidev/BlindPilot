@@ -244,3 +244,33 @@ def test_the_idle_check_survives_events_it_does_not_know(monkeypatch):
     ]
     monkeypatch.setattr(museai_backend, "_cli_json", lambda *_a, **_k: {"chat_events": events})
     assert museai_backend.museai_latest_seq("chat-1") == 8
+
+
+def test_snapshot_leaves_out_a_web_search_status_line(monkeypatch):
+    """The live list speaks "muse.ai: Found 19 web results for Source Canada
+    phone number" as a notice (2026-12-23); a reopened chat must not show
+    it either: the snapshot reads messages only, and a backend status
+    event is not one."""
+    events = [
+        _event(
+            "message.user",
+            1,
+            role="user",
+            content="What is the phone number for the source",
+        ),
+        _event(
+            "agent.status",
+            2,
+            activity_code="working",
+            activity_text="Found 19 web results for Source Canada phone number",
+        ),
+        _event(
+            "message.assistant",
+            3,
+            role="assistant",
+            status="completed",
+            content="The number is 1-866-515-5855.",
+        ),
+    ]
+    turns, _sequence = _snapshot(monkeypatch, events)
+    assert turns == [("What is the phone number for the source", "The number is 1-866-515-5855.")]
