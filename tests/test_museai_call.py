@@ -315,9 +315,7 @@ def test_the_engines_errors_land_in_the_call_log(engine, monkeypatch, tmp_path):
     assert active.wait(20)
     call.hang_up()
     _finish(call)
-    assert "engine trouble" in (tmp_path / museai_call.ENGINE_LOG_NAME).read_text(
-        encoding="utf-8"
-    )
+    assert "engine trouble" in (tmp_path / museai_call.ENGINE_LOG_NAME).read_text(encoding="utf-8")
 
 
 def test_a_failed_call_is_logged_with_its_reason(engine, caplog):
@@ -327,9 +325,7 @@ def test_a_failed_call_is_logged_with_its_reason(engine, caplog):
     with caplog.at_level(logging.WARNING, logger="blindpilot.museai_call"):
         call, _said, _active = _call()
         _finish(call)
-    assert any(
-        "No microphone" in record.getMessage() for record in caplog.records
-    )
+    assert any("No microphone" in record.getMessage() for record in caplog.records)
 
 
 def test_the_engines_exit_code_is_logged(engine, caplog):

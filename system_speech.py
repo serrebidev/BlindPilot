@@ -322,9 +322,7 @@ class LindaOutput:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
-            logger.warning(
-                "linda say did not finish a %d-character utterance; killed", len(text)
-            )
+            logger.warning("linda say did not finish a %d-character utterance; killed", len(text))
             return
         finally:
             with self._lock:

@@ -244,9 +244,7 @@ def test_linda_speaks_with_lindas_own_voice_and_settings():
     popen = FakeLindaPopen()
     output = LindaOutput(path="/usr/local/bin/linda", popen=popen)
     output.speak("Hello there.")
-    assert popen.calls == [
-        ["/usr/local/bin/linda", "say", "--timeout", "30", "--", "Hello there."]
-    ]
+    assert popen.calls == [["/usr/local/bin/linda", "say", "--timeout", "30", "--", "Hello there."]]
     assert linda_timeout("x" * 10) == 30.0
     assert linda_timeout("x" * 1000) == 200.0
     assert linda_timeout("x" * 100000) == 900.0
