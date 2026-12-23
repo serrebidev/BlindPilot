@@ -1,3 +1,7 @@
+# BlindPilot 0.79.1
+
+**muse.ai's activity lines are announcements now, not rows in the list.** While muse.ai worked, lines about what it was doing (a web search reporting how many results it found, a task starting, a command running) landed in the message list under the answer. They are spoken as announcements now and never become rows; the list holds messages only, and the status line still follows the work as it happens.
+
 # BlindPilot 0.79.0
 
 You can now call Muse. Press Ctrl+Shift+G in any tab, or choose Projects, Call Muse. The same key hangs up. BlindPilot tells you when it is calling, when Muse is connected, and why a call ended.
