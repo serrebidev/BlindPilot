@@ -2,7 +2,7 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.80.0 - 2026-12-23
+## v0.80.1 - 2026-12-23
 
 The updater was audited on Windows and Linux. The Linux copy failed to reopen because the new process inherited PyInstaller's variables from the old one and loaded its libraries; every helper is now started with those reset. An install in /opt came back as root, with files owned by whoever built the archive; the elevated helper now only swaps the folder, and a waiter running as the person reopens it. Both helpers keep files the person put in the folder and put the old version back when the new one does not start. On Windows the relaunch no longer depends on the working folder and is retried, and where PowerShell cannot run, the installer updates and reopens BlindPilot on its own. The version already installed performs an update, so these fixes apply from the update after this one.
 

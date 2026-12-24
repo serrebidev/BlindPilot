@@ -338,7 +338,7 @@ def test_the_engines_exit_code_is_logged(engine, caplog):
     assert any("code 3" in record.getMessage() for record in caplog.records)
 
 
-@pytest.mark.parametrize("platform, named", [("linux", True), ("win32", False)])
+@pytest.mark.parametrize("platform, named", [("linux", True), ("darwin", False)])
 def test_a_call_on_linux_has_a_remembered_volume_of_its_own(engine, monkeypatch, platform, named):
     """Muse's voice comes through aplay. Under aplay's own name it took on a
     volume turned down for something else, and Muse could not be heard."""

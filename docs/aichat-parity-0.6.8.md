@@ -1,4 +1,4 @@
-# Comparing BlindPilot 0.80.0 with The Chat Place
+# Comparing BlindPilot 0.80.1 with The Chat Place
 
 Compared BlindPilot 0.79.11 with [AIChat main at 2747873](https://github.com/TheIdeaPlace/AIChat/tree/2747873) on 23 December 2026: the 30 commits since the [previous comparison](aichat-parity-0.6.7.md), and the [0.6.8 notes](https://github.com/TheIdeaPlace/AIChat/blob/2747873/release-notes/v0.6.8.md).
 

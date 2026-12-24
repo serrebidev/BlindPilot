@@ -1,4 +1,4 @@
-# BlindPilot 0.80.0
+# BlindPilot 0.80.1
 
 **If BlindPilot closes for an update and never comes back, install this version yourself.** Updates are put in place by the version you already have, so the fixes below start working with the update after this one. Download the file for your computer from this release: run the Setup file on Windows, or unpack the archive over your old copy elsewhere.
 
