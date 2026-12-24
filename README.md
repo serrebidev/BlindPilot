@@ -142,7 +142,7 @@ Everything is in the menu bar, so if you forget a key, it's there.
 - **Voice Input on each system:** Windows uses its own speech engine. macOS uses Apple's on-device recognition and asks once for the microphone and speech recognition; its shortcut is Ctrl+Command+V, because Ctrl+Option belongs to VoiceOver. Linux uses Sherpa-onnx with a 57 MB English model that BlindPilot downloads once after you agree, records through pw-record, parec or arecord, and binds Ctrl+Alt+V through the desktop's global shortcuts portal; double taps are Windows and macOS only.
 - **Computer Use on each system:** Ctrl+Shift+F12 stops it from any app on Windows and macOS; on Linux the desktop portal asks you to confirm the same key. Pictures come from GDI on Windows, `screencapture` on macOS (needs Screen Recording permission), and grim, ImageMagick or the desktop's screenshot portal on Linux. macOS also needs Accessibility permission.
 - **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Session Status, Turn Status (Ctrl+Shift+T), Changed Files (Ctrl+Shift+D), What Agents Know (Ctrl+Shift+I), Backend Settings, Manage Backends, Connect a Provider.
-- **Options:** what gets spoken, sounds, narration, the working sound, Tool detail, Remote Hermes, and Preferences (Ctrl+Comma). On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
+- **Options:** what gets spoken, sounds, narration, the working sound, Tool detail, Remote Hermes, Usage and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
 - **Chat:** accounts, profiles, models and logs for Chat mode. Only works when the Mode box is set to Chat.
 - **Help:** Keyboard Shortcuts (F1), Check for Updates, Open Log Folder, Report a Bug, About.
 
@@ -152,7 +152,7 @@ Report a Bug asks what happened, what you expected, and how to make it happen. I
 
 Press Ctrl+0 in Agent mode to hear what each tab is doing. A reply received on another tab is marked new until you visit it. The list updates every five seconds while active. F5 refreshes and reapplies the sort order. Alt+O chooses tab order, status, newest or oldest activity, title, or folder. Alt+S combines backend, status, new reply and Remote Control filters. Reset includes every tab. BlindPilot remembers the order and filter.
 
-Enter switches tabs. Shift+Enter reads the last reply, Ctrl+C copies it with its original formatting, and Alt+Enter opens Properties. Alt+R replies without switching. Ctrl+0 again or Escape returns to your draft.
+Enter switches tabs. Shift+Enter reads the last reply, Ctrl+C copies it with its original formatting, and Alt+Enter opens Properties. Ctrl+Shift+L lists the links in it, and Ctrl+Shift+B the code blocks. Alt+R replies without switching. Delete closes the tab and keeps you in Express; a tab that is working or needs you asks first. The Applications key or Shift+F10 opens a menu of all of these. Ctrl+0 again or Escape returns to your draft.
 
 ### Recent Conversations
 
@@ -253,7 +253,7 @@ The System Speech voice list (under Options) includes the platform voices plus, 
 
 ### Questions and permissions
 
-When an agent asks you something, you get a dialog. If it writes a question into its answer instead of asking properly, BlindPilot notices that too and opens the same dialog. What you type goes back as your next message. A friendly "Want me to run the tests too?" at the end of a finished task is left alone. Turn the whole thing off under Options if you'd rather a task just end.
+When an agent asks you something, you get a dialog. If it writes a question into its answer instead of asking properly, BlindPilot notices that too and opens the same dialog. What you type goes back as your next message. A friendly "Want me to run the tests too?" at the end of a finished task is left alone. Turn the whole thing off under Options if you'd rather a task just end. With several questions, Send answers stops once at any you have not been to and says the answer it would send.
 
 Some answers carry a preview: a longer sketch of what choosing that one would mean. When any answer in a question has one, a Preview box under the answers shows the preview of the answer you are on, and follows as you move.
 
@@ -279,13 +279,19 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - Ctrl+Shift+I: what the agents know about you: their memories, instructions, skills and settings. Enter reads one. Alt+E edits it right there, and Ctrl+S saves. Alt+A adds a Claude Code memory, Command Code taste, or Hermes memory, and Delete removes one after asking.
 - Ctrl+Shift+G: call Muse, or hang up.
 - Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
-- Ctrl+/: slash commands. Ctrl+Shift+P: saved prompts. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
+- Ctrl+/: slash commands. Ctrl+Shift+P: saved prompts. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment, or console output as a code block.
 - Ctrl+. or Shift+Escape: stop the running task.
 - Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send. Ctrl+Up or Alt+Up: into the newest answer.
 - In the answers: Enter reads a row in full. Shift+Enter opens the whole answer as a web page, so you can jump by heading, list, table and link; Escape comes back. C copies the whole answer, Shift+C one row, and Ctrl+Shift+C its last code block. Tab goes back to the prompt.
 - While helper agents are running, a Subagents running list appears above the answers. Enter on one follows what it's doing, live.
 
 On a Mac, Ctrl is Cmd. Two keys are different so macOS doesn't eat them: Recent Conversations is Cmd+Shift+H (Cmd+H hides the app), and Model and Effort is Cmd+Shift+E (Cmd+M minimizes). Use Cmd+Shift+] and Cmd+Shift+[ to change tabs, since Cmd+Tab belongs to macOS.
+
+## Usage and Spending
+
+Options, Usage and Spending lists the usage limits of every agent you have installed, whichever tab you are in. Each line names its agent, how much is used and when it resets. Reading them doesn't start a turn. F5 reads them again.
+
+It also shows what your tabs on API credits have cost. Set Starting Balance takes the credit you have now, in dollars, and from then on the list says about how much is left. Only spending in BlindPilot on this computer is counted; the Claude Console and the OpenAI dashboard show the bill.
 
 ## Things to know about each agent
 
@@ -380,6 +386,8 @@ When Hermes says no, BlindPilot tells you why, and whether it was Hermes or some
 ## Updates
 
 Help, Check for Updates downloads the new version, checks it's the real file, and restarts into it. If a task is running or you've got an unsent message, it asks first, and No is the default. Check for updates at startup does the same quietly and only speaks up when there's something new.
+
+To have updates install by themselves, tick Install updates automatically in that window. From then on BlindPilot downloads and installs a new version when it starts, closes, reopens, and says which version is open. It never closes on a running task, an unsent message, an open conversation, an open window or a call: it waits until they are gone, or installs the next time it starts. If a version fails to install, BlindPilot tells you and doesn't try that one by itself again. To stop automatic updates, untick Install updates automatically, without asking, on the General tab in Preferences. On Linux, a copy in a folder you can't write to, such as /opt, still asks for your password.
 
 ## Privacy
 

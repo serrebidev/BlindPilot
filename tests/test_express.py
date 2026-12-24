@@ -124,3 +124,46 @@ def test_express_keeps_selected_tab_and_copies_original_code(frame, monkeypatch)
         assert dlg._selected_row().panel is first
     finally:
         dlg.Destroy()
+
+
+def test_delete_closes_the_tab_and_stays_on_the_next(frame, monkeypatch):
+    panels = [panel(title="One"), panel(title="Two", running=True), panel(title="Three")]
+    panels[0]._session_id = "s1"
+    monkeypatch.setattr(app, "_load_config", dict)
+    said: list[str] = []
+    monkeypatch.setattr(app, "announce", said.append)
+    answers = [app.wx.NO]
+    monkeypatch.setattr(app.wx, "MessageBox", lambda *_args: answers[0])
+    closed = []
+
+    def close(gone):
+        if len(panels) == 1:
+            return "The last session stays open."
+        panels.remove(gone)
+        closed.append(gone.tab_title)
+        return ""
+
+    host = SimpleNamespace(
+        _express_current_rows=lambda: app.express_rows(panels), _close_session_panel=close
+    )
+    dlg = app.ExpressDialog(frame, app.express_rows(panels), host)
+    monkeypatch.setattr(dlg, "FindFocus", lambda: dlg.list)
+    delete = SimpleNamespace(
+        GetKeyCode=lambda: app.wx.WXK_DELETE,
+        CmdDown=lambda: False,
+        ControlDown=lambda: False,
+        HasAnyModifiers=lambda: False,
+    )
+    try:
+        dlg._on_key(delete)
+        assert said[-1] == "Closed One. It is still in Recent Conversations."
+        assert dlg._selected_row().title == "Two"
+        dlg._on_key(delete)  # working, and the answer is No
+        assert closed == ["One"]
+        answers[0] = app.wx.YES
+        dlg._on_key(delete)
+        assert closed == ["One", "Two"]
+        dlg._on_key(delete)
+        assert said[-1] == "The last session stays open."
+    finally:
+        dlg.Destroy()

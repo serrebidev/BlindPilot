@@ -1,3 +1,27 @@
+# BlindPilot 0.80.0
+
+**If BlindPilot closes for an update and never comes back, install this version yourself.** Updates are put in place by the version you already have, so the fixes below start working with the update after this one. Download the file for your computer from this release: run the Setup file on Windows, or unpack the archive over your old copy elsewhere.
+
+**BlindPilot opens again after an update.** On Windows it tries several ways to reopen, no longer depends on the folder it was started from, and if the new version will not start, puts the old one back and says why. If PowerShell is blocked on your computer, the installer now does the whole job itself. On Linux, the updated copy could fail to start with a missing library error; that is fixed.
+
+**Linux updates in /opt and other protected folders work properly.** The files stay owned by root, BlindPilot reopens as you with your own settings, and your own files in the folder are kept. Before, 0.79.11 could reopen BlindPilot as root.
+
+**Updates can install by themselves.** Tick "Install updates automatically from now on, without asking" in the update window. From then on BlindPilot downloads the update, installs it, reopens and says which version is open, with nothing to press. It waits for a running task, an unsent message, an open conversation or a call. Turn it off again in Preferences, on the General tab.
+
+**Usage and Spending lists every agent's limits in one place.** Options, Usage and Spending, or Ctrl+Shift+4 (Cmd+Option+4 on a Mac). It asks every agent you have installed, without using any of your allowance, and shows what API credits have cost. Set Starting Balance takes the credit you have now and tells you about how much is left.
+
+**Continuing a subscription conversation on API credits no longer counts what it cost before.** Its whole earlier cost was added to your API spending, which could use up your limit at once. You were never charged for it; only BlindPilot's own total was wrong. If yours is too high, choose Reset the total spent in API Credits.
+
+**Console output you paste goes in as a code block.** Copy a command and its error from a terminal, press Ctrl+V in the prompt, and it is trimmed and marked as code. You hear that it was. Ordinary text pastes as it is.
+
+**Do more from Express.** On a tab in the Ctrl+0 list, the Applications key opens a menu, Ctrl+Shift+L and Ctrl+Shift+B list the links and code blocks in its latest reply, and Delete closes it. You stay in Express. A tab that is working or needs you asks first.
+
+**Preferences has tabs.** Reading, Agents, Sounds and General, instead of one long page. Ctrl+Tab moves between them, and Ctrl+1 to Ctrl+4 go straight to one. Every setting is still there.
+
+**Send answers no longer sends a question you have not been to.** The first press names it and its answer and takes you there; press again to send. When you may pick several, you can now leave them all unchecked, which answers "None of these".
+
+**A message Codex refuses comes back to the prompt with its attachments,** so you can send it again.
+
 # BlindPilot 0.79.11
 
 **Linux installs in /opt, and other folders you cannot write to, update themselves.** Before, the updater refused and told you to unpack the new release there yourself. Now it asks for your password through the system authorisation prompt (pkexec) and installs as root: the download is checked against the release's SHA-256 first, and only that verified copy is put in place. Decline the prompt and nothing changes. BlindPilot reopens as you afterwards, not as root.

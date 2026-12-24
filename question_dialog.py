@@ -53,6 +53,8 @@ class QuestionDialog(wx.Dialog):
     """
 
     OTHER = "Other: type your own answer"
+    # Said for a "pick as many as you like" question with nothing checked.
+    NONE = "None of these"
 
     def __init__(
         self,
@@ -70,6 +72,11 @@ class QuestionDialog(wx.Dialog):
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._announce = announce
+        # Questions the person has been to. Send answers asks once about any
+        # other: a radio list starts with its first choice chosen, so one Enter
+        # used to send answers to questions nobody had read. It opens on the
+        # first, which a Mac does not report.
+        self._reached: set[int] = {0}
         self._questions = list(questions)
         self._pickers: list[Optional[wx.Window]] = []
         self._texts: list[wx.TextCtrl] = []
@@ -222,11 +229,26 @@ class QuestionDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         if self._pickers:
+            # Placed first: until then every question is at the same spot.
+            self._scroll.Layout()
+            self._scroll.Bind(wx.EVT_CHILD_FOCUS, self._on_child_focus)
             self._picker_or_text(0).SetFocus()
             if sys.platform.startswith("linux"):
                 # GTK opens on the default button unless radio buttons get focus once shown.
                 wx.CallAfter(self._focus_first)
         self.CentreOnParent()
+
+    def _on_child_focus(self, event: wx.ChildFocusEvent) -> None:
+        event.Skip()
+        # By place on the screen: focus in a radio list is reported for the
+        # native button inside it, which wx does not tie back to the list.
+        corner = event.GetWindow().GetScreenRect().GetTopLeft()
+        for index, picker in enumerate(self._pickers):
+            if any(
+                window is not None and window.IsShown() and window.GetScreenRect().Contains(corner)
+                for window in (picker, self._texts[index])
+            ):
+                self._reached.add(index)
 
     def _focus_first(self) -> None:
         if self:
@@ -289,6 +311,8 @@ class QuestionDialog(wx.Dialog):
         """Show the text box as soon as "Other" is chosen, and say so."""
         event.Skip()
         self._update_previews()
+        chosen = event.GetEventObject()
+        self._reached.update(i for i, picker in enumerate(self._pickers) if picker is chosen)
         changed = False
         for index in range(len(self._questions)):
             wanted = self._wants_custom(index)
@@ -334,14 +358,40 @@ class QuestionDialog(wx.Dialog):
                 return False
         return True
 
+    def _ready_to_send(self) -> bool:
+        """Whether Send answers may go: all answered, and none by default unread.
+
+        The first press on a question nobody has been to says what would be
+        sent for it and moves there; pressing again sends it.
+        """
+        if not self._answered():
+            return False
+        for index, question in enumerate(self._questions):
+            # A checked box or a typed answer is the person's own doing.
+            if (
+                index in self._reached
+                or self._texts[index].GetValue()
+                or (question.multi_select and self._picked(index))
+            ):
+                continue
+            self._reached.add(index)
+            self._picker_or_text(index).SetFocus()
+            self._announce(
+                f"You have not been to {question.question} "
+                f"Its answer is {', '.join(self._chosen(index))}. "
+                "Press Send answers again to send it."
+            )
+            return False
+        return True
+
     def _on_ok(self, event: wx.CommandEvent) -> None:
         """Refuse a half-filled answer rather than send the backend a blank."""
-        if self._answered():
+        if self._ready_to_send():
             event.Skip()
 
     def _on_text_enter(self, _event: wx.CommandEvent) -> None:
         """Enter in the answer box sends it, the way it does in the prompt."""
-        if self._answered():
+        if self._ready_to_send():
             self.EndModal(wx.ID_OK)
 
     def _on_answer_key(self, event: wx.KeyEvent, box: wx.TextCtrl) -> None:
@@ -374,6 +424,8 @@ class QuestionDialog(wx.Dialog):
             typed = self._texts[index].GetValue().strip()
             if typed:
                 answers.append(typed)
+        if not positions and question.multi_select and question.allow_custom:
+            answers.append(self.NONE)
         return answers
 
     def answers(self) -> list[list[str]]:

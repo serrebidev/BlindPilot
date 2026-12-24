@@ -2,6 +2,16 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.80.0 - 2026-12-23
+
+The updater was audited on Windows and Linux. The Linux copy failed to reopen because the new process inherited PyInstaller's variables from the old one and loaded its libraries; every helper is now started with those reset. An install in /opt came back as root, with files owned by whoever built the archive; the elevated helper now only swaps the folder, and a waiter running as the person reopens it. Both helpers keep files the person put in the folder and put the old version back when the new one does not start. On Windows the relaunch no longer depends on the working folder and is retried, and where PowerShell cannot run, the installer updates and reopens BlindPilot on its own. The version already installed performs an update, so these fixes apply from the update after this one.
+
+Updates can install without being asked about, from a checkbox in the update window, and Preferences turns that off.
+
+From The Chat Place 0.6.8: Usage and Spending for every installed agent at once, with a starting balance for API credits; console output pasted as a code block; links, code blocks, Properties and closing a tab from Express; Preferences in tabs; Send answers asks once about a question nobody has been to, and "None of these" for a list with nothing checked; and a message Codex refused returns to the prompt with its files.
+
+Continuing a subscription conversation on API credits counted its whole earlier cost as API spending. The count now starts from what Claude Code saved in the conversation's transcript.
+
 ## v0.79.11 - 2026-12-23
 
 On Linux, an install in a folder the account cannot change, /opt being the usual one, updates itself now. The updater used to refuse there and tell the person to unpack the new release themselves. It now runs the same install helper as root through pkexec: the download and its SHA-256 are verified first, unprivileged, and the elevated helper only ever moves that verified tree into place. Declining the authorisation prompt, or having no pkexec, leaves BlindPilot open with the old refusal. After the swap, BlindPilot reopens as the person who authorised the update, not as root. This build was installed onto the laptop's /opt through that exact path before release.

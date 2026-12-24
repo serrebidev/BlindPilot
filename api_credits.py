@@ -9,7 +9,10 @@ their own total.
 
 Claude Code's ``total_cost_usd`` is the session's running total, carried over
 on resume, so a reply's cost is the difference from the last total seen for
-that session. Codex reports tokens, not dollars, so its cost is an estimate
+that session, or, for a process that has just resumed one, from the total
+Claude Code saved in its transcript: a conversation held on the subscription
+brings its whole earlier cost with it, and none of that was charged to the key.
+Codex reports tokens, not dollars, so its cost is an estimate
 from OpenAI's prices; a model not in the table is "cost unknown", and each
 such message counts the whole per-message limit against the overall one.
 
@@ -24,8 +27,11 @@ and the OpenAI dashboard are the bill.
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import threading
+import time
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
@@ -285,17 +291,86 @@ def limit_reached(provider: str = "claude") -> bool:
     return spent(provider) >= overall_limit(provider)
 
 
+def set_balance(amount: float | None, provider: str = "claude") -> None:
+    """The credit there is now, which every cost counted from here comes off."""
+    if amount is not None and not (math.isfinite(amount) and amount >= 0):
+        raise ValueError("not an amount")
+    with _lock:
+        data = _read(writing=True)
+        section = _section(data, provider)
+        section.pop("balance", None)
+        if amount is not None:
+            section["balance"] = {"start": amount, "left": amount, "set": time.time()}
+        _write(data)
+
+
+def balance_line(provider: str = "claude") -> str:
+    """About how much of the starting balance is left, or "" without one."""
+    with _lock:
+        balance = _section(_read(), provider).get("balance") or {}
+    try:
+        start, left, when = (float(balance[name]) for name in ("start", "left", "set"))
+        day = time.strftime("%B %d, %Y", time.localtime(when))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return ""
+    said = f"about {money(left)} left" if left > 0 else "nothing left"
+    return f"{said} of the {money(start)} set on {day}, by BlindPilot's own count"
+
+
+def _count_cost(section: dict[str, Any], cost: float) -> None:
+    section["spent"] = float(section.get("spent") or 0.0) + cost
+    balance = section.get("balance")
+    if isinstance(balance, dict):
+        balance["left"] = float(balance.get("left") or 0.0) - cost
+
+
+def saved_cost(session_id: str) -> float | None:
+    """What Claude Code last saved this conversation as having cost.
+
+    It writes a ``cost-state`` line to the transcript when its process ends,
+    and a resumed or copied conversation starts its running total from there.
+    Read before that process starts. None when nothing was saved.
+    """
+    if not session_id or not re.fullmatch(r"[\w-]+", session_id):
+        return None
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    found = None
+    # The folder's name comes from the directory the conversation began in,
+    # which a tab may have left, so the id is looked for in all of them.
+    for path in Path(config, "projects").glob(f"*/{session_id}.jsonl"):
+        try:
+            with path.open("rb") as handle:
+                for line in handle:
+                    if b'"cost-state"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                        if record.get("type") == "cost-state":
+                            found = float(record["totalCostUSD"])
+                    except (AttributeError, KeyError, TypeError, ValueError):
+                        continue
+        except OSError:
+            continue
+    return found
+
+
 def add(amount: float, provider: str = "codex") -> None:
     """Count a cost that is not a running total, such as a Codex estimate."""
     with _lock:
         data = _read(writing=True)
         section = _section(data, provider)
-        section["spent"] = float(section.get("spent") or 0.0) + max(0.0, float(amount))
+        _count_cost(section, max(0.0, float(amount)))
         _write(data)
 
 
-def record(session_id: str, total_cost: Any, provider: str = "claude") -> float | None:
-    """Count one reply. Returns its cost, or None when none was reported."""
+def record(
+    session_id: str, total_cost: Any, provider: str = "claude", base: float | None = None
+) -> float | None:
+    """Count one reply. Returns its cost, or None when none was reported.
+
+    ``base`` is what the conversation had cost before this process started,
+    when that is known; otherwise the last total counted here is used.
+    """
     try:
         total = float(total_cost)
     except (TypeError, ValueError):
@@ -308,13 +383,14 @@ def record(session_id: str, total_cost: Any, provider: str = "claude") -> float 
         totals = section.get("session_totals")
         totals = totals if isinstance(totals, dict) else {}
         before = float(totals.get(session_id) or 0.0) if session_id else 0.0
+        before = before if base is None else base
         # A smaller total is a new run of the CLI that did not carry the old one.
         cost = total - before if total >= before else total
         if session_id:
             totals[session_id] = total
             # Kept bounded: only recent sessions are resumed.
             section["session_totals"] = dict(list(totals.items())[-200:])
-        section["spent"] = float(section.get("spent") or 0.0) + cost
+        _count_cost(section, cost)
         _write(data)
     return cost
 

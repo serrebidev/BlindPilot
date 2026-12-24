@@ -506,7 +506,13 @@ function Test-Drained([string]$Folder) {
     return $false
 }
 
-function Start-BlindPilot([string]$Folder) {
+function Send-Ready([string]$Answer) {
+    # BlindPilot stays open until it has read this. A computer that will not run
+    # this script then costs an error message, not an application that closed.
+    if ($ReadyFile) { Set-Content -LiteralPath $ReadyFile -Value $Answer -Encoding ASCII }
+}
+
+function Start-BlindPilot([string]$Folder, [string]$Argument = "") {
     $exe = Join-Path $Folder $Executable
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         Write-Log ("Cannot restart: " + $exe + " is missing.")
@@ -514,13 +520,31 @@ function Start-BlindPilot([string]$Folder) {
     }
     # Never start it with the install folder as its working directory. That
     # directory handle is what stops the *next* update from replacing it.
-    try {
-        Start-Process -FilePath $exe -WorkingDirectory $HOME -ErrorAction Stop | Out-Null
-        return $true
-    } catch {
-        Write-Log ("Could not restart BlindPilot: " + $_.Exception.Message)
-        return $false
+    # The home folder can be a network drive that is not connected.
+    $workingFolder = $env:SystemRoot
+    try { if (Test-Path -LiteralPath $HOME -PathType Container) { $workingFolder = $HOME } } catch { }
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        # A virus scanner can hold a program that was written a moment ago.
+        if ($attempt -gt 1) { Start-Sleep -Seconds 3 }
+        try {
+            # Not Start-Process: it reads [ and ] in a folder name as a
+            # wildcard, and then refuses to start anything.
+            $info = New-Object System.Diagnostics.ProcessStartInfo
+            $info.FileName = $exe
+            $info.Arguments = $Argument
+            $info.WorkingDirectory = $workingFolder
+            $info.UseShellExecute = $true
+            $started = [System.Diagnostics.Process]::Start($info)
+            # Exit code 0 is a second copy that handed over to the first.
+            if (-not $started -or -not $started.WaitForExit(5000) -or $started.ExitCode -eq 0) {
+                return $true
+            }
+            Write-Log ("BlindPilot closed again at once with code " + $started.ExitCode + ".")
+        } catch {
+            Write-Log ("Could not restart BlindPilot: " + $_.Exception.Message)
+        }
     }
+    return $false
 }
 """
 
@@ -532,7 +556,8 @@ _WINDOWS_HELPER = (
     [Parameter(Mandatory=$true)][string]$InstallDir,
     [Parameter(Mandatory=$true)][string]$Executable,
     [Parameter(Mandatory=$true)][string]$LogFile,
-    [Parameter(Mandatory=$true)][string]$StatusFile
+    [Parameter(Mandatory=$true)][string]$StatusFile,
+    [string]$ReadyFile = ""
 )
 """
     + _WINDOWS_PRELUDE
@@ -555,11 +580,13 @@ $movedAside = $false
 $replaced = $false
 $handedOver = $false
 if (-not (Enter-UpdateTurn)) {
+    Send-Ready "busy"
     Write-Log "Another update is already running; leaving it to finish."
     Remove-Item -LiteralPath $Archive -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     exit 0
 }
+Send-Ready "ready"
 try {
     Write-Log ("Updating " + $InstallDir)
     New-Item -ItemType Directory -Path $stage | Out-Null
@@ -608,8 +635,19 @@ try {
         throw "The installed folder is missing $Executable after the update."
     }
 
+    # Anything beside the program that the new version does not bring belongs to
+    # the person, and the backup is about to be deleted.
+    foreach ($item in @(Get-ChildItem -LiteralPath $backup -Force)) {
+        $target = Join-Path $InstallDir $item.Name
+        if (-not (Test-Path -LiteralPath $target)) {
+            Copy-Item -LiteralPath $item.FullName -Destination $target -Recurse -Force
+        }
+    }
+
     Write-Log "Update applied. Restarting BlindPilot."
-    Start-BlindPilot $InstallDir | Out-Null
+    if (-not (Start-BlindPilot $InstallDir "--updated")) {
+        throw "The new version did not start, so the previous one was put back."
+    }
     $handedOver = $true
     Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
     Write-Log "Done."
@@ -649,7 +687,8 @@ _WINDOWS_SETUP_HELPER = (
     [Parameter(Mandatory=$true)][string]$InstallDir,
     [Parameter(Mandatory=$true)][string]$Executable,
     [Parameter(Mandatory=$true)][string]$LogFile,
-    [Parameter(Mandatory=$true)][string]$StatusFile
+    [Parameter(Mandatory=$true)][string]$StatusFile,
+    [string]$ReadyFile = ""
 )
 """
     + _WINDOWS_PRELUDE
@@ -677,12 +716,14 @@ function Get-InstallerFailure([int]$Code, [string]$SetupLog) {
 }
 
 if (-not (Enter-UpdateTurn)) {
+    Send-Ready "busy"
     Write-Log "Another update is already running; leaving it to finish."
     Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     exit 0
 }
 $setupLog = [IO.Path]::ChangeExtension($LogFile, ".setup.log")
+Send-Ready "ready"
 try {
     Write-Log ("Updating the installed copy in " + $InstallDir)
     if (-not (Wait-ForExit $ParentPid $InstallDir)) {
@@ -725,7 +766,7 @@ try {
     Write-Log "Installer finished. Restarting BlindPilot."
     # The installer's own run entry is skipped when it runs silently, so
     # restarting is this script's job.
-    if (-not (Start-BlindPilot $InstallDir)) {
+    if (-not (Start-BlindPilot $InstallDir "--updated")) {
         throw "BlindPilot was updated but could not be restarted."
     }
     Write-Log "Done."
@@ -800,11 +841,11 @@ start_blindpilot() {
     # icon and VoiceOver treating it as the frontmost app. It can still refuse a
     # bundle Launch Services holds stale information about, and being left with
     # no application at all is far worse than being left without a Dock icon.
-    if open -n "$app_path" >/dev/null 2>&1; then
+    if open -n "$app_path" --args "$@" >/dev/null 2>&1; then
         return 0
     fi
     log "open refused the bundle; starting its executable instead."
-    "$executable" >/dev/null 2>&1 &
+    "$executable" "$@" >/dev/null 2>&1 &
     return 0
 }
 
@@ -847,25 +888,6 @@ fail() {
     exit 1
 }
 
-# Two BlindPilot windows check for updates independently, and two updaters over
-# the same bundle are guaranteed to meet in the middle. Whoever gets here first
-# does the update; the other steps aside. A lock left behind by an updater that
-# died would block every update after it, so one nobody has touched for half an
-# hour is taken over rather than obeyed.
-lock_candidate="${TMPDIR:-/tmp}/BlindPilot-update-lock"
-if mkdir "$lock_candidate" 2>/dev/null; then
-    lock="$lock_candidate"
-elif [ -z "$(find "$lock_candidate" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
-    rm -rf "$lock_candidate"
-    if mkdir "$lock_candidate" 2>/dev/null; then lock="$lock_candidate"; fi
-fi
-if [ -z "$lock" ]; then
-    log "Another update is already running; leaving it to finish."
-    rm -f "$archive"
-    rm -f "$0"
-    exit 0
-fi
-
 log "Updating $app_path"
 
 waited=0
@@ -888,6 +910,22 @@ while kill -0 "$parent_pid" 2>/dev/null; do
     sleep 1
     waited=$((waited + 1))
 done
+
+# Two BlindPilot windows check for updates independently, and two updaters over
+# the same bundle are guaranteed to meet in the middle. Whoever gets here first
+# does the update; the other steps aside. A lock left behind by an updater that
+# died would block every update after it, so one nobody has touched for half an
+# hour is taken over rather than obeyed.
+lock_candidate="${TMPDIR:-/tmp}/BlindPilot-update-lock"
+if mkdir "$lock_candidate" 2>/dev/null; then
+    lock="$lock_candidate"
+elif [ -z "$(find "$lock_candidate" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
+    rm -rf "$lock_candidate"
+    if mkdir "$lock_candidate" 2>/dev/null; then lock="$lock_candidate"; fi
+fi
+if [ -z "$lock" ]; then
+    fail "Another BlindPilot update had not finished, so this one was not installed."
+fi
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/BlindPilot-stage.XXXXXX" 2>/dev/null)" || stage=""
 if [ -z "$stage" ]; then
@@ -931,7 +969,7 @@ if ! clear_quarantine "$app_path"; then
 fi
 
 log "Update applied. Restarting BlindPilot."
-start_blindpilot
+start_blindpilot --updated
 rm -rf "$backup_dir"
 log "Done."
 rm -f "$log_file"
@@ -981,24 +1019,10 @@ start_blindpilot() {
         log "Cannot restart: $executable is missing."
         return 1
     fi
-    # An elevated helper runs as root, and BlindPilot must not. pkexec names
-    # the person who authorised it in PKEXEC_UID, so hand the new copy back
-    # to them: their account, their home, the session environment this
-    # helper was given at the start.
-    if [ "$(id -u)" = "0" ] && [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != "0" ] \
-        && command -v setpriv >/dev/null 2>&1; then
-        launch_home="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f6)"
-        launch_gid="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f4)"
-        if [ -n "$launch_home" ] && [ -n "$launch_gid" ]; then
-            (cd "$launch_home" && setpriv --reuid="$PKEXEC_UID" --regid="$launch_gid" \
-                --clear-groups env HOME="$launch_home" \
-                nohup "$executable" >/dev/null 2>&1 &)
-            return 0
-        fi
-        log "Cannot restart BlindPilot as the person who authorised the update."
-        return 1
-    fi
-    (cd "$HOME" && nohup "$executable" >/dev/null 2>&1 &)
+    # Under pkexec this is root, and BlindPilot must not be. The person's own
+    # side is waiting for this script to be gone (_LINUX_REOPEN).
+    if [ -n "${PKEXEC_UID:-}" ]; then return 0; fi
+    (cd "$HOME" 2>/dev/null || cd /; nohup "$executable" "$@" >/dev/null 2>&1 &)
     return 0
 }
 
@@ -1025,22 +1049,6 @@ fail() {
     exit 1
 }
 
-# Two updaters over one folder meet in the middle; the first one wins. A lock
-# nobody has touched for half an hour belongs to a dead updater.
-lock_candidate="${TMPDIR:-/tmp}/BlindPilot-update-lock"
-if mkdir "$lock_candidate" 2>/dev/null; then
-    lock="$lock_candidate"
-elif [ -z "$(find "$lock_candidate" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
-    rm -rf "$lock_candidate"
-    if mkdir "$lock_candidate" 2>/dev/null; then lock="$lock_candidate"; fi
-fi
-if [ -z "$lock" ]; then
-    log "Another update is already running; leaving it to finish."
-    rm -f "$archive"
-    rm -f "$0"
-    exit 0
-fi
-
 log "Updating $install_dir"
 
 waited=0
@@ -1060,11 +1068,28 @@ while kill -0 "$parent_pid" 2>/dev/null; do
     waited=$((waited + 1))
 done
 
-stage="$(mktemp -d "${TMPDIR:-/tmp}/BlindPilot-stage.XXXXXX" 2>/dev/null)" || stage=""
+# Two updaters over one folder meet in the middle; the first one wins. A lock
+# nobody has touched for half an hour belongs to a dead updater.
+lock_candidate="${TMPDIR:-/tmp}/BlindPilot-update-lock"
+if mkdir "$lock_candidate" 2>/dev/null; then
+    lock="$lock_candidate"
+elif [ -z "$(find "$lock_candidate" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
+    rm -rf "$lock_candidate"
+    if mkdir "$lock_candidate" 2>/dev/null; then lock="$lock_candidate"; fi
+fi
+if [ -z "$lock" ]; then
+    fail "Another BlindPilot update had not finished, so this one was not installed."
+fi
+
+# Beside the installed folder, not in /tmp: that is often a small RAM disk, and
+# from here the new version moves into place in one step.
+stage="$(mktemp -d "${install_dir}.update-stage-XXXXXX" 2>/dev/null)" || stage=""
 if [ -z "$stage" ]; then
     fail "A temporary folder for the update could not be created."
 fi
-if ! tar -xzf "$archive" -C "$stage" >>"$log_file" 2>&1; then
+# Root would keep the build machine's owner, a number some other account here
+# may have.
+if ! tar --no-same-owner -xzf "$archive" -C "$stage" >>"$log_file" 2>&1; then
     fail "The update archive could not be expanded."
 fi
 if [ ! -x "$stage/BlindPilot/BlindPilot" ]; then
@@ -1080,8 +1105,7 @@ if ! mv "$install_dir" "$backup_dir/BlindPilot" 2>>"$log_file"; then
     fail "The current version could not be moved aside."
 fi
 moved_aside=1
-if ! mv "$stage/BlindPilot" "$install_dir" 2>>"$log_file" \
-    && ! cp -a "$stage/BlindPilot" "$install_dir" >>"$log_file" 2>&1; then
+if ! mv "$stage/BlindPilot" "$install_dir" 2>>"$log_file"; then
     fail "The new version could not be put in place."
 fi
 replaced=1
@@ -1089,13 +1113,35 @@ if [ ! -x "$executable" ]; then
     fail "The installed folder has no BlindPilot in it after the update."
 fi
 
+# Anything beside the program that the new version does not bring belongs to the
+# person, and the backup is about to be deleted.
+for item in "$backup_dir/BlindPilot"/* "$backup_dir/BlindPilot"/.[!.]*; do
+    if [ -e "$item" ] && [ ! -e "$install_dir/${item##*/}" ] \
+        && ! cp -a "$item" "$install_dir/" >>"$log_file" 2>&1; then
+        fail "A file kept in the BlindPilot folder could not be carried over."
+    fi
+done
+
 log "Update applied. Restarting BlindPilot."
-start_blindpilot
+start_blindpilot --updated
 rm -rf "$backup_dir"
 log "Done."
 rm -f "$log_file"
 discard
 exit 0
+"""
+
+
+# The person's own half of an update that runs as root: it waits until the root
+# helper has deleted itself, which is the last thing it does, and reopens
+# BlindPilot as them, in the environment BlindPilot had. Half an hour is the
+# limit in case the helper was killed.
+_LINUX_REOPEN = r"""
+waited=0
+while [ -e "$1" ] && [ "$waited" -lt 1800 ]; do sleep 1; waited=$((waited + 1)); done
+cd "$HOME" 2>/dev/null || cd /
+if [ -s "$3" ]; then exec "$2"; fi
+exec "$2" --updated
 """
 
 
@@ -1201,7 +1247,7 @@ def _windows_helper_flags() -> int:
     )
 
 
-def _spawn_detached(command: list[str], flags: int = 0) -> None:
+def _spawn_detached(command: list[str], flags: int = 0) -> subprocess.Popen[bytes]:
     """Start a helper that has to outlive the BlindPilot starting it.
 
     ``creationflags`` is the Windows half and ``start_new_session`` the POSIX
@@ -1214,7 +1260,7 @@ def _spawn_detached(command: list[str], flags: int = 0) -> None:
     )
     # The platform split above makes `extra` a dict of mixed value types,
     # which no Popen overload accepts as **kwargs.
-    subprocess.Popen(  # type: ignore[call-overload]
+    return subprocess.Popen(  # type: ignore[call-overload]
         command,
         # The helper outlives BlindPilot, so it is left holding nothing of it.
         stdin=subprocess.DEVNULL,
@@ -1222,14 +1268,17 @@ def _spawn_detached(command: list[str], flags: int = 0) -> None:
         stderr=subprocess.DEVNULL,
         close_fds=True,
         cwd=tempfile.gettempdir(),
+        # The BlindPilot the helper opens is a new application, not a child of
+        # this one; without this PyInstaller hands it this one's settings.
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
         **extra,
     )
 
 
-def _start_windows_helper(command: list[str]) -> None:
+def _start_windows_helper(command: list[str]) -> subprocess.Popen[bytes]:
     flags = _windows_helper_flags()
     try:
-        _spawn_detached(command, flags)
+        return _spawn_detached(command, flags)
     except OSError:
         # Breaking out of a job object is refused when the job forbids it, and
         # BlindPilot can be started from inside one. Staying in the job is
@@ -1237,43 +1286,77 @@ def _start_windows_helper(command: list[str]) -> None:
         breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
         if not breakaway:
             raise
-        _spawn_detached(command, flags & ~breakaway)
+        return _spawn_detached(command, flags & ~breakaway)
 
 
-def _start_linux_helper_elevated(command: list[str]) -> bool:
-    """Start the Linux update helper as root through pkexec.
+# Windows PowerShell can take many seconds to start on a slow computer with a
+# virus scanner reading along.
+_HELPER_START_SECONDS = 60.0
+
+
+def _helper_answer(process: subprocess.Popen[bytes], ready: Path) -> str:
+    """What the Windows helper said once it was running, or "" if it never ran.
+
+    Company policy, a locked-down PowerShell and virus scanners all stop the
+    script while the launch itself still looks fine. BlindPilot used to close
+    regardless, and nothing was left to install the update or to reopen it.
+    """
+    deadline = time.monotonic() + _HELPER_START_SECONDS
+    try:
+        while True:
+            ended = process.poll() is not None
+            try:
+                answer = ready.read_text(encoding="ascii")
+            except (OSError, UnicodeDecodeError):
+                answer = ""
+            if answer.endswith("\n"):
+                return answer.strip()
+            if ended:
+                return ""
+            if time.monotonic() >= deadline:
+                process.kill()
+                return ""
+            time.sleep(0.1)
+    finally:
+        try:
+            ready.unlink(missing_ok=True)
+        except OSError:
+            pass  # sweep_temporary_files gets it later.
+
+
+def _start_installer_alone(installer: Path, install_dir: Path) -> None:
+    """Let the setup program do the whole update where PowerShell may not run.
+
+    It closes whatever holds BlindPilot's files, and /RELAUNCH makes it reopen
+    BlindPilot whether or not it succeeded (installer/BlindPilot.iss).
+    """
+    _start_windows_helper(
+        [
+            str(installer),
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/NOCANCEL",
+            "/CLOSEAPPLICATIONS",
+            "/FORCECLOSEAPPLICATIONS",
+            f"/DIR={install_dir}",
+            "/RELAUNCH=1",
+            f"/STATUSFILE={_status_path()}",
+        ]
+    )
+
+
+def _start_linux_helper_elevated(command: list[str]) -> str:
+    """Start the Linux update helper as root through pkexec; "" when it started.
 
     pkexec waits for whatever it runs, and the helper waits for BlindPilot
     to close, so the helper is detached inside a short elevated shell and
-    pkexec returns as soon as the helper is on its way. The session's
-    display variables travel with it: pkexec strips them from the
-    environment, and the helper needs them to put BlindPilot back on the
-    screen it came from. False means the authorisation was declined or
-    polkit would not run the helper at all, and BlindPilot has not closed
-    yet, so the caller can still say so.
+    pkexec returns as soon as the helper is on its way. Anything else is the
+    reason it did not start, while BlindPilot is still open to give it.
     """
-    inner = " ".join(shlex.quote(part) for part in command)
-    assignments = [
-        f"{name}={os.environ[name]}"
-        for name in (
-            "DISPLAY",
-            "XAUTHORITY",
-            "WAYLAND_DISPLAY",
-            "XDG_RUNTIME_DIR",
-            "DBUS_SESSION_BUS_ADDRESS",
-        )
-        if os.environ.get(name)
-    ]
     try:
         result = subprocess.run(
-            [
-                "pkexec",
-                "env",
-                *assignments,
-                "/bin/sh",
-                "-c",
-                f"setsid {inner} >/dev/null 2>&1 &",
-            ],
+            ["pkexec", "/bin/sh", "-c", f"setsid {shlex.join(command)} >/dev/null 2>&1 &"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1282,13 +1365,22 @@ def _start_linux_helper_elevated(command: list[str]) -> bool:
             # passed anyway so the launch reads the same as every other.
             **no_window_kwargs(),
         )
-    except OSError:
-        return False
-    return result.returncode == 0
+    except OSError as exc:
+        return f"pkexec could not be started ({exc})."
+    if result.returncode == 0:
+        return ""
+    if result.returncode == 126:
+        return "The password prompt was cancelled."
+    return "This system did not authorise it, or has no way to ask for your password."
 
 
 def schedule_install(archive: Path) -> None:
-    """Install the verified archive after this packaged process exits."""
+    """Install the verified archive after this packaged process exits.
+
+    Returns once something is running that will install it and reopen
+    BlindPilot, and raises UpdateError otherwise. That takes seconds, or as
+    long as a password prompt stays open: never call it on the GUI thread.
+    """
     if not getattr(sys, "frozen", False):
         raise UpdateError("Automatic installation is available in packaged builds only.")
     executable = Path(sys.executable).resolve()
@@ -1324,7 +1416,8 @@ def schedule_install(archive: Path) -> None:
             powershell = str(
                 Path(powershell) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
             )
-            _start_windows_helper(
+            ready = helper.with_suffix(".ready")
+            process = _start_windows_helper(
                 [
                     powershell,
                     "-NoProfile",
@@ -1338,8 +1431,22 @@ def schedule_install(archive: Path) -> None:
                     "-ParentPid",
                     str(os.getpid()),
                     *arguments,
+                    "-ReadyFile",
+                    str(ready),
                 ]
             )
+            answer = _helper_answer(process, ready)
+            if not answer:
+                helper.unlink(missing_ok=True)
+                if script is not _WINDOWS_SETUP_HELPER:
+                    raise UpdateError(
+                        "Windows did not let the update installer run, so nothing was "
+                        "changed. A security program or a company policy is the usual "
+                        "reason. Download the new version from the release page instead."
+                    )
+                _start_installer_alone(archive, install_dir)
+            elif answer != "ready":
+                raise UpdateError("Another BlindPilot update is already running.")
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
@@ -1387,22 +1494,20 @@ def schedule_install(archive: Path) -> None:
         return
     if platform.system() == "Linux":
         install_dir = executable.parent
-        refusal = (
-            f"BlindPilot cannot replace itself in {install_dir}: that folder's parent "
-            "is not writable. Unpack the new release there yourself."
-        )
         # An install in a folder this account cannot change, /opt being the
-        # usual one, is not the dead end the refusal says it is: the same
-        # helper can run as root through pkexec. Elevation moves only the
-        # archive that was downloaded and verified before it was ever asked
-        # for; the helper itself does no network work at any privilege.
-        elevated = not os.access(install_dir.parent, os.W_OK)
+        # usual one, needs the same helper to run as root through pkexec.
+        # Moving a folder also takes write access to the folder itself.
+        # Elevation moves only the archive that was downloaded and verified
+        # before it was ever asked for; the helper itself does no network work
+        # at any privilege.
+        elevated = not all(os.access(path, os.W_OK) for path in (install_dir.parent, install_dir))
+        refusal = f"BlindPilot in {install_dir} can only be replaced by an administrator. "
         if elevated and shutil.which("pkexec") is None:
-            raise UpdateError(refusal)
+            raise UpdateError(refusal + "Install pkexec, or unpack the new release there yourself.")
         log = Path(tempfile.gettempdir()) / f"{TEMPORARY_PREFIX}{os.getpid()}.log"
         clear_pending_failure()
         helper = None
-        started = False
+        problem = ""
         try:
             fd, helper_name = tempfile.mkstemp(prefix=TEMPORARY_PREFIX, suffix=".sh")
             os.close(fd)
@@ -1419,19 +1524,27 @@ def schedule_install(archive: Path) -> None:
                 str(_status_path()),
             ]
             if elevated:
-                started = _start_linux_helper_elevated(command)
+                problem = _start_linux_helper_elevated(command)
+                if not problem:
+                    _spawn_detached(
+                        [
+                            "/bin/sh",
+                            "-c",
+                            _LINUX_REOPEN,
+                            "sh",
+                            str(helper),
+                            str(executable),
+                            str(_status_path()),
+                        ]
+                    )
             else:
                 _spawn_detached(command)
-                started = True
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
             raise UpdateError(f"Could not start the update installer: {exc}") from exc
-        if not started:
-            # Declined at the authorisation prompt, while BlindPilot is
-            # still open to hear it: the refusal is the honest report.
-            if helper is not None:
-                helper.unlink(missing_ok=True)
-            raise UpdateError(refusal)
+        if problem:
+            helper.unlink(missing_ok=True)
+            raise UpdateError(refusal + problem + " Nothing was changed.")
         return
     raise UpdateError("Automatic installation is not supported on this platform.")

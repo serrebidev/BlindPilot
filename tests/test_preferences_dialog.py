@@ -224,6 +224,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         progress_interval = 30
         model_refresh_minutes = 0
         check_updates_startup = False
+        install_updates_automatically = False
 
     app.MainFrame._apply_preferences(frame, _Dialog())
 
@@ -359,6 +360,7 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         progress_interval = app.SETTINGS.progress_cue_seconds
         model_refresh_minutes = app.SETTINGS.model_refresh_minutes
         check_updates_startup = True
+        install_updates_automatically = True
 
     app.MainFrame._apply_preferences(frame, _Dialog())
 
@@ -370,3 +372,18 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
     # Applying again with the same choice has nothing new to say.
     app.MainFrame._apply_preferences(frame, _Dialog())
     assert spoken.count(app.APPEARANCE_RESTART_NOTE) == 1
+
+
+def test_every_setting_is_on_a_tab_that_fits_the_screen(wx_app):
+    dialog = app.PreferencesDialog(None)
+    try:
+        titles = [dialog.book.GetPageText(i) for i in range(dialog.book.GetPageCount())]
+        assert titles == ["Reading", "Agents", "Sounds", "General"]
+        assert dialog.GetSize().GetHeight() <= dialog.FromDIP(720)
+        key = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+        key.SetKeyCode(ord("4"))
+        key.SetControlDown(True)
+        dialog._on_key(key)
+        assert dialog._auto_install.GetParent() is dialog.book.GetCurrentPage()
+    finally:
+        dialog.Destroy()

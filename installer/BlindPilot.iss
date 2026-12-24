@@ -75,3 +75,39 @@ Root: HKCU; Subkey: "Software\Classes\blindpilot\shell\open\command"; ValueType:
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ /RELAUNCH=1 comes from BlindPilot itself, on a computer that does not let its
+  own update script run. BlindPilot has closed for this update, so it is opened
+  again however the installation ended, and a failure is left where the next
+  start reads it out. }
+var
+  Installed: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    Installed := True;
+end;
+
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  Lines: TArrayOfString;
+  Folder, Argument: String;
+begin
+  if ExpandConstant('{param:RELAUNCH|0}') <> '1' then
+    exit;
+  Folder := ExpandConstant('{param:DIR}');
+  if Installed then
+    Argument := '--updated'
+  else
+  begin
+    SetArrayLength(Lines, 2);
+    Lines[0] := 'The update could not be installed.';
+    Lines[1] := ExpandConstant('{log}');
+    SaveStringsToUTF8File(ExpandConstant('{param:STATUSFILE}'), Lines, False);
+  end;
+  ShellExec('', AddBackslash(Folder) + '{#MyAppExeName}', Argument, ExpandConstant('{win}'),
+    SW_SHOWNORMAL, ewNoWait, Code);
+end;

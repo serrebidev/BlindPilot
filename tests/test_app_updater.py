@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -28,6 +29,21 @@ from app_updater import (
     schedule_install,
     version_tuple,
 )
+
+
+@pytest.fixture(autouse=True)
+def _an_update_turn_of_its_own(monkeypatch):
+    """One update at a time is a rule for a whole Windows session.
+
+    Tests running side by side took each other's turn: the helper that lost
+    stepped aside, and its test said the application was never restarted.
+    """
+    turn = f"BlindPilotUpdate-{uuid.uuid4().hex}"
+    for name in ("_WINDOWS_HELPER", "_WINDOWS_SETUP_HELPER"):
+        script = getattr(app_updater, name).replace(r"Local\BlindPilotUpdate", "Local\\" + turn)
+        monkeypatch.setattr(app_updater, name, script)
+        if name in globals():
+            monkeypatch.setitem(globals(), name, script)
 
 
 class _Response(io.BytesIO):
@@ -319,7 +335,7 @@ def test_linux_installer_starts_the_helper_detached(monkeypatch, tmp_path):
         assert argv[6].endswith(app_updater.STATUS_FILE_NAME)
         assert launched["kwargs"]["start_new_session"] is True
         assert launched["kwargs"]["close_fds"] is True
-        assert "BlindPilot-stage" in helper.read_text(encoding="utf-8")
+        assert ".update-stage-" in helper.read_text(encoding="utf-8")
     finally:
         helper.unlink(missing_ok=True)
 
@@ -330,21 +346,20 @@ def test_linux_installer_elevates_when_the_parent_is_not_writable(monkeypatch, t
 
     def start_elevated(command):
         elevated["command"] = command
-        return True
+        return ""
 
     monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
     monkeypatch.setattr("app_updater.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("app_updater._start_linux_helper_elevated", start_elevated)
-    monkeypatch.setattr(
-        "app_updater.subprocess.Popen",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("the helper must not start unprivileged")
-        ),
-    )
+    reopen = []
+    monkeypatch.setattr("app_updater._spawn_detached", reopen.append)
 
     schedule_install(archive)
 
     command = elevated["command"]
+    # Unprivileged, only the wait that reopens BlindPilot as the person.
+    assert [call[2] for call in reopen] == [app_updater._LINUX_REOPEN]
+    assert reopen[0][4] == command[1]
     helper = Path(command[1])
     try:
         assert command[0] == "/bin/sh"
@@ -362,7 +377,7 @@ def test_linux_installer_refuses_when_pkexec_is_missing(monkeypatch, tmp_path):
     monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
     monkeypatch.setattr("app_updater.shutil.which", lambda _name: None)
 
-    with pytest.raises(UpdateError, match="cannot replace itself"):
+    with pytest.raises(UpdateError, match="Install pkexec"):
         schedule_install(archive)
 
 
@@ -372,69 +387,141 @@ def test_linux_installer_refuses_when_authorisation_is_declined(monkeypatch, tmp
 
     def start_elevated(command):
         elevated["command"] = command
-        return False
+        return "The password prompt was cancelled."
 
     monkeypatch.setattr("app_updater.os.access", lambda *_args: False)
     monkeypatch.setattr("app_updater.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("app_updater._start_linux_helper_elevated", start_elevated)
 
-    with pytest.raises(UpdateError, match="cannot replace itself"):
+    with pytest.raises(UpdateError, match="prompt was cancelled"):
         schedule_install(archive)
 
     # The helper is of no use to anyone once the update is off.
     assert not Path(elevated["command"][1]).exists()
 
 
-def test_the_elevated_start_detaches_the_helper_and_keeps_the_display(monkeypatch, tmp_path):
+def test_the_elevated_start_detaches_the_helper(monkeypatch, tmp_path):
     ran = {}
-
-    class Result:
-        returncode = 0
 
     def run(argv, **kwargs):
         ran["argv"] = argv
         ran["kwargs"] = kwargs
-        return Result()
+        return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr("app_updater.subprocess.run", run)
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.delenv("XAUTHORITY", raising=False)
     command = ["/bin/sh", str(tmp_path / "helper script.sh"), "123", "a b.tar.gz"]
 
-    assert app_updater._start_linux_helper_elevated(command) is True
+    assert app_updater._start_linux_helper_elevated(command) == ""
 
-    argv = ran["argv"]
-    assert argv[0] == "pkexec"
-    assert "DISPLAY=:0" in argv
-    assert not any(part.startswith("XAUTHORITY=") for part in argv)
-    script = argv[-1]
+    assert ran["argv"][:3] == ["pkexec", "/bin/sh", "-c"]
+    script = ran["argv"][-1]
     assert script.startswith("setsid ")
     assert "helper script.sh" in script
     assert "'a b.tar.gz'" in script
     assert ran["kwargs"]["stdin"] is subprocess.DEVNULL
 
 
-def test_the_elevated_start_reports_a_declined_authorisation(monkeypatch):
-    class Result:
-        returncode = 126  # pkexec: the user dismissed the prompt.
-
-    monkeypatch.setattr("app_updater.subprocess.run", lambda *_args, **_kwargs: Result())
-
-    assert app_updater._start_linux_helper_elevated(["/bin/sh", "helper"]) is False
+def test_the_elevated_start_says_why_it_did_not_start(monkeypatch):
+    code = 126  # pkexec: the person dismissed the prompt.
+    monkeypatch.setattr(
+        "app_updater.subprocess.run",
+        lambda argv, **_kwargs: subprocess.CompletedProcess(argv, code),
+    )
+    assert "cancelled" in app_updater._start_linux_helper_elevated(["/bin/sh", "helper"])
+    code = 127
+    assert "authorise" in app_updater._start_linux_helper_elevated(["/bin/sh", "helper"])
 
     def missing(*_args, **_kwargs):
         raise OSError("no such file")
 
     monkeypatch.setattr("app_updater.subprocess.run", missing)
+    assert "no such file" in app_updater._start_linux_helper_elevated(["/bin/sh", "helper"])
 
-    assert app_updater._start_linux_helper_elevated(["/bin/sh", "helper"]) is False
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="runs the Linux helper")
+@pytest.mark.parametrize("broken", [False, True])
+def test_linux_helper_swaps_the_folder_keeps_own_files_and_reopens(tmp_path, broken):
+    install_dir = tmp_path / "apps" / "blind pilot"
+    (install_dir / "_internal").mkdir(parents=True)
+    (install_dir / "_internal" / "obsolete").write_text("old")
+    (install_dir / "my notes.txt").write_text("mine")
+    opened = tmp_path / "opened.txt"
+    package = tmp_path / "package" / "BlindPilot"
+    (package / "_internal").mkdir(parents=True)
+    for folder, name in ((install_dir, "old"), (package, "new")):
+        program = folder / "BlindPilot"
+        program.write_text(
+            f'#!/bin/sh\necho "{name} $*" >"{opened}.tmp"; mv "{opened}.tmp" "{opened}"\n'
+        )
+        program.chmod(0o755)
+    archive = tmp_path / "update.tar.gz"
+    if broken:
+        archive.write_bytes(b"not an archive")
+    else:
+        subprocess.run(["tar", "-czf", archive, "-C", package.parent, "BlindPilot"], check=True)
+    helper = tmp_path / "helper.sh"
+    helper.write_text(app_updater._LINUX_HELPER)
+    status = tmp_path / "status.txt"
+    gone = subprocess.Popen(["/bin/true"])
+    gone.wait()
+    environment = {**os.environ, "TMPDIR": str(tmp_path), "HOME": str(tmp_path)}
+    environment.pop("PKEXEC_UID", None)
+
+    result = subprocess.run(
+        ["/bin/sh", helper, str(gone.pid), archive, install_dir, tmp_path / "log", status],
+        env=environment,
+        timeout=60,
+        check=False,
+    )
+
+    deadline = time.monotonic() + 15
+    while not opened.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert (install_dir / "my notes.txt").read_text() == "mine"
+    assert sorted(path.name for path in install_dir.parent.iterdir()) == ["blind pilot"]
+    assert not helper.exists() and not archive.exists()
+    if broken:
+        assert result.returncode == 1
+        assert opened.read_text().strip() == "old"
+        assert "could not be expanded" in status.read_text()
+    else:
+        assert result.returncode == 0
+        assert opened.read_text().strip() == "new --updated"
+        assert not (install_dir / "_internal" / "obsolete").exists()
+        assert not status.exists()
 
 
-def test_linux_helper_hands_an_elevated_relaunch_back_to_the_user():
-    script = app_updater._LINUX_HELPER
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="runs the Linux waiter")
+@pytest.mark.parametrize("failed", [False, True])
+def test_the_persons_side_reopens_blindpilot_after_a_root_update(tmp_path, failed):
+    program = tmp_path / "BlindPilot"
+    program.write_text(f'#!/bin/sh\necho "opened $*" >"{tmp_path}/opened"\n')
+    program.chmod(0o755)
+    helper = tmp_path / "helper.sh"
+    helper.touch()
+    status = tmp_path / "status"
+    if failed:
+        status.write_text("reason\n")
+    waiter = subprocess.Popen(
+        ["/bin/sh", "-c", app_updater._LINUX_REOPEN, "sh", helper, program, status]
+    )
+    time.sleep(1.5)
+    assert not (tmp_path / "opened").exists()
+    helper.unlink()
+    assert waiter.wait(timeout=10) == 0
+    assert (tmp_path / "opened").read_text().split() == (
+        ["opened"] if failed else ["opened", "--updated"]
+    )
 
-    assert "PKEXEC_UID" in script
-    assert 'setpriv --reuid="$PKEXEC_UID"' in script
+
+def test_a_reopened_copy_does_not_inherit_pyinstallers_settings(monkeypatch):
+    """With them, the reopened Linux build could not find its own libraries."""
+    launched = {}
+    monkeypatch.setattr("app_updater.subprocess.Popen", lambda _argv, **kw: launched.update(kw))
+
+    app_updater._spawn_detached(["helper"])
+
+    assert launched["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
 
 
 def test_macos_update_rejects_a_translocated_application():
@@ -557,7 +644,12 @@ def test_macos_helper_replaces_a_quarantined_unsigned_update_and_relaunches(tmp_
         text=True,
     )
     assert "com.apple.quarantine:" not in attributes.stdout
-    assert open_marker.read_text(encoding="utf-8").splitlines() == ["-n", str(app)]
+    assert open_marker.read_text(encoding="utf-8").splitlines() == [
+        "-n",
+        str(app),
+        "--args",
+        "--updated",
+    ]
     backups = list(install_parent.glob("BlindPilot.app.update-backup-*"))
     assert len(backups) == 1
     assert (backups[0] / "marker").read_text(encoding="utf-8") == "recovery data"
@@ -584,6 +676,7 @@ def test_windows_installer_waits_swaps_and_relaunches(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "executable", str(executable))
     monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
     monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr("app_updater._helper_answer", lambda _process, _ready: "ready")
 
     schedule_install(archive)
 
@@ -617,8 +710,8 @@ def test_windows_installer_waits_swaps_and_relaunches(monkeypatch, tmp_path):
         assert "Invoke-Robocopy $backup $InstallDir $false" in script
         # Restarting must not hand the new copy the install folder as its
         # working directory, or the next update cannot replace it.
-        assert "-WorkingDirectory $HOME" in script
-        assert "-WorkingDirectory $InstallDir" not in script
+        assert "$info.WorkingDirectory = $workingFolder" in script
+        assert "$workingFolder = $InstallDir" not in script
     finally:
         helper.unlink(missing_ok=True)
 
@@ -653,6 +746,7 @@ def test_the_update_helper_is_never_started_detached(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "executable", str(install_dir / "BlindPilot.exe"))
     monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
     monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr("app_updater._helper_answer", lambda _process, _ready: "ready")
     monkeypatch.setattr("app_updater.tempfile.tempdir", str(tmp_path))
 
     schedule_install(archive)
@@ -684,6 +778,7 @@ def test_a_helper_that_cannot_leave_its_job_object_still_starts(monkeypatch, tmp
     monkeypatch.setattr(sys, "executable", str(install_dir / "BlindPilot.exe"))
     monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
     monkeypatch.setattr("app_updater.subprocess.Popen", popen)
+    monkeypatch.setattr("app_updater._helper_answer", lambda _process, _ready: "ready")
     monkeypatch.setattr("app_updater.tempfile.tempdir", str(tmp_path))
 
     schedule_install(archive)
@@ -827,7 +922,11 @@ def test_windows_helper_waits_for_old_process_then_replaces_and_launches(tmp_pat
     # keeps running long enough for the helper's launch check, and it does it
     # without putting a console window on screen during the test run.
     (install_dir / "BlindPilot.vbs").write_text("WScript.Quit 0\r\n", encoding="ascii")
-    (install_dir / "obsolete.txt").write_text("old", encoding="ascii")
+    (install_dir / "_internal").mkdir()
+    (payload / "_internal").mkdir()
+    (payload / "_internal" / "library.txt").write_text("new", encoding="ascii")
+    (install_dir / "_internal" / "obsolete.txt").write_text("old", encoding="ascii")
+    (install_dir / "my own notes [1].txt").write_text("mine", encoding="ascii")
     (payload / "BlindPilot.vbs").write_text(
         'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
         "home = fso.GetParentFolderName(WScript.ScriptFullName)\r\n"
@@ -893,7 +992,8 @@ def test_windows_helper_waits_for_old_process_then_replaces_and_launches(tmp_pat
         time.sleep(3)
 
         assert blocker.poll() is None
-        assert (install_dir / "obsolete.txt").read_text(encoding="ascii") == "old"
+        obsolete = install_dir / "_internal" / "obsolete.txt"
+        assert obsolete.read_text(encoding="ascii") == "old"
         assert not marker.exists()
 
         blocker.terminate()
@@ -909,7 +1009,10 @@ def test_windows_helper_waits_for_old_process_then_replaces_and_launches(tmp_pat
             time.sleep(0.05)
         assert marker.exists()
         assert (install_dir / "current.txt").read_text(encoding="ascii") == "new"
-        assert not (install_dir / "obsolete.txt").exists()
+        assert not obsolete.exists()
+        # A file the person kept beside the program is theirs, not the update's.
+        kept = install_dir / "my own notes [1].txt"
+        assert kept.read_text(encoding="ascii") == "mine"
         assert not archive.exists()
         assert not helper.exists()
         assert not list(tmp_path.glob("installed BlindPilot.update-*"))
@@ -1241,3 +1344,117 @@ def test_a_status_file_with_a_byte_order_mark_reads_cleanly(tmp_path, monkeypatc
     monkeypatch.setattr(app_updater, "_status_path", lambda: status)
 
     assert app_updater.pending_failure() == ("Zo\u00eb could not be updated.", "C:\\temp\\u.log")
+
+
+def _frozen_windows(monkeypatch, tmp_path, setup: bool) -> Path:
+    install_dir = tmp_path / "John [Smith]"
+    install_dir.mkdir()
+    (install_dir / "BlindPilot.exe").touch()
+    if setup:
+        (install_dir / "unins000.exe").touch()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(install_dir / "BlindPilot.exe"))
+    monkeypatch.setattr("app_updater.tempfile.tempdir", str(tmp_path))
+    monkeypatch.setattr("app_updater.app_data_dir", lambda: tmp_path)
+    return install_dir
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
+@pytest.mark.parametrize("setup", [False, True])
+def test_a_computer_that_blocks_the_update_script_does_not_lose_blindpilot(
+    monkeypatch, tmp_path, setup
+):
+    """BlindPilot closed, the script never ran, and nothing reopened it."""
+    install_dir = _frozen_windows(monkeypatch, tmp_path, setup)
+    archive = tmp_path / "Setup.exe"
+    archive.touch()
+    real = app_updater._spawn_detached
+    installers = []
+
+    def spawn(command, flags=0):
+        if command[0] == str(archive):
+            installers.append(command)
+            return None
+        # What a company policy does: signed scripts only, whatever we ask for.
+        return real([part.replace("Bypass", "AllSigned") for part in command], flags)
+
+    monkeypatch.setattr(app_updater, "_spawn_detached", spawn)
+
+    if setup:
+        schedule_install(archive)
+        assert "/RELAUNCH=1" in installers[0]
+        assert f"/DIR={install_dir}" in installers[0]
+    else:
+        with pytest.raises(UpdateError, match="did not let the update installer run"):
+            schedule_install(archive)
+        assert not installers
+    assert not list(tmp_path.glob("BlindPilot-update-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
+def test_the_real_helper_answers_before_blindpilot_closes(monkeypatch, tmp_path):
+    _frozen_windows(monkeypatch, tmp_path, setup=False)
+    archive = tmp_path / "broken.zip"
+    archive.write_bytes(b"not a zip")
+    started = []
+    real = app_updater._spawn_detached
+
+    def spawn(command, flags=0):
+        started.append(real(command, flags))
+        return started[-1]
+
+    monkeypatch.setattr(app_updater, "_spawn_detached", spawn)
+
+    schedule_install(archive)
+
+    # The archive is broken, so the helper stops before it touches this process.
+    assert started[0].wait(timeout=60) == 1
+    assert app_updater.pending_failure()[0]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
+def test_blindpilot_reopens_without_its_home_folder_and_a_crash_is_noticed(tmp_path):
+    folder = tmp_path / "John [Smith]"
+    folder.mkdir()
+    marker = tmp_path / "opened.txt"
+    (folder / "good.vbs").write_text(
+        'CreateObject("Scripting.FileSystemObject").CreateTextFile("'
+        + str(marker)
+        + '").Close\r\n',
+        encoding="ascii",
+    )
+    (folder / "bad.vbs").write_text("WScript.Quit 3\r\n", encoding="ascii")
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(
+        "$LogFile = '" + str(tmp_path / "log.txt") + "'\n"
+        # A network home folder on a computer that is not connected.
+        "Set-Variable HOME 'Q:\\gone' -Force\n"
+        + app_updater._WINDOWS_PRELUDE
+        + "\nfunction Start-Sleep { }\n"
+        "$folder = '" + str(folder) + "'\n"
+        "$Executable = 'good.vbs'; 'good:' + (Start-BlindPilot $folder)\n"
+        "$Executable = 'bad.vbs'; 'bad:' + (Start-BlindPilot $folder)\n",
+        encoding="utf-8-sig",
+    )
+
+    result = subprocess.run(
+        [
+            str(_windows_powershell()),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(probe),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+
+    assert result.stdout.split() == ["good:True", "bad:False"], result.stdout + result.stderr
+    assert marker.exists()
+    assert "code 3" in (tmp_path / "log.txt").read_text()

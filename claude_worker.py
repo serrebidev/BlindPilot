@@ -241,7 +241,8 @@ class ClaudeWorker(threading.Thread):
         self._api_key = api_key
         self._chosen_fable = claude_fable.is_fable(model)
         self._allow_fable_overage = allow_fable_overage
-        self.fable_prompt_unsent = False
+        self.prompt_unsent = False
+        self._cost_base: Optional[float] = None
         self._turn_spend: dict[str, float] = {}
         self._limit_said = False
         # Epoch of the limit reset this turn was stopped by, when the CLI
@@ -496,7 +497,10 @@ class ClaudeWorker(threading.Thread):
         cost = api_credits.record(
             str(event.get("session_id") or self._session_id or ""),
             event.get("total_cost_usd"),
+            base=getattr(self, "_cost_base", None),
         )
+        # Only the process's first total starts from what was saved.
+        self._cost_base = None
         if cost is not None:
             self._on_activity("notice", f"Cost: {api_credits.money(cost)}")
 
@@ -708,7 +712,7 @@ class ClaudeWorker(threading.Thread):
             return
         if self._prompt is not None and self._chosen_fable and not self._api_key:
             if not claude_session.fable_in_plan(binary, self._cwd):
-                self.fable_prompt_unsent = True
+                self.prompt_unsent = True
                 self._fail(
                     "Fable requires a verified Claude Max or Ultra subscription, or API Credits."
                 )
@@ -730,6 +734,7 @@ class ClaudeWorker(threading.Thread):
             agent=self._agent,
             computer=self._computer is not None,
         )
+        held = claude_session.held_session(self._held_for) if self._api_key else None
         session = self._take(wants, binary)
         if session is None:
             return
@@ -742,6 +747,14 @@ class ClaudeWorker(threading.Thread):
             if session is None:
                 return
         self._session = session
+        self._cost_base = None
+        if self._api_key and session is not held:
+            # A new process carries over what the conversation has cost, most
+            # of it perhaps on the subscription. The process it replaces has
+            # ended, and wrote that down as it did.
+            import api_credits
+
+            self._cost_base = api_credits.saved_cost(self._fork_source or self._session_id or "")
         if self._on_suggestion is not None:
             session.on_suggestion = self._on_suggestion
         events = session.attach()
@@ -819,7 +832,7 @@ class ClaudeWorker(threading.Thread):
             and not self._allow_fable_overage
             and claude_fable.on_credits()
         ):
-            self.fable_prompt_unsent = True
+            self.prompt_unsent = True
             self._fail(_FABLE_CREDIT_REQUIRED)
             return True
         return False

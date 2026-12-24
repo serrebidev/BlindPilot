@@ -212,3 +212,69 @@ def test_the_5_6_models_have_their_own_prices():
     usage = {"input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}
     assert api_credits.claude_cost("claude-opus-5-6", usage) == pytest.approx(4.2)
     assert api_credits.claude_cost("claude-sonnet-5-6", usage) == pytest.approx(2.1)
+
+
+def _transcript(home, session_id, *totals):
+    folder = home / ".claude" / "projects" / "C--work"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ['{"type":"user","text":"about \\"cost-state\\""}', '{"broken "cost-state"']
+    lines += [json.dumps({"type": "cost-state", "totalCostUSD": total}) for total in totals]
+    (folder / f"{session_id}.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+
+def test_what_claude_code_saved_is_read_from_the_transcript(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(api_credits.Path, "home", lambda: tmp_path)
+    _transcript(tmp_path, "s1", 1.5, 122.69)
+    _transcript(tmp_path, "s2")
+    assert api_credits.saved_cost("s1") == pytest.approx(122.69)
+    assert api_credits.saved_cost("s2") is None
+    assert api_credits.saved_cost("missing") is None
+    assert api_credits.saved_cost("../s1") is None
+
+
+@pytest.mark.parametrize("new_process, counted", [(True, 0.31), (False, 0.21)])
+def test_a_subscription_chats_earlier_cost_is_not_api_spending(monkeypatch, new_process, counted):
+    """Continuing it on API credits used to charge all $122.69 to the limit."""
+    import blindpilot_app
+    import claude_worker
+    import installers
+
+    api_credits.record("s1", 122.79, base=122.79)
+    process = object.__new__(cs.ClaudeSession)
+    for holder in (claude_worker, blindpilot_app, cs, installers):
+        monkeypatch.setattr(holder, "_find_claude", lambda: "claude")
+    monkeypatch.setattr(cs, "held_session", lambda _panel: None if new_process else process)
+    monkeypatch.setattr(cs, "take_or_start", lambda *_a, **_k: process)
+    monkeypatch.setattr(process, "attach", lambda: None, raising=False)
+    monkeypatch.setattr(process, "detach", lambda: None, raising=False)
+    monkeypatch.setattr(process, "stderr_mark", lambda: 0, raising=False)
+    monkeypatch.setattr(api_credits, "saved_cost", lambda _sid: 122.69)
+    worker = claude_worker.ClaudeWorker.__new__(claude_worker.ClaudeWorker)
+    worker.__dict__.update(
+        _prompt="hi", _chosen_fable=False, _api_key="sk", _cwd=".", _permission_mode="",
+        _model="", _effort="", _session_id="s1", _fork_source="", _fork_at="", _agent="",
+        _computer=None, _on_suggestion=None, _held_for=None, _on_unsolicited=None, _session=None,
+        _on_activity=lambda *_a: None, _accepting_input=__import__("threading").Event(),
+    )  # fmt: skip
+    monkeypatch.setattr(
+        worker,
+        "_read_turn",
+        lambda *_a: worker._record_cost({"session_id": "s1", "total_cost_usd": 123.0}),
+    )
+    worker._do_run()
+    assert api_credits.spent() == pytest.approx(counted)
+
+
+def test_a_starting_balance_comes_down_and_outlives_a_reset():
+    assert api_credits.balance_line() == ""
+    api_credits.set_balance(10.0)
+    api_credits.record("s1", 2.5)
+    api_credits.reset_total()
+    assert api_credits.balance_line().startswith("about $7.50 left of the $10.00 set on ")
+    api_credits.record("s1", 20)
+    assert api_credits.balance_line().startswith("nothing left")
+    with pytest.raises(ValueError):
+        api_credits.set_balance(float("nan"))
+    api_credits.set_balance(None)
+    assert api_credits.balance_line() == ""

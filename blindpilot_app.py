@@ -103,11 +103,14 @@ from earcons import (
 from dialog_tasks import TaskSlot
 from build_info import build_info_lines
 from question_dialog import QuestionDialog
+from usage_dialog import UsageDialog
 from conversation_list import make_conversation_list
 from conversation_items import ConversationItem, ConversationItemsDialog, collect_items
 import remote_sessions
 import store_copy
 from task_list import TaskList
+import app_updater
+import console_paste
 from app_updater import (
     GITHUB_REPOSITORY,
     ReleaseInfo,
@@ -498,7 +501,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.79.11"
+APP_VERSION = "0.80.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -6036,7 +6039,9 @@ class ExpressDialog(wx.Dialog):
     R or Alt+R replies from a box named for the tab, through that tab's own send
     path (on GTK the list takes letter keys for its own search, so only Alt+R),
     so slash commands work there as they do in its Prompt. Ctrl+0 (or Escape)
-    closes and the frame puts focus and draft back where they were.
+    closes and the frame puts focus and draft back where they were. The
+    Applications key opens the rest: links, code blocks, Properties, and Delete,
+    which closes the tab and stays here.
     """
 
     def __init__(self, parent: wx.Window, rows: Sequence[ExpressRow], frame) -> None:
@@ -6059,8 +6064,10 @@ class ExpressDialog(wx.Dialog):
         self.list = wx.ListBox(self)
         self.list.SetName("Express")
         self.list.SetHelpText(
-            "Enter switches to the tab. Shift+Enter reads its latest reply. Alt+R replies to it."
+            "Enter switches to the tab. Shift+Enter reads its latest reply. Alt+R replies to it. "
+            "The Applications key has more."
         )
+        self.list.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_menu())
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
@@ -6196,6 +6203,85 @@ class ExpressDialog(wx.Dialog):
         said = express_latest_reply(row.panel)
         announce(said or "That tab has not replied yet.")
 
+    def _copy_latest(self) -> None:
+        row = self._selected_row()
+        text = express_reply_text(row.panel) if row else ""
+        if not text:
+            announce("No reply to copy.")
+        else:
+            announce("Reply copied." if _copy_to_clipboard(text) else "Could not copy reply.")
+
+    def _items(self, kind: str) -> None:
+        """The links or code blocks in the selected tab's latest reply."""
+        row = self._selected_row()
+        if row is None:
+            return
+        text = express_reply_text(row.panel)
+        if not text:
+            announce("That tab has not replied yet.")
+            return
+        _show_conversation_items(
+            self, [("Latest reply", text)], kind, str(getattr(row.panel, "cwd", "") or "")
+        )
+
+    def _properties(self) -> None:
+        row = self._selected_row()
+        if row:
+            cast(SessionPanel, row.panel).open_properties()
+
+    def _close_tab(self) -> None:
+        """Close the selected tab and stay here, on the one that takes its place."""
+        row = self._selected_row()
+        if row is None:
+            return
+        if row.state != "idle" and (
+            wx.MessageBox(
+                f"{row.title} {'is working' if row.state == 'working' else 'needs you'}. "
+                "Close it anyway?",
+                "Close Session",
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+                self,
+            )
+            != wx.YES
+        ):
+            return
+        index = self.list.GetSelection()
+        kept = (
+            " It is still in Recent Conversations."
+            if getattr(row.panel, "_session_id", None)
+            else ""
+        )
+        refused = self._frame._close_session_panel(row.panel)
+        if refused:
+            announce(refused)
+            return
+        self._fill(self._frame._express_current_rows(), keep_index=index)
+        self.list.SetFocus()
+        announce(f"Closed {row.title}.{kept}")
+
+    def _show_menu(self) -> None:
+        if self._selected_row() is None:
+            return
+        menu = wx.Menu()
+        actions: tuple[tuple[str, Callable[[], None]], ...] = (
+            ("&Switch to Tab\tEnter", self._switch),
+            ("Read &Latest Reply\tShift+Enter", self._read_latest),
+            ("&Copy Latest Reply\tCtrl+C", self._copy_latest),
+            ("&Reply…\tAlt+R", self._reply),
+            ("L&inks…\tCtrl+Shift+L", lambda: self._items("links")),
+            ("Code &Blocks…\tCtrl+Shift+B", lambda: self._items("code")),
+            ("&Properties\tAlt+Enter", self._properties),
+            ("Close Sessi&on\tDelete", self._close_tab),
+        )
+        by_id = {menu.Append(wx.ID_ANY, label).GetId(): action for label, action in actions}
+        # After the menu has gone, so a dialog opens over the list.
+        menu.Bind(
+            wx.EVT_MENU,
+            _gui_work("Express menu", lambda event: wx.CallAfter(by_id[event.GetId()])),
+        )
+        self.list.PopupMenu(menu)
+        menu.Destroy()
+
     def _refresh(self) -> None:
         row = self._selected_row()
         index = self.list.GetSelection()
@@ -6316,18 +6402,17 @@ class ExpressDialog(wx.Dialog):
             self._refresh()
             return
         if self.FindFocus() is self.list and key == ord("C") and event.CmdDown():
-            row = self._selected_row()
-            text = express_reply_text(row.panel) if row else ""
-            if not text:
-                announce("No reply to copy.")
-            else:
-                announce("Reply copied." if _copy_to_clipboard(text) else "Could not copy reply.")
+            self._copy_latest()
+            return
+        if event.CmdDown() and event.ShiftDown() and key in (ord("L"), ord("B")):
+            self._items("links" if key == ord("L") else "code")
+            return
+        if self.FindFocus() is self.list and key == wx.WXK_DELETE and not event.HasAnyModifiers():
+            self._close_tab()
             return
         if self.FindFocus() is self.list and key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
             if event.AltDown():
-                row = self._selected_row()
-                if row:
-                    cast(SessionPanel, row.panel).open_properties()
+                self._properties()
             elif event.ShiftDown() and not event.CmdDown() and not event.ControlDown():
                 self._read_latest()
             else:
@@ -9520,7 +9605,7 @@ class SessionPanel(wx.Panel):
             or getattr(self, "_pending_recovery", None) is not None
             or turn.prompt.lstrip().startswith("/")
             or self.selected_backend() != backend
-            or getattr(self._worker, "fable_prompt_unsent", False)
+            or getattr(self._worker, "prompt_unsent", False)
         ):
             return
         self._limit_hold = {
@@ -10895,7 +10980,7 @@ class SessionPanel(wx.Panel):
         if key == ord("V") and (event.CmdDown() or event.ControlDown()) and not event.AltDown():
             # Paste of a file or image becomes an attachment; plain text pastes
             # normally.
-            if self._try_paste_attachment():
+            if self._try_paste_attachment() or console_paste.paste(self.prompt, self._announce):
                 return
         event.Skip()
 
@@ -14430,7 +14515,7 @@ class SessionPanel(wx.Panel):
         self._hide_working()
         self._earcons.play_error()
         if (
-            getattr(self._worker, "fable_prompt_unsent", False)
+            getattr(self._worker, "prompt_unsent", False)
             and self._turns
             and not self.prompt.GetValue()
             and not self._attachments
@@ -17362,13 +17447,26 @@ class PreferencesDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window) -> None:
         super().__init__(parent, title="BlindPilot Preferences")
-        panel = wx.Panel(self)
         pad = self.FromDIP(PAD_DIALOG)
-        root = wx.BoxSizer(wx.VERTICAL)
+        self.book = wx.Notebook(self)
+        self.book.SetName("Settings")
+
+        def tab(title: str) -> tuple[wx.Panel, wx.BoxSizer]:
+            page = wx.Panel(self.book)
+            sizer = wx.BoxSizer(wx.VERTICAL)
+            page.SetSizer(sizer)
+            self.book.AddPage(page, title)
+            return page, sizer
+
+        # One long page did not fit a small screen, and was a long way to Tab.
+        reading, root = tab("Reading")
+        agents, agents_root = tab("Agents")
+        sounds, sounds_root = tab("Sounds")
+        general, general_root = tab("General")
 
         narration_choices = [label.replace("&", "") for _key, label, _help in NARRATION_MODES]
         self._narration_box = wx.RadioBox(
-            panel,
+            reading,
             label="Narration",
             choices=narration_choices,
             majorDimension=1,
@@ -17377,47 +17475,48 @@ class PreferencesDialog(wx.Dialog):
         self._narration_box.SetSelection(0 if SETTINGS.narration == NARRATION_EVERYTHING else 1)
         root.Add(self._narration_box, 0, wx.EXPAND | wx.ALL, pad)
 
-        self._live_rows = wx.CheckBox(panel, label="Show live activity in the list")
+        self._live_rows = wx.CheckBox(reading, label="Show live activity in the list")
         self._live_rows.SetValue(SETTINGS.live_rows)
-        self._speak_live = wx.CheckBox(panel, label="Speak activity aloud")
+        self._speak_live = wx.CheckBox(reading, label="Speak activity aloud")
         self._speak_live.SetValue(SETTINGS.speak_live)
-        self._thinking = wx.CheckBox(panel, label="Include the backend's reasoning")
+        self._thinking = wx.CheckBox(reading, label="Include the backend's reasoning")
         self._thinking.SetValue(SETTINGS.show_thinking)
-        self._text_view = wx.CheckBox(panel, label="Responses as a read-only text field")
+        self._text_view = wx.CheckBox(reading, label="Responses as a read-only text field")
         self._text_view.SetValue(SETTINGS.text_view)
         self._written_questions = wx.CheckBox(
-            panel, label="Ask me questions a turn wrote into its answer"
+            reading, label="Ask me questions a turn wrote into its answer"
         )
         self._written_questions.SetValue(SETTINGS.ask_written_questions)
         self._notify = wx.CheckBox(
-            panel, label="Notify me when a turn ends while BlindPilot is in the background"
+            reading, label="Notify me when a turn ends while BlindPilot is in the background"
         )
         self._notify.SetValue(SETTINGS.notify_in_background)
-        self._read_back = wx.CheckBox(panel, label="Read my message back when it is sent")
+        self._read_back = wx.CheckBox(reading, label="Read my message back when it is sent")
         self._read_back.SetValue(SETTINGS.read_back_sent)
         self._ctrl_enter = wx.CheckBox(
-            panel, label="Send with Ctrl+Enter (Enter inserts a new line instead of sending)"
+            reading, label="Send with Ctrl+Enter (Enter inserts a new line instead of sending)"
         )
         self._ctrl_enter.SetValue(SETTINGS.send_with_ctrl_enter)
         self._claude_chrome = wx.CheckBox(
-            panel, label="Let Claude use Chrome (Claude in Chrome, in Claude Code tabs)"
+            agents, label="Let Claude use Chrome (Claude in Chrome, in Claude Code tabs)"
         )
         self._claude_chrome.SetValue(SETTINGS.claude_chrome)
         self._codex_browser = wx.CheckBox(
-            panel, label="Let Codex use your web browser (ChatGPT browser extension, in Codex tabs)"
+            agents,
+            label="Let Codex use your web browser (ChatGPT browser extension, in Codex tabs)",
         )
         self._codex_browser.SetValue(SETTINGS.codex_browser)
         self._suggestions = wx.CheckBox(
-            panel, label="Suggest what to send next after each Claude reply (Claude Code tabs)"
+            agents, label="Suggest what to send next after each Claude reply (Claude Code tabs)"
         )
         self._suggestions.SetValue(SETTINGS.prompt_suggestions)
         self._switch_on_credit = wx.CheckBox(
-            panel,
+            agents,
             label="Switch to another signed-in backend when credits run out (shares recent messages and files, may cost money)",
         )
         self._switch_on_credit.SetValue(SETTINGS.switch_on_credit)
         self._auto_continue = wx.CheckBox(
-            panel,
+            agents,
             label=(
                 "Auto-continue a turn stopped by a usage limit when the "
                 "limit resets (Claude Code and Codex tabs)"
@@ -17425,7 +17524,7 @@ class PreferencesDialog(wx.Dialog):
         )
         self._auto_continue.SetValue(SETTINGS.auto_continue_at_limit)
         self._spend_resets = wx.CheckBox(
-            panel,
+            agents,
             label=(
                 "Let the assistant spend a banked Codex usage reset when a "
                 "limit stops the turn (only below ten percent remaining)"
@@ -17433,7 +17532,7 @@ class PreferencesDialog(wx.Dialog):
         )
         self._spend_resets.SetValue(SETTINGS.spend_codex_resets)
         self._debug_focus = wx.CheckBox(
-            panel, label="Record focus changes in the log (for troubleshooting focus problems)"
+            general, label="Record focus changes in the log (for troubleshooting focus problems)"
         )
         self._debug_focus.SetValue(SETTINGS.debug_focus)
         for check in (
@@ -17445,34 +17544,35 @@ class PreferencesDialog(wx.Dialog):
             self._notify,
             self._read_back,
             self._ctrl_enter,
+        ):
+            root.Add(check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        for check in (
             self._claude_chrome,
             self._codex_browser,
             self._suggestions,
             self._switch_on_credit,
             self._auto_continue,
             self._spend_resets,
-            self._debug_focus,
         ):
-            root.Add(check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+            agents_root.Add(check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
 
-        root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
-        self._sounds = wx.CheckBox(panel, label="Play sound cues")
+        self._sounds = wx.CheckBox(sounds, label="Play sound cues")
         self._sounds.SetValue(SETTINGS.sounds_enabled)
-        root.Add(self._sounds, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        sounds_root.Add(self._sounds, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         # The cues sit one dialog margin further in than the box that turns
         # them all on, and the same distance apart as the boxes above them.
         cues_box = wx.BoxSizer(wx.VERTICAL)
         self._cue_checks: dict[str, wx.CheckBox] = {}
         for cue, label, _help in SOUND_CUES:
-            check = wx.CheckBox(panel, label=label.replace("&", ""))
+            check = wx.CheckBox(sounds, label=label.replace("&", ""))
             check.SetValue(SETTINGS.sound_cues.get(cue, True))
             self._cue_checks[cue] = check
             cues_box.Add(check, 0, wx.LEFT | wx.TOP, pad)
-        root.Add(cues_box, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        sounds_root.Add(cues_box, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self._sounds.Bind(wx.EVT_CHECKBOX, lambda _e: self._sync_sound_checks())
         self._sync_sound_checks()
 
-        root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
+        sounds_root.Add(wx.StaticLine(sounds), 0, wx.EXPAND | wx.ALL, pad)
         # The group box already says "Working sound"; the choices do not
         # repeat it.
         cue_choices = [
@@ -17481,7 +17581,7 @@ class PreferencesDialog(wx.Dialog):
             "Off",
         ]
         self._cue_box = wx.RadioBox(
-            panel,
+            sounds,
             label="Working sound",
             choices=cue_choices,
             majorDimension=1,
@@ -17494,29 +17594,28 @@ class PreferencesDialog(wx.Dialog):
                 CUE_OFF: 2,
             }[SETTINGS.progress_cue]
         )
-        root.Add(self._cue_box, 0, wx.EXPAND | wx.ALL, pad)
+        sounds_root.Add(self._cue_box, 0, wx.EXPAND | wx.ALL, pad)
         interval_row = wx.BoxSizer(wx.HORIZONTAL)
         interval_row.Add(
-            wx.StaticText(panel, label="Seconds between working sounds:"),
+            wx.StaticText(sounds, label="Seconds between working sounds:"),
             0,
             wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
             self.FromDIP(PAD),
         )
         self._interval = wx.SpinCtrl(
-            panel,
+            sounds,
             min=CUE_SECONDS_MIN,
             max=CUE_SECONDS_MAX,
             initial=SETTINGS.progress_cue_seconds,
         )
         name_number_box(self._interval, "Seconds between working sounds")
         interval_row.Add(self._interval, 0)
-        root.Add(interval_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        sounds_root.Add(interval_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self._cue_box.Bind(wx.EVT_RADIOBOX, lambda _e: self._sync_interval())
         self._sync_interval()
 
-        root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
         self._appearance_box = wx.RadioBox(
-            panel,
+            general,
             label="Appearance",
             choices=[label for _key, label in APPEARANCES],
             majorDimension=1,
@@ -17529,19 +17628,34 @@ class PreferencesDialog(wx.Dialog):
         # cannot change it afterwards, so the choice waits for the next start.
         # Said under the box and in its tooltip, so it is read either way.
         self._appearance_box.SetToolTip(APPEARANCE_RESTART_NOTE)
-        root.Add(self._appearance_box, 0, wx.EXPAND | wx.ALL, pad)
-        root.Add(
-            wx.StaticText(panel, label=APPEARANCE_RESTART_NOTE),
+        general_root.Add(self._appearance_box, 0, wx.EXPAND | wx.ALL, pad)
+        general_root.Add(
+            wx.StaticText(general, label=APPEARANCE_RESTART_NOTE),
             0,
             wx.LEFT | wx.RIGHT | wx.BOTTOM,
             pad,
         )
 
-        root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
+        general_root.Add(wx.StaticLine(general), 0, wx.EXPAND | wx.ALL, pad)
+        self._updates = wx.CheckBox(general, label="Check for updates at startup")
+        self._updates.SetValue(bool(_load_config().get("check_for_updates_at_startup", True)))
+        general_root.Add(self._updates, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        self._auto_install = wx.CheckBox(
+            general, label="Install updates automatically, without asking"
+        )
+        self._auto_install.SetValue(bool(_load_config().get("install_updates_automatically")))
+        self._auto_install.Enable(self._updates.GetValue())
+        self._updates.Bind(
+            wx.EVT_CHECKBOX, lambda _e: self._auto_install.Enable(self._updates.GetValue())
+        )
+        general_root.Add(self._auto_install, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        general_root.Add(self._debug_focus, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+
+        agents_root.Add(wx.StaticLine(agents), 0, wx.EXPAND | wx.ALL, pad)
         refresh_row = wx.BoxSizer(wx.HORIZONTAL)
         refresh_row.Add(
             wx.StaticText(
-                panel,
+                agents,
                 label=(
                     "Re-read the model list every N minutes "
                     f"({MODEL_REFRESH_MINUTES_MIN} turns it off):"
@@ -17552,7 +17666,7 @@ class PreferencesDialog(wx.Dialog):
             self.FromDIP(PAD),
         )
         self._model_refresh = wx.SpinCtrl(
-            panel,
+            agents,
             min=MODEL_REFRESH_MINUTES_MIN,
             max=MODEL_REFRESH_MINUTES_MAX,
             initial=SETTINGS.model_refresh_minutes,
@@ -17564,7 +17678,7 @@ class PreferencesDialog(wx.Dialog):
             "provider's command-line tool; 0 stops the background read."
         )
         refresh_row.Add(self._model_refresh, 0)
-        root.Add(refresh_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        agents_root.Add(refresh_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         waits = wx.BoxSizer(wx.HORIZONTAL)
         for label, low, high, value in (
             (
@@ -17576,42 +17690,51 @@ class PreferencesDialog(wx.Dialog):
             ("Remote Control hours after a reply", 0, 24, SETTINGS.remote_hours),
         ):
             waits.Add(
-                wx.StaticText(panel, label=label), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
+                wx.StaticText(agents, label=label), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
             )
-            number = wx.SpinCtrl(panel, min=low, max=high, initial=value)
+            number = wx.SpinCtrl(agents, min=low, max=high, initial=value)
             name_number_box(number, label)
             waits.Add(number, 0, wx.RIGHT, pad)
             if low:
                 self.wait_limit_box = number
             else:
                 self.remote_hours_box = number
-        root.Add(waits, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        agents_root.Add(waits, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
-        root.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.ALL, pad)
-        self._updates = wx.CheckBox(panel, label="Check for updates at startup")
-        self._updates.SetValue(bool(_load_config().get("check_for_updates_at_startup", True)))
-        root.Add(self._updates, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-
-        # The buttons must be born on the panel: the sizer lives on the panel,
-        # so the widgets it manages have to be children of it, and a standard
-        # button sizer places them the way the platform expects (on macOS, OK
-        # on the right). Enter closes-without-applying rather than firing OK,
+        # A standard button sizer places these the way the platform expects (on
+        # macOS, OK on the right). Enter closes-without-applying rather than firing OK,
         # because this dialog is reached from a keyboard and the choices are
         # not made yet.
         buttons = wx.StdDialogButtonSizer()
-        ok_button = wx.Button(panel, wx.ID_OK, "OK")
-        cancel_button = wx.Button(panel, wx.ID_CANCEL, "Cancel")
+        ok_button = wx.Button(self, wx.ID_OK, "OK")
+        cancel_button = wx.Button(self, wx.ID_CANCEL, "Cancel")
         cancel_button.SetDefault()
         buttons.AddButton(ok_button)
         buttons.AddButton(cancel_button)
         buttons.Realize()
-        root.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-        panel.SetSizer(root)
-        root.Fit(self)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(self.book, 1, wx.EXPAND | wx.ALL, pad)
+        outer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        self.SetSizerAndFit(outer)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         # Said outright, and after the dialog is shown: left to GTK it opened
         # on the last radio box, Appearance, with the rest behind a wrap-around.
         wx.CallAfter(self._narration_box.SetFocus)
         self.CentreOnParent()
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        """Ctrl+1 to Ctrl+4 go to a tab. GTK has no Ctrl+Tab of its own."""
+        if event.CmdDown() and not event.AltDown():
+            index = event.GetKeyCode() - ord("1")
+            if event.GetKeyCode() == wx.WXK_TAB and sys.platform.startswith("linux"):
+                step = -1 if event.ShiftDown() else 1
+                index = (self.book.GetSelection() + step) % self.book.GetPageCount()
+            if 0 <= index < self.book.GetPageCount():
+                self.book.SetSelection(index)
+                # The tab itself, so its name is read; Tab goes to its settings.
+                self.book.SetFocus()
+                return
+        event.Skip()
 
     def _sync_sound_checks(self) -> None:
         enabled = self._sounds.GetValue()
@@ -17709,6 +17832,10 @@ class PreferencesDialog(wx.Dialog):
     @property
     def check_updates_startup(self) -> bool:
         return self._updates.GetValue()
+
+    @property
+    def install_updates_automatically(self) -> bool:
+        return self._updates.GetValue() and self._auto_install.GetValue()
 
     @property
     def appearance(self) -> str:
@@ -18078,6 +18205,14 @@ class MainFrame(wx.Frame):
             wx.ID_ANY,
             "Re&mote Hermes...",
             "Drive a Hermes running on another computer instead of the one installed here",
+        )
+        self._menu_item(
+            options_menu,
+            # Cmd+Shift+4 takes a screenshot on a Mac.
+            "Usa&ge and Spending…\t"
+            + ("Ctrl+Alt+4" if sys.platform == "darwin" else "Ctrl+Shift+4"),
+            "List every coding agent's usage limits and what API credits have cost",
+            self._show_usage_and_spending,
         )
         options_menu.AppendSeparator()
         preferences_item = options_menu.Append(
@@ -19142,6 +19277,10 @@ class MainFrame(wx.Frame):
         if self._app_mode == APP_MODE_CHAT and self.chat_panel is not None:
             self.chat_panel.on_diagnostics(wx.CommandEvent())
 
+    def _show_usage_and_spending(self) -> None:
+        with UsageDialog(self, announce, _copy_to_clipboard) as dialog:
+            dialog.ShowModal()
+
     def _show_chat_usage(self) -> None:
         if self._app_mode != APP_MODE_CHAT or self.chat_panel is None:
             return
@@ -19338,6 +19477,7 @@ class MainFrame(wx.Frame):
 
         cfg = _load_config()
         cfg["check_for_updates_at_startup"] = dialog.check_updates_startup
+        cfg["install_updates_automatically"] = dialog.install_updates_automatically
         saved = _save_config(cfg) and saved
         self._automatic_updates_item.Check(dialog.check_updates_startup)
         self._announce_setting("Preferences applied" if saved else _SAVE_FAILED)
@@ -19396,6 +19536,20 @@ class MainFrame(wx.Frame):
     def automatic_update_check_enabled(self) -> bool:
         return bool(_load_config().get("check_for_updates_at_startup", True))
 
+    def automatic_install_enabled(self) -> bool:
+        return self.automatic_update_check_enabled() and bool(
+            _load_config().get("install_updates_automatically")
+        )
+
+    def _set_automatic_install(self, enabled: bool) -> None:
+        """The update dialog's checkbox. Installing by itself needs the startup check."""
+        cfg = _load_config()
+        cfg["install_updates_automatically"] = enabled
+        if enabled:
+            cfg["check_for_updates_at_startup"] = True
+        if _save_or_announce(cfg) and enabled:
+            self._automatic_updates_item.Check(True)
+
     def _toggle_automatic_updates(self) -> None:
         enabled = self._automatic_updates_item.IsChecked()
         cfg = _load_config()
@@ -19416,7 +19570,12 @@ class MainFrame(wx.Frame):
         from update_dialog import UpdateDialog
 
         dialog = UpdateDialog(
-            self, APP_VERSION, announce, confirm_install=self._confirm_update_install
+            self,
+            APP_VERSION,
+            announce,
+            confirm_install=self._confirm_update_install,
+            auto_install=self.automatic_install_enabled(),
+            on_auto_install=self._set_automatic_install,
         )
         try:
             dialog.ShowModal()
@@ -19485,12 +19644,108 @@ class MainFrame(wx.Frame):
         self._update_checking = False
         if release is None or not release.is_newer_than(APP_VERSION):
             return
-        message = (
+        # Once per version: an update that failed would otherwise close and
+        # reopen BlindPilot, and fail again, at every start.
+        if (
+            getattr(sys, "frozen", False)
+            and self.automatic_install_enabled()
+            and _load_config().get("automatic_update_tried") != release.version
+        ):
+            self._install_automatically(release)
+            return
+        self._say_update(
             f"BlindPilot {release.version} is available. "
             "Open Help, Check for Updates to review and install it."
         )
+
+    def _say_update(self, message: str) -> None:
         self._set_status_text(message)
         announce(message)
+
+    def _install_automatically(self, release: ReleaseInfo) -> None:
+        self._say_update(f"Downloading BlindPilot {release.version}. It installs by itself.")
+
+        def work() -> None:
+            try:
+                archive = app_updater.download_update(release, APP_VERSION)
+            except UpdateError as exc:
+                _call_after_alive(self._automatic_update_failed, release, str(exc))
+                return
+            _call_after_alive(self._install_when_free, release, archive)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _automatic_update_failed(self, release: ReleaseInfo, reason: str) -> None:
+        if self:
+            self._say_update(
+                f"BlindPilot {release.version} was not installed automatically: {reason} "
+                "Open Help, Check for Updates to try again."
+            )
+
+    def _in_use(self) -> bool:
+        """Whether closing now would take something away from the person.
+
+        Nobody is asked before an automatic update, so this is stricter than
+        _confirm_update_install: an open conversation counts too, because its
+        tab does not come back.
+        """
+        if museai_call.in_call(self) or any(
+            isinstance(window, wx.Dialog) and window.IsShown() for window in wx.GetTopLevelWindows()
+        ):
+            return True
+        if any(
+            p._worker is not None or p._session_id or p.prompt.GetValue().strip()
+            for p in self._session_panels()
+        ):
+            return True
+        book = getattr(self, "chat_book", None)
+        chats = [] if book is None else [book.GetPage(i) for i in range(book.GetPageCount())]
+        return any(
+            chat.generating
+            or chat.current_conversation_id is not None
+            or chat.message_input.GetValue().strip()
+            for chat in cast(Any, chats)
+        )
+
+    def _install_when_free(
+        self, release: ReleaseInfo, archive: Path, waiting: bool = False
+    ) -> None:
+        if not self:
+            return
+        if not self.automatic_install_enabled():
+            archive.unlink(missing_ok=True)
+            return
+        if self._in_use():
+            if not waiting:
+                self._say_update(
+                    f"BlindPilot {release.version} is downloaded. It installs once no "
+                    "conversation is open, or the next time BlindPilot starts."
+                )
+            wx.CallLater(15000, self._install_when_free, release, archive, True)
+            return
+        cfg = _load_config()
+        cfg["automatic_update_tried"] = release.version
+        if not _save_or_announce(cfg):
+            archive.unlink(missing_ok=True)
+            return
+        self._say_update(
+            f"Installing BlindPilot {release.version}. BlindPilot will close, and reopen shortly."
+        )
+
+        def work() -> None:
+            try:
+                app_updater.schedule_install(archive)
+            except UpdateError as exc:
+                archive.unlink(missing_ok=True)
+                _call_after_alive(self._automatic_update_failed, release, str(exc))
+                return
+            _call_after_alive(self._close_for_update)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _close_for_update(self) -> None:
+        if self:
+            self.Close(force=True)
 
     def _toggle_muse_call(self) -> None:
         museai_call.toggle(self)
@@ -21650,6 +21905,11 @@ class MainFrame(wx.Frame):
                     if current.prompt.GetValue() != draft[0]:
                         current.prompt.SetValue(draft[0])
                     current.prompt.SetInsertionPoint(min(draft[1], len(draft[0])))
+                return
+        # The tab it was in was closed from Express.
+        page = self.notebook.GetCurrentPage()
+        if isinstance(page, SessionPanel):
+            page.focus_prompt()
 
     def _new_session(self) -> None:
         """Open a session: a folder locally, a name when Hermes is elsewhere."""
@@ -22399,6 +22659,26 @@ class MainFrame(wx.Frame):
             == wx.YES
         )
 
+    def _close_session_panel(self, panel: object) -> str:
+        """Close one tab from Express, without focus or speech leaving it.
+
+        Returns why it stays open, or "" once it is closed.
+        """
+        index = self.notebook.FindPage(cast(wx.Window, panel))
+        if index == wx.NOT_FOUND or self.notebook.GetPageCount() <= 1:
+            return "The last session stays open."
+        if not self._confirm_disconnect([panel]):
+            return "Not closed."
+        cast(SessionPanel, panel).cancel_worker(wait=False)
+        # The tab change this causes must not announce or focus a prompt.
+        self._strip_keeps_focus = True
+        try:
+            self.notebook.DeletePage(index)
+        finally:
+            self._strip_keeps_focus = False
+        self._follow_tab_backend()
+        return ""
+
     def _close_current_session(self) -> None:
         if self.notebook.GetPageCount() <= 1:
             self._set_status_text("Cannot close the last session")
@@ -22932,7 +23212,8 @@ F6, Shift+F6: move between the tab strip, the responses and the prompt, and read
 Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
-Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
+Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Ctrl+Shift+L and Ctrl+Shift+B list its links and code blocks, Delete closes the tab, the Applications key has all of these. Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
+Ctrl+Shift+4 (Cmd+Option+4 on a Mac): Usage and Spending, every agent's limits and what API credits have cost.
 Ctrl+Shift+G: call Muse (muse.ai), or hang up.
 Ctrl+Shift+H: Recent Conversations (Ctrl+Shift+V filters sessions, Ctrl+F selects the search text). In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
@@ -23177,6 +23458,10 @@ def main() -> int:
         # An update that failed did so with no window to report to, so its
         # reason is read out here, before anything else competes for attention.
         wx.CallLater(1200, frame.report_failed_update)
+        if "--updated" in sys.argv:
+            # Windows may not give a window opened in the background the focus,
+            # and an update nobody hears about sounds like one that never reopened.
+            wx.CallLater(1200, announce, f"BlindPilot {APP_VERSION} is installed and open.")
         if frame.automatic_update_check_enabled():
             wx.CallLater(5000, frame.check_for_updates_silently)
         # Abandoned downloads are tens of megabytes each.

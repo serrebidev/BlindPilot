@@ -11,6 +11,7 @@ from typing import Any, Callable, Sequence
 
 import wx
 
+import console_paste
 from markdown_rows import PREVIEW_LIMIT, message_preview
 
 from accessible_ai import web_tools
@@ -2075,7 +2076,7 @@ class ChatPanel(wx.Panel):
                 self.on_remove_files(event)
             return
         if modifiers == wx.MOD_CONTROL and key == ord("V") and self.message_input.HasFocus():
-            if self._paste_attachment():
+            if self._paste_attachment() or console_paste.paste(self.message_input, self._speak):
                 return
         if modifiers == wx.MOD_CONTROL | wx.MOD_SHIFT and key == ord("F"):
             if not self.generating:

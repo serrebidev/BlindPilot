@@ -453,3 +453,34 @@ def test_long_question_sets_live_in_a_scrolling_window(frame):
         assert len(dlg._pickers) == 12
     finally:
         dlg.Destroy()
+
+
+def test_send_asks_once_about_a_question_nobody_has_been_to(frame):
+    """Its first choice is chosen already, so one Enter used to send it unread."""
+    asked = (QUESTIONS[0], QUESTIONS[0], QUESTIONS[1])
+    said: list[str] = []
+    dlg = _dialog(frame, asked, announce=said.append)
+    ended: list[int] = []
+    dlg.EndModal = ended.append
+    try:
+        dlg._on_text_enter(None)
+        assert not ended and "Its answer is Tabs." in said[-1]
+        dlg._on_text_enter(None)
+        assert not ended and "Its answer is None of these." in said[-1]
+        dlg._on_text_enter(None)
+        assert ended == [wx.ID_OK]
+        assert dlg.answers() == [["Tabs"], ["Tabs"], ["None of these"]]
+    finally:
+        dlg.Destroy()
+
+
+def test_nothing_checked_is_no_answer_where_only_the_choices_are_allowed(frame):
+    strict = Question(
+        question="Which?", multi_select=True, options=(QuestionOption("A"),), allow_custom=False
+    )
+    dlg = _dialog(frame, (strict,))
+    try:
+        assert dlg.answers() == [[]]
+        assert not dlg._ready_to_send()
+    finally:
+        dlg.Destroy()

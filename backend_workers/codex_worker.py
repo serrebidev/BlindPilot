@@ -11,6 +11,7 @@ from typing import Optional
 import agent_backends as ab
 import backend_pool
 import codex_requests
+import limit_resume
 from agent_backends import CodexServer, _TurnWorker
 from markdown_rows import SentenceStreamer
 
@@ -114,6 +115,8 @@ class CodexWorker(_TurnWorker):
         # Account while no conversation has begun, where retrying its dead id
         # would fail every turn.
         self.plan_token_failed = False
+        # Codex refused the message before taking it, so it goes back in the box.
+        self.prompt_unsent = False
         # True from the moment `turn/start` goes out, before any id names it.
         self._turn_requested = False
         # Decides whether the turn was asked for or the cancel landed first.
@@ -557,6 +560,17 @@ class CodexWorker(_TurnWorker):
             **self._reviewer(self._permission_mode),
         }
 
+    def _note_unsent(self, detail: str) -> None:
+        """A message Codex refused goes back in the box, unless it will be sent again.
+
+        A turn stopped by a usage limit is held and sent again by the panel.
+        """
+        self.prompt_unsent = (
+            self._request is None
+            and not self._compact
+            and not limit_resume.is_usage_limit_failure(detail)
+        )
+
     def _do_run(self) -> None:
         if self._compact and not self._session_id:
             self._fail("There is no Codex conversation to compact yet")
@@ -636,6 +650,7 @@ class CodexWorker(_TurnWorker):
                     # server is serving every other tab perfectly well.
                     self.lost_session = True
                     detail = self._error_text(error, "Codex could not resume this conversation")
+                    self._note_unsent(detail)
                     self._fail(f"{detail}. The next message starts a new conversation.")
                     return
                 if error:
@@ -643,7 +658,9 @@ class CodexWorker(_TurnWorker):
                     # the next one either; it goes rather than failing every
                     # prompt until the reaper notices it.
                     self._discard_server()
-                    self._fail(self._error_text(error, "Could not start a Codex session"))
+                    detail = self._error_text(error, "Could not start a Codex session")
+                    self._note_unsent(detail)
+                    self._fail(detail)
                     return
                 opened = message.get("result") or {}
                 thread = opened.get("thread") or {}
@@ -790,7 +807,9 @@ class CodexWorker(_TurnWorker):
             if turn_request and message.get("id") == turn_request:
                 error = message.get("error")
                 if error:
-                    self._fail(self._error_text(error, "Codex could not start the turn"))
+                    detail = self._error_text(error, "Codex could not start the turn")
+                    self._note_unsent(detail)
+                    self._fail(detail)
                     return
                 result = message.get("result") or {}
                 if result.get("goal"):

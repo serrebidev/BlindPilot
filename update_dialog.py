@@ -10,13 +10,12 @@ from typing import Callable, Optional
 
 import wx
 
+import app_updater
 from app_updater import (
     ReleaseInfo,
     UpdateCancelled,
     UpdateError,
-    download_update,
     fetch_latest_release,
-    schedule_install,
 )
 
 
@@ -67,6 +66,8 @@ class UpdateDialog(wx.Dialog):
         speak: Callable[[str], None],
         start_check: bool = True,
         confirm_install: Optional[Callable[[], bool]] = None,
+        auto_install: bool = False,
+        on_auto_install: Optional[Callable[[bool], None]] = None,
     ):
         super().__init__(
             parent,
@@ -85,7 +86,9 @@ class UpdateDialog(wx.Dialog):
         # Asked just before installing, which closes BlindPilot: False keeps it
         # open, because a running turn or an unsent message would be lost.
         self.confirm_install = confirm_install
+        self.on_auto_install = on_auto_install
         self._closing = False
+        self._installing = False
         self._last_announced_percent = -1
 
         panel = wx.Panel(self)
@@ -115,6 +118,13 @@ class UpdateDialog(wx.Dialog):
         self.gauge.SetName("Download progress")
         outer.Add(self.gauge, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
 
+        self.auto_check = wx.CheckBox(
+            panel, label="Install updates &automatically from now on, without asking"
+        )
+        self.auto_check.SetValue(auto_install)
+        self.auto_check.Show(on_auto_install is not None)
+        outer.Add(self.auto_check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
+
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         self.primary_button = wx.Button(panel, wx.ID_OK, "&Install update")
         self.primary_button.SetName("Update action")
@@ -133,6 +143,7 @@ class UpdateDialog(wx.Dialog):
 
         self.primary_button.Bind(wx.EVT_BUTTON, self.on_primary)
         self.secondary_button.Bind(wx.EVT_BUTTON, self.on_secondary)
+        self.auto_check.Bind(wx.EVT_CHECKBOX, self.on_auto_check)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self._show_checking()
         self.CentreOnParent()
@@ -267,6 +278,7 @@ class UpdateDialog(wx.Dialog):
             return
         self.release = release
         self._show_available(release)
+        self._continue_automatically()
 
     def _check_failed(self, message: str) -> None:
         if not self._closing:
@@ -274,7 +286,7 @@ class UpdateDialog(wx.Dialog):
 
     def _download_worker(self, release: ReleaseInfo) -> None:
         try:
-            archive = download_update(
+            archive = app_updater.download_update(
                 release,
                 self.current_version,
                 progress=lambda done, total: _call_after(self._on_progress, done, total),
@@ -320,8 +332,26 @@ class UpdateDialog(wx.Dialog):
         self.gauge.SetValue(100)
         if self.release is not None:
             self._show_ready(self.release)
+            self._continue_automatically()
+
+    def on_auto_check(self, event: wx.CommandEvent) -> None:
+        if self.on_auto_install is not None:
+            self.on_auto_install(self.auto_check.GetValue())
+        self._continue_automatically()
+
+    def _continue_automatically(self) -> None:
+        """With the box ticked, press the waiting Install or Restart button."""
+        if (
+            self.auto_check.GetValue()
+            and self.primary_button.IsShown()
+            and getattr(sys, "frozen", False)
+        ):
+            self._primary_action()
 
     def on_primary(self, event: wx.CommandEvent) -> None:
+        self._primary_action()
+
+    def _primary_action(self) -> None:
         label = self.primary_button.GetLabel()
         if "Open release page" in label and self.release is not None:
             wx.LaunchDefaultBrowser(self.release.page_url)
@@ -341,20 +371,44 @@ class UpdateDialog(wx.Dialog):
         if self.confirm_install is not None and not self.confirm_install():
             self.speak("Update not installed yet. Choose Restart now when you are ready.")
             return
+        self._installing = True
+        self._set_state(
+            "Installing the update. BlindPilot will close, and reopen shortly.",
+            primary=None,
+            secondary="&Close",
+        )
+        archive = self.archive
+        self._start(lambda: self._install_worker(archive))
+
+    def _install_worker(self, archive: Path) -> None:
+        # Off the GUI thread: it waits for the helper to answer, and on Linux
+        # for the password prompt.
         try:
-            schedule_install(self.archive)
-        except UpdateError as exc:
-            self._show_error(str(exc))
+            app_updater.schedule_install(archive)
+        except Exception as exc:
+            _call_after(self._install_failed, str(exc))
             return
+        _call_after(self._install_scheduled)
+
+    def _install_failed(self, message: str) -> None:
+        self._installing = False
+        self._show_error(message)
+
+    def _install_scheduled(self) -> None:
+        self._installing = False
         self.restart_pending = True
         self.archive = None
-        self.speak("Installing the update. BlindPilot will reopen shortly.")
         self.EndModal(wx.ID_OK)
 
     def on_secondary(self, event: wx.CommandEvent) -> None:
         self.Close()
 
     def on_close(self, event: wx.CloseEvent) -> None:
+        if self._installing:
+            # The helper already has the download, and closes BlindPilot itself.
+            self.speak("The update is being installed. Please wait.")
+            event.Veto()
+            return
         self._closing = True
         self.cancel_event.set()
         if self.archive is not None:
