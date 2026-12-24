@@ -22,6 +22,10 @@
 
 **On Linux, you can hear Muse in voice calls.** Calls took on the volume the system remembered for another program, `aplay`. If that had ever been turned down, Muse heard you but you could not hear Muse. Calls now have a volume of their own, named Muse call.
 
+**C in the responses list copies only the response.** Your own message, the thinking and the tool steps are left out. Shift+C still copies one row, and Copy whole response in the row's menu still copies everything.
+
+**BlindPilot now uses wxPython 4.4.0 on every system,** the newest version of the toolkit behind its windows. The Linux download had an older one.
+
 **A message Codex refuses comes back to the prompt with its attachments,** so you can send it again.
 
 # BlindPilot 0.79.11

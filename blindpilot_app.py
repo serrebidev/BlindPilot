@@ -214,6 +214,7 @@ from markdown_rows import (
     parse_response,
     response_header_label,
     spoken_text,
+    answer_text,
     reassemble,
     markdown_page,
     reassemble_all,
@@ -15011,7 +15012,7 @@ class SessionPanel(wx.Panel):
             self._announce(f"No {'previous' if backwards else 'next'} {name}")
             return
 
-        # Plain 'c' copies the whole response the row belongs to; Shift+C
+        # Plain 'c' copies the answer of the response the row belongs to; Shift+C
         # copies just the row. Modifier combos (Cmd/Ctrl/Alt + C) fall
         # through to the platform default.
         if (
@@ -15062,8 +15063,17 @@ class SessionPanel(wx.Panel):
         self._announce(self._copy_message(row))
 
     def _copy_response(self, sel: int) -> None:
-        if 0 <= sel < len(self._displayed):
-            self._action_copy_response(self._displayed[sel])
+        if not (0 <= sel < len(self._displayed)):
+            return
+        number = self._displayed[sel].response_number
+        text = answer_text(self._rows, number)
+        if not text:
+            self._announce("Error: No response to copy yet")
+            return
+        if not _copy_to_clipboard(text):
+            self._announce("Error: Could not access clipboard")
+            return
+        self._announce(f"Copied response {number}")
 
     def copy_last_code(self, response_number: int) -> None:
         """Copy the response's last code block (Ctrl+Shift+C in the responses).
@@ -21509,6 +21519,7 @@ class MainFrame(wx.Frame):
                     continue
                 try:
                     if group.editable == "taste":
+                        assert isinstance(dlg.place, wx.ComboBox)
                         path = add_taste(home, dlg.place.GetValue(), text)
                         at = len(path.read_text(encoding="utf-8").splitlines()) - 1
                     else:
@@ -23259,7 +23270,7 @@ Left and Right in a list: switch message groups. Enter reads the full message.
 Ctrl+Shift+F: attach files. In Chat, Alt+N focuses attachments and Delete removes selected files.
 In Chat Recent Conversations, F2 renames and Ctrl+P pins or unpins.
 With Linda on Linux, letters and numbers here need First-letter navigation off in Linda's keyboard settings, or Options, Responses as a read-only text field.
-C: copy the row. Shift+C: copy the whole response. Ctrl+Shift+C: copy its last code block.
+C: copy the response, without your message. Shift+C: copy the row. Ctrl+Shift+C: copy its last code block.
 Ctrl+F: search. F3, Shift+F3: next and previous match.
 Ctrl+R: latest response, then back through the earlier ones.
 Tab: back to the prompt.
@@ -23394,7 +23405,7 @@ def main() -> int:
     set_appearance = getattr(app, "SetAppearance", None)
     if set_appearance is None:
         # wxPython before 4.3 has no appearance API. requirements.txt requires
-        # 4.3.2 or later, so this only covers a source checkout on an older one.
+        # 4.4.0 or later, so this only covers a source checkout on an older one.
         logging.getLogger("blindpilot").info(
             "appearance %s was not applied, this wxPython cannot set it", appearance
         )

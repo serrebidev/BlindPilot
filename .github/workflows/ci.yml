@@ -50,9 +50,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up Python
-        # Linux uses the distribution's own Python, because that is the one
-        # Ubuntu's prebuilt wxPython is built against. Ubuntu 24.04 ships
-        # 3.12, so all three runners are on the same version regardless.
+        # Linux uses the distribution's own Python. Ubuntu 24.04 ships 3.12,
+        # so all three runners are on the same version regardless.
         if: runner.os != 'Linux'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -65,13 +64,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-wxgtk4.0 xvfb libsdl2-2.0-0
-          # PyPI has no Linux wheel for wxPython, only a source archive that
-          # needs the GTK development headers and the better part of an hour.
-          # requirements.txt points pip at the distro wheel wxPython itself
-          # publishes instead. Ubuntu's package above provides the GTK
-          # runtime libraries that wheel links against, and libsdl2-2.0-0
-          # covers the SDL2 library the 4.3 wheel needs and nothing else
-          # here pulls in.
+          # Ubuntu's own wxPython is there for the GTK libraries it brings:
+          # the wheel from PyPI, which is the one used, links against them.
           python3 -m venv --system-site-packages .venv
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 

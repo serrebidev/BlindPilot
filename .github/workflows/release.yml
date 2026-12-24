@@ -58,8 +58,7 @@ jobs:
           fi
 
       - name: Set up Python
-        # Linux uses Ubuntu's own Python 3.12, the one the wxPython wheel that
-        # requirements.txt points at is built against (as in ci.yml).
+        # Linux uses Ubuntu's own Python 3.12 (as in ci.yml).
         if: runner.os != 'Linux'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:

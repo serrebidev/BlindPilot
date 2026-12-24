@@ -435,6 +435,18 @@ def _transcript_block(row: Row) -> str:
     return row.payload
 
 
+def answer_text(rows: List[Row], response_number: int) -> str:
+    """The answer alone, for C: not the person's message, thinking or tool steps.
+
+    A response without an answer, such as one that failed or a command's
+    output, gives whatever else came back. "" when nothing has.
+    """
+    mine = [row for row in rows if row.response_number == response_number and row.kind != "you"]
+    steps = ("thinking", "tool", "result", "notice", "decision", "option", "error")
+    answer = [row for row in mine if row.kind not in steps]
+    return reassemble(answer, response_number) or reassemble(mine, response_number)
+
+
 def reassemble(rows: List[Row], response_number: int) -> str:
     """Everything the list holds for one response, for 'copy whole response'.
 
