@@ -20,6 +20,8 @@
 
 **Send answers no longer sends a question you have not been to.** The first press names it and its answer and takes you there; press again to send. When you may pick several, you can now leave them all unchecked, which answers "None of these".
 
+**On Linux, you can hear Muse in voice calls.** Calls took on the volume the system remembered for another program, `aplay`. If that had ever been turned down, Muse heard you but you could not hear Muse. Calls now have a volume of their own, named Muse call.
+
 **A message Codex refuses comes back to the prompt with its attachments,** so you can send it again.
 
 # BlindPilot 0.79.11

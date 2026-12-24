@@ -336,3 +336,50 @@ def test_the_engines_exit_code_is_logged(engine, caplog):
         call, _said, _active = _call()
         _finish(call)
     assert any("code 3" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("platform, named", [("linux", True), ("win32", False)])
+def test_a_call_on_linux_has_a_remembered_volume_of_its_own(engine, monkeypatch, platform, named):
+    """Muse's voice comes through aplay. Under aplay's own name it took on a
+    volume turned down for something else, and Muse could not be heard."""
+    engine()
+    environments = []
+    popen = museai_call._start_process
+
+    def start(argv, **kwargs):
+        environments.append(kwargs["env"])
+        return popen(argv, **kwargs)
+
+    monkeypatch.delenv("PULSE_PROP_OVERRIDE", raising=False)
+    monkeypatch.setattr(museai_call, "_start_process", start)
+    monkeypatch.setattr(museai_call.sys, "platform", platform)
+    call, _said, active = _call()
+    assert active.wait(20)
+    call.hang_up()
+    _finish(call)
+    expected = "application.name='Muse call'" if named else None
+    assert environments[0].get("PULSE_PROP_OVERRIDE") == expected
+
+
+def test_a_call_that_ends_after_blindpilot_closed_is_not_a_crash(engine):
+    """wx.CallAfter asserts once the app is gone; the thread used to die of it."""
+    engine("say(state='ended', reason='hung up')")
+    crashes = []
+
+    def post(_fn, state, _message):
+        if state == "ended":
+            raise AssertionError("No wx.App created yet")
+
+    call = museai_call.MuseCall(lambda *_args: None, post=post)
+    run = call._run
+
+    def guarded():
+        try:
+            run()
+        except BaseException as error:
+            crashes.append(error)
+
+    call.thread = threading.Thread(target=guarded, daemon=True)
+    call.start()
+    _finish(call)
+    assert crashes == []

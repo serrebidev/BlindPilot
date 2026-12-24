@@ -10,6 +10,8 @@ Updates can install without being asked about, from a checkbox in the update win
 
 From The Chat Place 0.6.8: Usage and Spending for every installed agent at once, with a starting balance for API credits; console output pasted as a code block; links, code blocks, Properties and closing a tab from Express; Preferences in tabs; Send answers asks once about a question nobody has been to, and "None of these" for a list with nothing checked; and a message Codex refused returns to the prompt with its files.
 
+Muse voice calls on Linux have a remembered volume of their own. They shared the one for `aplay`, which could be close to silent.
+
 Continuing a subscription conversation on API credits counted its whole earlier cost as API spending. The count now starts from what Claude Code saved in the conversation's transcript.
 
 ## v0.79.11 - 2026-12-23

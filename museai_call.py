@@ -137,7 +137,10 @@ class MuseCall:
             logger.warning("call ended: %s", message)
         else:
             logger.info("call ended: %s", message)
-        self._post(self._on_state, "ended", message)
+        try:
+            self._post(self._on_state, "ended", message)
+        except (AssertionError, RuntimeError):
+            pass  # BlindPilot closed during the call; there is nobody to tell.
 
     def _talk(self) -> str:
         binary = agent_backends.find_backend_cli(agent_backends.BACKEND_MUSEAI)
@@ -149,6 +152,11 @@ class MuseCall:
         env = agent_backends.subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         env["BLINDPILOT_MUSEAI_CALL"] = "1"
+        if sys.platform.startswith("linux"):
+            # The engine plays through aplay, and the sound server remembers one
+            # volume for every use of aplay. Turned down once for anything, it
+            # left Muse all but silent in every call.
+            env["PULSE_PROP_OVERRIDE"] = "application.name='Muse call'"
         errors = _engine_error_stream()
         logger.info("call engine starting: %s", binary)
         try:
