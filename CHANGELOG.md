@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.79.11 - 2026-12-23
+
+On Linux, an install in a folder the account cannot change, /opt being the usual one, updates itself now. The updater used to refuse there and tell the person to unpack the new release themselves. It now runs the same install helper as root through pkexec: the download and its SHA-256 are verified first, unprivileged, and the elevated helper only ever moves that verified tree into place. Declining the authorisation prompt, or having no pkexec, leaves BlindPilot open with the old refusal. After the swap, BlindPilot reopens as the person who authorised the update, not as root. This build was installed onto the laptop's /opt through that exact path before release.
+
 ## v0.79.10 - 2026-12-23
 
 On Linux, BlindPilot's own voice speaks through Linda. With no voice chosen in BlindPilot, its announcements and spoken responses go to `linda say`, the command Linda offers other programs, so they are heard in Linda's voice at Linda's rate, the same speech as everything else on the machine, following Linda's settings as they change. When Linda is not there, or reports that nothing was heard (its exit codes 2, 3 and 4), Speech Dispatcher speaks that utterance instead, as before. A voice chosen in BlindPilot is a Speech Dispatcher voice and still chooses Speech Dispatcher, with BlindPilot's rate and volume. Speech failures are written to the log now instead of being swallowed silently; the words themselves are never logged.

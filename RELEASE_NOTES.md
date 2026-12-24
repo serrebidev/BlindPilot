@@ -1,3 +1,7 @@
+# BlindPilot 0.79.11
+
+**Linux installs in /opt, and other folders you cannot write to, update themselves.** Before, the updater refused and told you to unpack the new release there yourself. Now it asks for your password through the system authorisation prompt (pkexec) and installs as root: the download is checked against the release's SHA-256 first, and only that verified copy is put in place. Decline the prompt and nothing changes. BlindPilot reopens as you afterwards, not as root.
+
 # BlindPilot 0.79.10
 
 **On Linux, BlindPilot now speaks through Linda.** Its own voice (announcements and spoken responses) uses Linda's voice and rate, like everything else on the machine, and follows Linda's settings as they change. If Linda is unavailable, or reports that nothing could be heard, Speech Dispatcher speaks instead. A voice you pick in BlindPilot still uses Speech Dispatcher. One thing to know: on the laptop this was tested with, `linda say` currently fails to load its reloqC synthesizer (a Linda-side problem, reported with evidence), so until Linda is fixed the Speech Dispatcher fallback, which speaks with the same reloq voice at Linda's rate, is what you will hear.
