@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.1"
+APP_VERSION = "0.81.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -9147,13 +9147,21 @@ class SessionPanel(wx.Panel):
 
     def _focus_is_on_bottom_row(self) -> bool:
         """Whether focus is on one of the bottom-row controls right now."""
+        return self._focus_is_on(self._bottom_row_controls())
+
+    def _focus_is_in_conversation(self) -> bool:
+        """Whether the responses or the subagents list has focus right now."""
+        return self._focus_is_on((self._responses_ctrl(), self.subagents))
+
+    @staticmethod
+    def _focus_is_on(controls: Iterable[wx.Window]) -> bool:
         if wx.GetApp() is None:
             # No window exists yet, so focus cannot be on one of its controls.
             return False
         focused = wx.Window.FindFocus()
         if focused is None:
             return False
-        for control in self._bottom_row_controls():
+        for control in controls:
             node: Optional[wx.Window] = focused
             while node is not None:
                 if node is control:
@@ -12982,10 +12990,14 @@ class SessionPanel(wx.Panel):
             extra["auto_context_tokens"] = SessionPanel._known_context(self)[0] or None
         self._launch_turn(send_text, selected_backend, extra)
         # The turn is running and the prompt is where the next message is
-        # typed, so focus goes back there however the send was started --
-        # from the Send button, say, whose disablement would otherwise hand
-        # focus on to whatever follows it in the row (issue #25).
-        if not retry_turn:
+        # typed, so focus goes back there after a send from the Send button,
+        # whose disablement would otherwise hand focus on to whatever follows
+        # it in the row (issue #25). A message that goes out by itself, such as
+        # a queued one, moves nobody, and neither does any send while the
+        # conversation is being read.
+        if not retry_turn and (
+            self._focus_is_on_bottom_row() or (manual and not self._focus_is_in_conversation())
+        ):
             self.focus_prompt()
 
     def _codex_conversation_account(self) -> object:
@@ -18914,6 +18926,10 @@ class MainFrame(wx.Frame):
         # Slash or back from the permission picker included; 0.68.0 trusted
         # only routed Tabs and threw a mid-run Tab to Stop back to the prompt.
         self._tab_pressed_at = time.monotonic()
+        if self._activation_focus_timer is not None:
+            # They have moved on: the settle must not pull them back.
+            self._activation_focus_timer.Stop()
+            self._activation_focus_timer = None
         if self._route_agent_tab(wx.Window.FindFocus(), event.ShiftDown()):
             return
         event.Skip()
@@ -19131,24 +19147,44 @@ class MainFrame(wx.Frame):
         if focused is None or focused is self or focused.GetTopLevelParent() is not self:
             return
         mover = _focus_mover() if SETTINGS.debug_focus else ""
-        allowed = time.monotonic() - self._tab_pressed_at < _TAB_FOCUS_SECONDS
+        page = self.notebook.GetCurrentPage()
+        allowed = time.monotonic() - self._tab_pressed_at < _TAB_FOCUS_SECONDS or (
+            # Alt+E, the picker's own letter, is a move somebody made too.
+            isinstance(page, SessionPanel)
+            and self._focus_is_within(focused, page.mode_picker)
+            and wx.GetKeyState(wx.WXK_ALT)
+        )
         if self._focus_slid_during_run(focused) and not allowed and not _mouse_button_down():
             # A turn is running and focus arrived on a bottom-row control
             # with no Tab and no click behind it: the slide István's log
             # caught (prompt, Attach, Slash, Send, Permission mode, one step
-            # a second, no keys pressed). The prompt is where the next
-            # message is typed, so it goes back there, and the slide is
-            # never remembered as the place to restore to (issue #25).
-            _log_focus(
-                f"focus slid to {_focus_label(focused)} {mover} during a run; back to the prompt"
-            )
-            page = self.notebook.GetCurrentPage()
+            # a second, no keys pressed). Somebody reading the conversation
+            # goes back to it; otherwise the prompt is where the next message
+            # is typed. The slide is never remembered as the place to restore
+            # to (issue #25).
             if isinstance(page, SessionPanel):
-                page.focus_prompt()
+                back = self._place_being_read()
+                _log_focus(
+                    f"focus slid to {_focus_label(focused)} {mover} during a run; "
+                    f"back to {_focus_label(back or page.prompt)}"
+                )
+                if back is not None:
+                    back.SetFocus()
+                else:
+                    page.focus_prompt()
             return
         if focused is not self._last_focused_child:
             _log_focus(f"focused {_focus_label(focused)} {mover} (remembered)")
         self._last_focused_child = focused
+
+    def _place_being_read(self) -> Optional[wx.Window]:
+        """The conversation or subagents list, if focus was last there."""
+        page = self.notebook.GetCurrentPage()
+        last = self._last_focused_child
+        if last is None or not isinstance(page, SessionPanel):
+            return None
+        reading = last is page._responses_ctrl() or last is page.subagents
+        return last if reading and _activation_target_usable(last) else None
 
     def _focus_slid_during_run(self, focused: wx.Window) -> bool:
         """Whether a focus landing is a slide rather than a destination.
@@ -19247,7 +19283,9 @@ class MainFrame(wx.Frame):
                 f"remembered {_focus_label(self._focus_before_deactivate)}"
             )
             return
-        target = self._focus_before_deactivate
+        # An activation with no deactivation before it has nothing remembered,
+        # and must not take a reader to the prompt.
+        target = self._focus_before_deactivate or self._place_being_read()
         self._focus_before_deactivate = None
         _log_focus(f"activate: restoring {_focus_label(target)}")
         self._schedule_activation_restore(target, _ACTIVATION_FOCUS_SETTLE_ATTEMPTS)

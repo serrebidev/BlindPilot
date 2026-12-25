@@ -1,3 +1,11 @@
+# BlindPilot 0.81.2
+
+**You stay in the conversation while you wait for a reply.** If you had queued a message or steered the task, BlindPilot sent it when the reply before it finished, and moved you from the conversation to the prompt. Now only a message you send yourself takes you to the prompt. This applies to muse.ai and every other agent.
+
+**Picking an option keeps you in the conversation.** When you press Enter on an option in a muse.ai question, you stay on it, ready to read the reply.
+
+**Other fixes for focus.** If something other than you moves focus out of the conversation while a task runs, BlindPilot takes you back to the conversation, not to the prompt. A Tab pressed right after you switch back to BlindPilot is no longer undone. Alt+E reaches Permission mode while a task runs; before, you were sent straight back to the prompt.
+
 # BlindPilot 0.81.1
 
 **Questions from muse.ai are no longer read as one long line.** When you reopened a muse.ai chat, a question and all its options were a single row. Now each option has its own row, in older questions too.

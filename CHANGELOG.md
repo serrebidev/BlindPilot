@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.2 - 2026-12-24
+
+Every send ended by focusing the prompt, also one BlindPilot made itself: a queued or steered message, one passed from another tab, an answer. That took people out of the conversation while they were reading. Focus now moves only for the person's own send, and never while the conversation or the subagents list has it. The guard against focus sliding during a run returns a reader to the conversation, and lets Alt+E through to Permission mode. An activation with nothing remembered keeps a reader in place, and Tab ends the settling after an activation.
+
 ## v0.81.1 - 2026-12-24
 
 A reopened muse.ai chat showed a question and its options as one row, because their lines had only single line breaks between them and Markdown joins those into one paragraph. They are separate paragraphs now. A question still waiting for an answer comes back as the same rows a live turn makes, so Enter on an option sends it.

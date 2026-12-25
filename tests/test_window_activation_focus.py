@@ -607,6 +607,144 @@ def test_sending_returns_focus_to_the_prompt(monkeypatch, tmp_path):
             frame.Destroy()
 
 
+@pytest.mark.parametrize("text_view", [False, True])
+@pytest.mark.parametrize("how", ["queued", "delivered", "option"])
+def test_a_send_never_takes_a_reader_out_of_the_responses(monkeypatch, tmp_path, how, text_view):
+    """Reading while muse.ai works: the queued message going out moves nobody."""
+    with _running_app() as app:
+        taken: list[str] = []
+        monkeypatch.setattr(blindpilot_app.SETTINGS, "text_view", text_view)
+        monkeypatch.setattr(blindpilot_app.SETTINGS, "notify_in_background", False)
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            page._backend = page._session_backend = blindpilot_app.BACKEND_MUSEAI
+            page._museai_main_required = False
+            monkeypatch.setattr(page, "_watch_museai_later", lambda *_args: None)
+            started = []
+
+            def create(*_args, **_kwargs):
+                started.append(_StubWorker())
+                return started[-1]
+
+            monkeypatch.setattr(blindpilot_app.backend_workers, "create_worker", create)
+            responses = page._responses_ctrl()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: responses))
+            if how == "queued":
+                page.prompt.SetValue("and one more thing")
+                page._queue_message()
+                page._on_worker_finished()
+            elif how == "delivered":
+                page._worker = None
+                assert page.deliver("from another tab")
+            else:
+                page._worker = None
+                page._pending_decision = "d1"
+                page._pick_option(
+                    blindpilot_app.Row("option", "Option: Yes", "Yes", 1, decision_id="d1")
+                )
+
+            assert len(started) == 1
+            assert taken == []
+        finally:
+            frame.Destroy()
+
+
+def test_a_queued_message_going_out_leaves_focus_on_the_tab_strip(monkeypatch, tmp_path):
+    """Only the person's own send moves focus to the prompt."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            page._worker = None
+            monkeypatch.setattr(
+                blindpilot_app.backend_workers, "create_worker", lambda *_a, **_k: _StubWorker()
+            )
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: frame.tab_switcher))
+            assert page.deliver("hello")
+
+            assert taken == []
+        finally:
+            frame.Destroy()
+
+
+def test_a_slide_out_of_the_responses_goes_back_to_them(monkeypatch, tmp_path):
+    """The guard returns a reader to the list, not to the prompt."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            responses = page._responses_ctrl()
+            responses.IsShownOnScreen = lambda: True
+            responses.SetFocus = lambda: taken.append("responses")
+            _slide(page, responses)
+            _slide(page, page.add_btn)
+
+            assert taken == ["responses"]
+            assert frame._last_focused_child is responses
+        finally:
+            frame.Destroy()
+
+
+def test_an_activation_with_nothing_remembered_keeps_the_reader_in_place(monkeypatch, tmp_path):
+    """Two activations in a row: the second one used to go to the prompt."""
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            responses = page._responses_ctrl()
+            responses.IsShownOnScreen = lambda: True
+            responses.SetFocus = lambda: taken.append("responses")
+            _slide(page, responses)
+            frame._focus_before_deactivate = None
+            frame._on_window_activate(_activate(frame, True))
+            app.ProcessPendingEvents()
+
+            assert taken == ["responses"]
+        finally:
+            frame.Destroy()
+
+
+def test_alt_e_reaches_permission_mode_during_a_run(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            _show_page(page)
+            monkeypatch.setattr(wx, "GetKeyState", lambda key: key == wx.WXK_ALT)
+            _slide(page, page.mode_picker)
+
+            assert taken == []
+            assert frame._last_focused_child is page.mode_picker
+        finally:
+            frame.Destroy()
+
+
+def test_a_tab_while_focus_settles_is_not_undone(monkeypatch, tmp_path):
+    with _running_app() as app:
+        taken: list[str] = []
+        frame, page = _run_setup(monkeypatch, tmp_path, taken)
+        try:
+            app.ProcessPendingEvents()
+            frame._schedule_activation_restore(page.prompt, 7)
+            assert frame._activation_focus_timer is not None
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(wx.WXK_TAB)
+            frame.GetEventHandler().ProcessEvent(event)
+
+            assert frame._activation_focus_timer is None
+        finally:
+            frame.Destroy()
+
+
 def test_ctrl_enter_on_attach_sends_instead_of_opening_it(monkeypatch, tmp_path):
     """Ctrl+Enter is the send key, even when focus has slid onto Attach."""
     with _running_app() as app:

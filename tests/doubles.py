@@ -194,6 +194,7 @@ def panel_stub(base=None, **overrides):
     # here, where there is no window for focus to land on (issue #25).
     panel.focus_prompt = lambda: None
     panel._focus_is_on_bottom_row = lambda: False
+    panel._focus_is_in_conversation = lambda: False
     panel._row_count = lambda: len(panel._displayed)
     panel._selected_row = lambda: app.SessionPanel._selected_row(panel)
     panel._select_row = lambda index: app.SessionPanel._select_row(panel, index)
