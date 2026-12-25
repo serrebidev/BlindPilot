@@ -202,6 +202,8 @@ class FreebuffWorker(_TurnWorker):
         # message rather than feeding it to a composer that would lose it.
         disconnected_since: Optional[float] = None
         boot_hold_started: Optional[float] = None
+        # Sent without the log saying the boot finished, so not known to be taken.
+        sent_unconfirmed = False
         agent_states: dict[str, str] = {}
         # How much of each agent's log has been handed to the window.
         agent_logged: dict[str, int] = {}
@@ -426,19 +428,20 @@ class FreebuffWorker(_TurnWorker):
                             "notice",
                             "FreeBuff is still starting; holding the message until it is ready",
                         )
-                    elif (
-                        ab.time.monotonic() - boot_hold_started
-                        >= ab._FREEBUFF_STARTUP_SILENCE_SECONDS
-                    ):
-                        self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
-                        return
-                    continue
+                    if ab.time.monotonic() - boot_hold_started < ab._FREEBUFF_BOOT_HOLD_SECONDS:
+                        continue
+                    sent_unconfirmed = True
                 if chat_path is None:
                     discovered = self._adopt_new_chat(before)
                     if discovered:
                         self._session_id = discovered
                         chat_path = ab._freebuff_chat_path(self._cwd, discovered)
                         log_offset = 0
+                if sent_unconfirmed and chat_path is not None:
+                    # The boot's own "session over" is still unanswered in this
+                    # log, and must not be read as a drop during the turn.
+                    log_offset = len(ab._freebuff_log_tail(chat_path).encode())
+                self._tell_swapped_model(last_visible)
                 if not self._submit_text(self._prompt):
                     self._fail("Could not send the prompt to FreeBuff")
                     return
@@ -553,6 +556,15 @@ class FreebuffWorker(_TurnWorker):
                     elif now - completion_seen_at >= 0.2:
                         break
 
+            if (
+                sent_unconfirmed
+                and not saw_busy
+                and not structured_answer
+                and now - (turn_started_at or now) >= ab._FREEBUFF_STARTUP_SILENCE_SECONDS
+            ):
+                self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                return
+
             if sent and now >= next_heartbeat:
                 elapsed = max(1, int(now - (turn_started_at or now)))
                 self._on_activity("notice", f"FreeBuff is still working; {elapsed} seconds elapsed")
@@ -585,6 +597,8 @@ class FreebuffWorker(_TurnWorker):
             return
 
         self._accepting_input.clear()
+        # The status line can name the model only once the session is joined.
+        self._tell_swapped_model(last_visible)
         # The turn ends holding the last sentence, which never became "finished
         # text" while the answer was still growing. Nothing arrives after this,
         # so release the rest of the frame whole.
@@ -649,6 +663,27 @@ class FreebuffWorker(_TurnWorker):
             return None
         chat = ab._freebuff_new_chat_path(before, self._cwd, getattr(self._pty, "pid", 0))
         return chat.name if chat is not None else None
+
+    def _tell_swapped_model(self, visible: str) -> None:
+        """Say so when FreeBuff runs a model from another family than the chosen one.
+
+        0.2.39 swaps without showing its picker. shortcut: only the family is
+        compared, because the status line paints a display name whose version
+        differs from the id; compare whole names if FreeBuff ever shows the id.
+        """
+        shown = ab._FREEBUFF_STATUS_MODEL_RE.search(visible)
+        family = ab.re.match(r"[a-z]+", self._model.rsplit("/", 1)[-1].casefold())
+        if not shown or not family or family.group() in ab._freebuff_display_key(shown.group(1)):
+            return
+        told = (self._model, shown.group(1))
+        if ab._freebuff_model_told == told:
+            return
+        ab._freebuff_model_told = told
+        self._on_activity(
+            "notice",
+            f"FreeBuff is using {shown.group(1)}, not {self._model}. "
+            "It keeps one model for a whole session, and drops models between releases.",
+        )
 
     def _press(self, key: str, times: int = 1) -> None:
         """Send one of the box's keys, giving OpenTUI time to repaint."""
@@ -844,6 +879,13 @@ class FreebuffWorker(_TurnWorker):
     def _freebuff_sections(self, visible: str) -> tuple[str, str]:
         """Extract reasoning and answer text from FreeBuff's rendered screen."""
         raw_lines = ab._strip_terminal_noise(visible).splitlines()
+        # 0.2.39 draws a status line under the composer, the last box on the
+        # screen. Nothing from that box down is the answer.
+        bottom = max(
+            (i for i, raw in enumerate(raw_lines) if raw.strip().startswith("╰")), default=-1
+        )
+        if bottom >= 0 and ab._FREEBUFF_STATUS_MODEL_RE.search("\n".join(raw_lines[bottom:])):
+            raw_lines = raw_lines[:bottom]
         # This turn's output is whatever follows the echo of this turn's prompt.
         # A resumed conversation paints the turn before it above that, reasoning
         # and all, and none of that is an answer to what was just asked.

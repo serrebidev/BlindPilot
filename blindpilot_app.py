@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.2"
+APP_VERSION = "0.81.3"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -19679,6 +19679,10 @@ class MainFrame(wx.Frame):
             _load_config().get("install_updates_automatically")
         )
 
+    def startup_update_delay(self) -> int:
+        """Milliseconds. An update that installs itself goes before anything is begun."""
+        return 1 if self.automatic_install_enabled() else 5000
+
     def _set_automatic_install(self, enabled: bool) -> None:
         """The update dialog's checkbox. Installing by itself needs the startup check."""
         cfg = _load_config()
@@ -19823,26 +19827,21 @@ class MainFrame(wx.Frame):
     def _in_use(self) -> bool:
         """Whether closing now would take something away from the person.
 
-        Nobody is asked before an automatic update, so this is stricter than
-        _confirm_update_install: an open conversation counts too, because its
-        tab does not come back.
+        An open conversation does not count: it is saved, and muse.ai opens one
+        at every start, so waiting for it meant never updating.
         """
         if museai_call.in_call(self) or any(
             isinstance(window, wx.Dialog) and window.IsShown() for window in wx.GetTopLevelWindows()
         ):
             return True
         if any(
-            p._worker is not None or p._session_id or p.prompt.GetValue().strip()
-            for p in self._session_panels()
+            p._worker is not None or p.prompt.GetValue().strip() for p in self._session_panels()
         ):
             return True
         book = getattr(self, "chat_book", None)
         chats = [] if book is None else [book.GetPage(i) for i in range(book.GetPageCount())]
         return any(
-            chat.generating
-            or chat.current_conversation_id is not None
-            or chat.message_input.GetValue().strip()
-            for chat in cast(Any, chats)
+            chat.generating or chat.message_input.GetValue().strip() for chat in cast(Any, chats)
         )
 
     def _install_when_free(
@@ -19856,10 +19855,10 @@ class MainFrame(wx.Frame):
         if self._in_use():
             if not waiting:
                 self._say_update(
-                    f"BlindPilot {release.version} is downloaded. It installs once no "
-                    "conversation is open, or the next time BlindPilot starts."
+                    f"BlindPilot {release.version} is downloaded. It installs as soon as "
+                    "the running task, unsent message, call or open window is finished."
                 )
-            wx.CallLater(15000, self._install_when_free, release, archive, True)
+            wx.CallLater(1000, self._install_when_free, release, archive, True)
             return
         cfg = _load_config()
         cfg["automatic_update_tried"] = release.version
@@ -23739,7 +23738,7 @@ def main() -> int:
             # and an update nobody hears about sounds like one that never reopened.
             wx.CallLater(1200, announce, f"BlindPilot {APP_VERSION} is installed and open.")
         if frame.automatic_update_check_enabled():
-            wx.CallLater(5000, frame.check_for_updates_silently)
+            wx.CallLater(frame.startup_update_delay(), frame.check_for_updates_silently)
         # Abandoned downloads are tens of megabytes each.
         wx.CallLater(8000, sweep_temporary_files)
     app.MainLoop()

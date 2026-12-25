@@ -126,6 +126,28 @@ def test_a_boot_that_reached_the_fingerprint_is_ready(tmp_path):
     assert agent_backends._freebuff_boot_ready(".", {}, tmp_path, 0)
 
 
+LEGACY_BOOT = [
+    "Enhanced CLI fingerprinting failed, using legacy fallback",
+    "Legacy fingerprint generated successfully as fallback",
+    "[chat-runtime] Freebuff session over; holding queued messages until rejoin",
+]
+
+
+def test_a_boot_on_the_fallback_fingerprint_is_ready(tmp_path):
+    """Measured on 0.2.39 with the machine ID unreadable, in this order.
+
+    The fallback is quick, so the boot's own "session over" lands after it.
+    Neither line may hold the message, and that one is not a drop.
+    """
+    log = tmp_path / "log.jsonl"
+    log.write_text("".join(json.dumps({"msg": m}) + "\n" for m in LEGACY_BOOT), encoding="utf-8")
+    assert agent_backends._freebuff_boot_ready(".", {}, tmp_path, 0)
+    assert _freebuff_run_status(tmp_path) == ""
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(REJOIN_LOG)
+    assert _freebuff_run_status(tmp_path) == "disconnected"
+
+
 def test_a_launch_with_no_chat_yet_is_not_ready(monkeypatch):
     """The chat is created when the terminal starts; none yet means booting.
 
@@ -277,7 +299,7 @@ def test_a_terminal_that_dies_over_a_dropped_session_says_so(monkeypatch, tmp_pa
     worker._do_run()
 
     assert turn.failures, turn.completed
-    assert "Quit and reopen FreeBuff" in turn.failures[0], turn.failures
+    assert turn.failures[0] == agent_backends._FREEBUFF_REJOIN_MESSAGE, turn.failures
 
 
 def test_an_ordinary_death_still_reports_its_own_words(monkeypatch):
@@ -329,7 +351,7 @@ def test_a_silent_welcome_screen_over_a_dropped_session_does_not_wait(monkeypatc
     worker._do_run()
 
     assert turn.failures, turn.completed
-    assert "Quit and reopen FreeBuff" in turn.failures[0], turn.failures
+    assert turn.failures[0] == agent_backends._FREEBUFF_REJOIN_MESSAGE, turn.failures
 
 
 def test_a_welcome_turn_still_reaches_its_answer(monkeypatch):
@@ -485,7 +507,7 @@ def test_a_dropped_session_logged_mid_turn_gets_patience_then_ends_the_turn(monk
     worker._do_run()
 
     assert turn.failures, turn.completed
-    assert "Quit and reopen FreeBuff" in turn.failures[0], turn.failures
+    assert turn.failures[0] == agent_backends._FREEBUFF_REJOIN_MESSAGE, turn.failures
 
 
 def test_the_run_status_reader_still_recognises_an_ordinary_turn(tmp_path):
@@ -579,23 +601,75 @@ def test_the_message_is_held_until_the_boot_reconnects(monkeypatch):
     assert any("holding the message" in text for _kind, text in turn.activity), turn.activity
 
 
-def test_a_boot_that_never_reconnects_ends_the_hold(monkeypatch):
-    """A hold with no recovery in sight must not become the old silent hour:
-    it says the rejoin words after the startup-silence budget."""
+def test_a_boot_the_log_never_finishes_is_sent_anyway(monkeypatch):
+    """The composer is up, so an unknown log wording must not lose the message."""
     turn = _Turn()
     worker = _worker(turn)
     _stub_cli(monkeypatch)
     state = _hold_turn_state()
     _stub_boot_ready(monkeypatch, lambda: False)
     monkeypatch.setattr(FreebuffWorker, "_spawn_pty", staticmethod(_hold_spawn(worker, state)))
-    monkeypatch.setattr(agent_backends, "_FREEBUFF_STARTUP_SILENCE_SECONDS", 0.1)
+    monkeypatch.setattr(agent_backends, "_FREEBUFF_BOOT_HOLD_SECONDS", 0.1)
     monkeypatch.setattr(agent_backends, "_FREEBUFF_TURN_SECONDS", 60)
 
     worker._do_run()
 
-    assert turn.failures, turn.completed
-    assert "Quit and reopen FreeBuff" in turn.failures[0], turn.failures
+    assert turn.completed == ["Here is the answer."], turn.failures
     assert any("holding the message" in text for _kind, text in turn.activity), turn.activity
+
+
+def test_a_message_sent_anyway_and_never_picked_up_says_so(monkeypatch):
+    turn = _Turn()
+    worker = _worker(turn)
+    _stub_cli(monkeypatch)
+    _stub_boot_ready(monkeypatch, lambda: False)
+    worker._write = lambda _text: True
+    monkeypatch.setattr(
+        FreebuffWorker,
+        "_spawn_pty",
+        staticmethod(lambda _args: lambda wait: _frame(READY) if wait else ""),
+    )
+    monkeypatch.setattr(agent_backends, "_FREEBUFF_BOOT_HOLD_SECONDS", 0.05)
+    monkeypatch.setattr(agent_backends, "_FREEBUFF_STARTUP_SILENCE_SECONDS", 0.2)
+    monkeypatch.setattr(agent_backends, "_FREEBUFF_TURN_SECONDS", 20)
+
+    worker._do_run()
+
+    assert turn.failures == [agent_backends._FREEBUFF_REJOIN_MESSAGE], turn.completed
+
+
+# 0.2.39, mid-turn: the composer's placeholder changes while a task runs, and a
+# status line sits under it.
+V239_WORKING = """
+  do the work
+
+  Here is the answer.
+
+ thinking...  2s                                          ■ Esc
+╭──────────────────────────────────────────────────────────────╮
+│  ▍Add to the current task (/ for commands)                   │
+╰──────────────────────────────────────────────────────────────╯
+ DeepSeek V4.1 Flash Fast • Balanced · ~\\project · /model to change · Chat: New chat
+ ← for history · ? for help
+""".strip("\n")
+
+
+def test_the_status_line_under_the_composer_is_not_the_answer():
+    assert _worker(_Turn())._freebuff_sections(V239_WORKING) == ("", "Here is the answer.")
+
+
+def test_a_model_freebuff_swapped_is_said_once(monkeypatch):
+    monkeypatch.setattr(agent_backends, "_freebuff_model_told", ("", ""))
+    turn = _Turn()
+    for model in ("deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "z-ai/glm-5.3-flash"):
+        _worker(turn, model)._tell_swapped_model(V239_WORKING)
+    assert turn.activity == [
+        (
+            "notice",
+            "FreeBuff is using DeepSeek V4.1 Flash Fast, not z-ai/glm-5.3-flash. "
+            "It keeps one model for a whole session, and drops models between releases.",
+        )
+    ]
 
 
 def test_a_normal_boot_does_not_hold_the_message(monkeypatch):

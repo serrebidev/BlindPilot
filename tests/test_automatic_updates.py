@@ -151,13 +151,13 @@ def test_the_same_version_is_never_tried_twice(world):
     assert "Open Help, Check for Updates" in world.frame.said[-1]
 
 
-def test_an_open_conversation_is_waited_for_and_said_once(world):
+def test_a_running_task_is_waited_for_and_said_once(world):
     world.frame.busy = True
     app.MainFrame._on_update_checked(world.frame, _release())
     callback, *args = world.later.pop()
     callback(*args)
     assert not world.installed
-    assert sum("installs once" in text for text in world.frame.said) == 1
+    assert sum("installs as soon as" in text for text in world.frame.said) == 1
 
     world.frame.busy = False
     callback, *args = world.later.pop()
@@ -194,7 +194,7 @@ def _panel(worker=None, session="", text=""):
     [
         (_panel(), False),
         (_panel(worker=object()), True),
-        (_panel(session="abc"), True),
+        (_panel(session="abc"), False),
         (_panel(text="half a thought"), True),
     ],
 )
@@ -202,6 +202,12 @@ def test_what_counts_as_in_use(monkeypatch, panel, busy):
     monkeypatch.setattr(app.wx, "GetTopLevelWindows", list)
     frame = SimpleNamespace(_session_panels=lambda: [panel])
     assert app.MainFrame._in_use(frame) is busy
+
+
+@pytest.mark.parametrize(("ticked", "delay"), [(True, 1), (False, 5000)])
+def test_with_the_box_ticked_the_startup_check_does_not_wait(world, ticked, delay):
+    world.config["install_updates_automatically"] = ticked
+    assert app.MainFrame.startup_update_delay(world.frame) == delay
 
 
 def test_ticking_the_box_also_turns_the_startup_check_on(world):

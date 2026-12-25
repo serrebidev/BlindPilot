@@ -1,3 +1,13 @@
+# BlindPilot 0.81.3
+
+**FreeBuff works on computers where it never got past starting.** BlindPilot said FreeBuff was still starting, then that it had dropped its session, although FreeBuff was ready. BlindPilot did not recognise how FreeBuff starts on some computers. Now your message is sent.
+
+**FreeBuff's status line is no longer read as part of the answer.**
+
+**BlindPilot tells you when FreeBuff uses a different model.** FreeBuff can replace the model you chose, for example when it no longer offers it. You now hear which model it used.
+
+**Automatic updates install when BlindPilot starts.** If you chose to install updates automatically, BlindPilot checks as soon as it opens and installs the update once it is downloaded. An open conversation no longer delays it, and you can reopen it from Recent Conversations. A running task, an unsent message, a call or an open window still delays it until you finish.
+
 # BlindPilot 0.81.2
 
 **You stay in the conversation while you wait for a reply.** If you had queued a message or steered the task, BlindPilot sent it when the reply before it finished, and moved you from the conversation to the prompt. Now only a message you send yourself takes you to the prompt. This applies to muse.ai and every other agent.

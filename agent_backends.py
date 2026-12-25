@@ -4806,7 +4806,21 @@ def _freebuff_resume_chat_path(cwd: str, session_id: str) -> Optional[Path]:
 
 
 _FREEBUFF_INTERRUPTED = "[response interrupted]"
-_FREEBUFF_BOOT_FINGERPRINT = "Enhanced CLI fingerprint generated successfully"
+# The second is written instead of the first on a computer whose machine ID or
+# hardware FreeBuff cannot read. It starts just as well.
+_FREEBUFF_BOOT_FINGERPRINTS = (
+    "Enhanced CLI fingerprint generated successfully",
+    "Legacy fingerprint generated successfully as fallback",
+)
+
+# The model in the status line under the composer:
+# " DeepSeek V4.1 Flash Fast • Balanced · ~\\project · /model to change · Chat: New chat"
+_FREEBUFF_STATUS_MODEL_RE = re.compile(
+    r"(?m)^\s*([^·•\n]+?)(?:\s+•[^·\n]*)?\s+·.*/model\s+to\s+change"
+)
+
+# The (chosen, used) pair last announced, so a swap is not repeated every turn.
+_freebuff_model_told = ("", "")
 
 # What FreeBuff's start screen says while it is waiting for a model to be
 # chosen. The wording has moved between releases - the card was once labelled
@@ -4969,6 +4983,11 @@ _FREEBUFF_TURN_SECONDS = 60 * 60
 # downloads a 125MB FreeBuff and then unpacks it, and only the download half
 # draws a progress bar.
 _FREEBUFF_STARTUP_SILENCE_SECONDS = 120.0
+
+# How long a painted composer is held for the boot's last log line. That line
+# is wording FreeBuff changes, and a composer that has been up this long takes
+# input whatever the log says: 0.2.39 took it in the frame it was painted.
+_FREEBUFF_BOOT_HOLD_SECONDS = 5.0
 
 # How long a mid-turn drop is listened to before it is called. A session can
 # rejoin on its own — the reconnection lands within a second when it does —
@@ -5283,16 +5302,24 @@ def _freebuff_log_pending_drop(tail: str) -> bool:
     The lines are walked in order: "session over" opens a pending drop and a
     later "Reconnection detected" or "Start agent" closes it. What is left
     pending at the end is the session's state right now.
+
+    Every boot logs one "session over" of its own. The fallback fingerprint is
+    quick enough to be written before it, so the first one after a fingerprint
+    is still the boot, not a drop.
     """
     pending = False
+    drops = 0
+    fingerprinted = False
     for line in _freebuff_log_messages(tail):
         if line.startswith("[chat-runtime] Freebuff session over;"):
-            pending = True
+            drops += 1
+            pending = drops > 1 or not fingerprinted
         elif (
             line.startswith(("Reconnection detected", "Start agent "))
-            or line == _FREEBUFF_BOOT_FINGERPRINT
+            or line in _FREEBUFF_BOOT_FINGERPRINTS
         ):
             pending = False
+            fingerprinted |= line in _FREEBUFF_BOOT_FINGERPRINTS
     return pending
 
 
@@ -5310,8 +5337,8 @@ def _freebuff_log_tail(chat: Path, offset: int = 0) -> str:
 # accepted and then never answered, on a session that logged "session over"
 # and never reconnected.
 _FREEBUFF_REJOIN_MESSAGE = (
-    "FreeBuff dropped its session and is holding the message until it rejoins, "
-    "but nothing is answering. Quit and reopen FreeBuff, then send the message again."
+    "FreeBuff lost its session and did not answer. Send the message again. If it keeps "
+    "happening, run freebuff in a terminal to see what it says."
 )
 
 
@@ -5330,7 +5357,7 @@ def _freebuff_log_boot_finished(tail: str) -> bool:
     messages = _freebuff_log_messages(tail)
     if _freebuff_log_pending_drop(tail):
         return False
-    if _FREEBUFF_BOOT_FINGERPRINT in messages:
+    if any(message in _FREEBUFF_BOOT_FINGERPRINTS for message in messages):
         return True
     return any(
         message.startswith(("Reconnection detected", "Start agent ")) for message in messages

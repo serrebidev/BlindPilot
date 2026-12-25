@@ -3,6 +3,27 @@
 
 # Audit: the FreeBuff backend
 
+## Live recheck on FreeBuff 0.2.39, 2026-12-25
+
+A user heard "FreeBuff is still starting", then a dropped-session error, on every
+message. Reproduced through the real worker by making the machine ID unreadable.
+
+1. **The fallback boot was never recognised.** FreeBuff then logs "Legacy
+   fingerprint generated successfully as fallback", and its own "session over"
+   after it. BlindPilot waited 120 seconds for the other wording and gave up on
+   a FreeBuff that was ready. Both wordings count now, and the boot's own
+   "session over" is not a drop in either order.
+2. **Unknown wording lost the message.** A composer that has been up for five
+   seconds is sent to whatever the log says. 0.2.39 took a paste in the frame it
+   painted the composer, 6 of 6 times. If nothing picks the message up in 120
+   seconds, the turn says so.
+3. **The status line under the composer was read out as the answer.**
+4. **A swapped model was silent.** 0.2.39 no longer offers GLM 5.3 Flash and
+   keeps one model for a whole session hour, with no picker. BlindPilot now says
+   which model is in use when it is from another family than the chosen one.
+
+Not checked: macOS and Linux live, or the reporting user's own computer.
+
 ## Live recheck for 0.43.7, 2026-10-12
 
 Installed FreeBuff 0.2.27 was checked through the real worker on Windows,

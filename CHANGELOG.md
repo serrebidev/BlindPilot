@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.3 - 2026-12-25
+
+FreeBuff could not be used on some computers. BlindPilot held each message until FreeBuff's log had one exact line, and FreeBuff writes a different one when it cannot read the computer's ID. The message waited two minutes and then failed as a dropped session. Both lines count now, and a start the log never finishes is sent after five seconds. FreeBuff's status line is no longer read as part of an answer, and a model FreeBuff swaps for another is named.
+
+With automatic installation on, the update check runs as soon as BlindPilot starts. An open conversation no longer holds the installation back; a running task, unsent text, a call or an open window still does.
+
 ## v0.81.2 - 2026-12-24
 
 Every send ended by focusing the prompt, also one BlindPilot made itself: a queued or steered message, one passed from another tab, an answer. That took people out of the conversation while they were reading. Focus now moves only for the person's own send, and never while the conversation or the subagents list has it. The guard against focus sliding during a run returns a reader to the conversation, and lets Alt+E through to Permission mode. An activation with nothing remembered keeps a reader in place, and Tab ends the settling after an activation.
