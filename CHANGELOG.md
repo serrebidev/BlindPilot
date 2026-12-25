@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.1 - 2026-12-24
+
+A reopened muse.ai chat showed a question and its options as one row, because their lines had only single line breaks between them and Markdown joins those into one paragraph. They are separate paragraphs now. A question still waiting for an answer comes back as the same rows a live turn makes, so Enter on an option sends it.
+
 ## v0.81.0 - 2026-12-24
 
 Menus, Recent Conversations and the main window were audited for clutter in both modes. The menus are grouped by task and change with the mode and the agent. Recent Conversations opens on the list, then Search, and its actions are one menu; when the list fills under focus, the first row is spoken with the count, because filling it says nothing by itself. Agent and Chat share one Tab order and one F6 cycle, and Attach and Slash became Add to Prompt.

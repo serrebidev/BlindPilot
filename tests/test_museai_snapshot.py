@@ -13,6 +13,8 @@ fields the snapshot does not read.
 import pytest
 
 import museai_backend
+import session_history
+from test_menus_fit_what_you_are_doing import window  # noqa: F401
 
 
 def _event(name, seq, **payload):
@@ -57,7 +59,7 @@ def _snapshot(monkeypatch, events):
         return {"chat_events": events}
 
     monkeypatch.setattr(museai_backend, "_cli_json", fake_cli_json)
-    turns, sequence, _asked = museai_backend.museai_chat_snapshot("chat-1", 40)
+    turns, sequence, _asked, _waiting = museai_backend.museai_chat_snapshot("chat-1", 40)
     assert calls and calls[0][-1] == "--raw"
     return turns, sequence
 
@@ -274,3 +276,49 @@ def test_snapshot_leaves_out_a_web_search_status_line(monkeypatch):
     ]
     turns, _sequence = _snapshot(monkeypatch, events)
     assert turns == [("What is the phone number for the source", "The number is 1-866-515-5855.")]
+
+
+OPTIONS = [
+    "Option: Push blind-designer's Dependabot config to GitHub now and check why the sync lagged",
+    "Option: Leave blind-designer's Dependabot config to the Forgejo mirror",
+]
+
+
+def _reopened(window, monkeypatch, events):  # noqa: F811
+    monkeypatch.setattr(museai_backend, "_cli_json", lambda *_a, **_k: {"chat_events": events})
+    page = window.notebook.GetCurrentPage()
+    monkeypatch.setattr(page, "_watch_museai_later", lambda *_a: None)
+    entry = session_history.HistoryEntry("museai", "chat-1", "Chat", "", 0.0)
+    page.restore_history(entry, session_history._museai_turns(entry))
+    return page
+
+
+def test_a_waiting_question_reopens_as_options_to_press_enter_on(window, monkeypatch):  # noqa: F811
+    page = _reopened(
+        window, monkeypatch, [_event("message.user", 1, content="Sync it"), _decision_event(2)]
+    )
+    assert [row.label for row in page._rows[-2:]] == OPTIONS
+    assert [row.kind for row in page._rows[-3:]] == ["decision", "option", "option"]
+    assert sum("Option:" in row.label for row in page._rows) == 2
+
+    sent = []
+    monkeypatch.setattr(page, "send_now", lambda: sent.append(page.prompt.GetValue()))
+    page._open_row(page._displayed.index(page._rows[-1]))
+    assert sent == [OPTIONS[1].removeprefix("Option: ")]
+
+
+def test_a_settled_question_reopens_with_a_row_for_each_option(window, monkeypatch):  # noqa: F811
+    page = _reopened(
+        window,
+        monkeypatch,
+        [
+            _event("message.user", 1, content="Sync it"),
+            _decision_event(2),
+            _event("message.user", 3, content="Later"),
+            _answer(4, "Understood."),
+        ],
+    )
+    labels = [row.label for row in page._rows]
+    assert set(OPTIONS) <= set(labels)
+    assert "Muse asked you to choose:" in labels and "You answered in your own words." in labels
+    assert not page._pending_decision

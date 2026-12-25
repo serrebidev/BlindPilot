@@ -515,20 +515,21 @@ def museai_decide(approval_id: str, decision: str, reason: str = "") -> None:
     museai_result(_cli_json(museai_decision_args(approval_id, decision, reason)))
 
 
-def _snapshot_decision_text(choice: dict, past: bool = False) -> str:
+def snapshot_decision_text(choice: dict, past: bool = False) -> str:
     """One decision as transcript lines, in the panel's own words: the
     choices spelled out, with the pick marked when the decision has one.
-    `past` means the user wrote something after it instead of picking."""
+    `past` means the user wrote something after it instead of picking.
+    Blank lines between, or Markdown makes one paragraph, one row, of it all."""
     picked = choice.get("selected")
     lines = ["Muse asked you to choose:" if picked or past else "Muse asks you to choose:"]
     for option in choice.get("options") or []:
-        line = f"Option: {option}"
+        line = f"Option: {' '.join(option.split())}"
         if picked == option:
             line += " (answered)"
         lines.append(line)
     if past and not picked:
         lines.append("You answered in your own words.")
-    return "\n".join(lines)
+    return "\n\n".join(lines)
 
 
 def _snapshot_message_text(body: dict, skip: frozenset = frozenset(), past: bool = False) -> str:
@@ -542,7 +543,7 @@ def _snapshot_message_text(body: dict, skip: frozenset = frozenset(), past: bool
 
     text = strip_widget_tokens(str(body.get("content") or body.get("display_text") or "")).strip()
     blocks = [
-        _snapshot_decision_text(choice, past)
+        snapshot_decision_text(choice, past)
         for index, choice in enumerate(message_choices(body))
         if index not in skip
     ]
@@ -551,8 +552,9 @@ def _snapshot_message_text(body: dict, skip: frozenset = frozenset(), past: bool
 
 def museai_chat_snapshot(
     session_id: str, limit: int = 300
-) -> tuple[list[tuple[str, str]], int, int]:
-    """One chat as (what was asked, everything the agent said back) pairs.
+) -> tuple[list[tuple[str, str]], int, int, dict | None]:
+    """One chat as (what was asked, everything the agent said back) pairs, the
+    newest sequence read, the user's newest message, and the waiting decision.
 
     Everything means every message the agent posted after the question --
     status updates included -- joined in order, as the turn showed them.
@@ -592,8 +594,11 @@ def museai_chat_snapshot(
         if not is_finished(body):
             continue
         for index, choice in enumerate(message_choices(body)):
+            # The worker's fallback id, so a later turn finds it in the list.
+            message_id = body.get("message_id") or event.get("message_id") or ""
+            choice["id"] = choice["id"] or f"{message_id}#{index}"
             newest = None if choice.get("selected") else (position, index, choice)
-    moved = _snapshot_decision_text(newest[2]) if newest else ""
+    moved = snapshot_decision_text(newest[2]) if newest else ""
     turns: list[tuple[str, list[str]]] = []
     asked = 0
     for position, event in enumerate(events):
@@ -624,7 +629,7 @@ def museai_chat_snapshot(
     if moved and pairs:
         prompt, said = pairs[-1]
         pairs[-1] = (prompt, "\n\n".join(part for part in [said, moved] if part))
-    return pairs, seen_seq(events), asked
+    return pairs, seen_seq(events), asked, newest[2] if newest and pairs else None
 
 
 def museai_chat_turns(session_id: str, limit: int = 300) -> list[tuple[str, str]]:

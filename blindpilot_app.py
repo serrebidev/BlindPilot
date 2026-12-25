@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.0"
+APP_VERSION = "0.81.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -13675,6 +13675,7 @@ class SessionPanel(wx.Panel):
         self.remote_bridge = str((remote or {}).get("bridge") or "")
         self.remote_url = str((remote or {}).get("url") or "")
         self.decisions = []
+        self._pending_decision = ""
         self._rows = []
         self._displayed = []
         self._search_term = ""
@@ -13694,7 +13695,17 @@ class SessionPanel(wx.Panel):
                         response_number=number,
                     )
                 )
-            self._rows.extend(parse_response(turn.response, number))
+            response = turn.response
+            if turn.decision:
+                from museai_backend import snapshot_decision_text
+
+                response = response.removesuffix(snapshot_decision_text(turn.decision))
+            self._rows.extend(parse_response(response, number))
+            if turn.decision:
+                # Rows to pick from, as in a live turn, instead of its text.
+                self._stream_response = number
+                self._on_decision(json.dumps(turn.decision), refresh=False, speak=False)
+                self._stream_response = None
         self._refresh_list()
         self._on_title(self, entry.title)
         # Picks up the restored session: relabels the backend line, and gives
@@ -14163,7 +14174,7 @@ class SessionPanel(wx.Panel):
             if row.kind == "decision" and widget_id and row.decision_id == widget_id:
                 row.label = row.payload = _DECISION_REPLACED
 
-    def _on_decision(self, text: str, *, refresh: bool = True) -> None:
+    def _on_decision(self, text: str, *, refresh: bool = True, speak: bool = True) -> None:
         """Put a muse.ai decision in the list: a lead row, then one row per
         option, the options being the rows the user picks from. A decision
         that already carries its pick (answered on the phone or the web) is
@@ -14239,11 +14250,12 @@ class SessionPanel(wx.Panel):
             )
         if not picked and not replaced:
             self._pending_decision = widget_id
-            self._say(
-                f"Decision needed. {len(options)} options are at the bottom of the list. "
-                "Press Enter on one to send it.",
-                "notice",
-            )
+            if speak:
+                self._say(
+                    f"Decision needed. {len(options)} options are at the bottom of the list. "
+                    "Press Enter on one to send it.",
+                    "notice",
+                )
         self._move_newest_decision_to_bottom()
         if refresh:
             self._refresh_list()

@@ -1,3 +1,9 @@
+# BlindPilot 0.81.1
+
+**Questions from muse.ai are no longer read as one long line.** When you reopened a muse.ai chat, a question and all its options were a single row. Now each option has its own row, in older questions too.
+
+**You can answer a waiting question after reopening the chat.** Go to the option you want and press Enter to send it. Before, that worked only if BlindPilot was open when the question arrived.
+
 # BlindPilot 0.81.0
 
 **Shorter menus that fit what you are doing.** Related commands now sit together. Conversation has Prompt, Browse, Branch and Rewind, and Send and Export. The tools for Claude Code and Codex are in Utilities and appear only when that agent is in use. In Chat mode, the Model and Projects menus make way for a Chat menu.

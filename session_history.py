@@ -147,6 +147,8 @@ class HistoryTurn:
     response_number: int = 0
     # The user message's own id (Claude), where Put Files Back rewinds to.
     prompt_id: str = ""
+    # muse.ai: the choice still waiting for an answer, which ends `response`.
+    decision: Optional[dict] = None
 
 
 # Every CLI stuffs context of its own into the user side of the transcript —
@@ -1261,11 +1263,14 @@ def _museai_entries(cwd: Optional[str]) -> List[HistoryEntry]:
 def _museai_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     from museai_backend import museai_chat_snapshot
 
-    turns, sequence, asked = museai_chat_snapshot(entry.session_id)
-    return [
+    pairs, sequence, asked, waiting = museai_chat_snapshot(entry.session_id)
+    turns = [
         HistoryTurn(prompt=prompt, response=response, sequence=sequence or None, asked=asked)
-        for prompt, response in turns
+        for prompt, response in pairs
     ]
+    if waiting:
+        turns[-1].decision = waiting
+    return turns
 
 
 # ----- FreeBuff -----
