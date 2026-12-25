@@ -1,3 +1,17 @@
+# BlindPilot 0.80.2
+
+**Ctrl+Tab works everywhere in Chat mode.** From the message box or any other control, it changed the chat, but focus landed on nothing and nothing was said. Now you hear which chat you are in, and you are in its message box.
+
+**Other fixes for moving between tabs.** With one tab open, Ctrl+Tab says so instead of doing nothing. In Agent mode, Shift+F6 no longer gets stuck in the prompt when the conversation is empty; it goes on to the tabs. On a Mac, Control+Tab now moves between tabs.
+
+**An update that fails no longer leaves a broken BlindPilot, if you installed it with Setup.** Setup keeps the old version until the new one is in place, and puts it back if anything goes wrong. If the new version installs but will not start, the old one comes back too. When BlindPilot reopens after a failed update, it tells you why.
+
+**Setup removes the previous version's files.** Each update used to leave old ones behind, which took up space and could be loaded by mistake. Your own files in the BlindPilot folder stay.
+
+**Updates work on Windows computers with an ARM processor.** They were refused before.
+
+**If your account may not change the BlindPilot folder, you are told before BlindPilot closes,** not after.
+
 # BlindPilot 0.80.1
 
 **If BlindPilot closes for an update and never comes back, install this version yourself.** Updates are put in place by the version you already have, so the fixes below start working with the update after this one. Download the file for your computer from this release: run the Setup file on Windows, or unpack the archive over your old copy elsewhere.

@@ -219,3 +219,79 @@ def test_tab_switcher_mirrors_the_session_pages(monkeypatch, tmp_path):
             assert labels(switcher) == labels(book)
         finally:
             frame.Destroy()
+
+
+def test_switching_chats_from_the_message_box_says_the_chat_and_goes_to_it(monkeypatch, tmp_path):
+    """Syncing the strip moves focus into it, which once read as arrowing the strip."""
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            spoken: list[str] = []
+            monkeypatch.setattr(blindpilot_app, "announce", spoken.append)
+            frame._set_app_mode(blindpilot_app.APP_MODE_CHAT)
+            frame._new_chat_tab()
+            wx.Yield()
+            # Opening one is said once, not also as a change of tab.
+            assert [text for text in spoken if "hat" in text and "tab" in text] == [
+                "New chat, tab 2"
+            ]
+            assert not any(text.startswith("Chat 2 of 2") for text in spoken)
+            spoken.clear()
+            synced: list[bool] = []
+            sync = frame._sync_tab_switcher
+            monkeypatch.setattr(frame, "_sync_tab_switcher", lambda: (sync(), synced.append(True)))
+            monkeypatch.setattr(
+                type(frame), "_focus_is_within", staticmethod(lambda _f, _c: bool(synced))
+            )
+            focused: list[bool] = []
+            monkeypatch.setattr(frame, "focus_for_mode", lambda: focused.append(True))
+            frame._cycle_tab(+1)
+            wx.Yield()
+            assert focused
+            assert spoken == ["Chat 1 of 2: New chat"]
+        finally:
+            frame.Destroy()
+
+
+def test_ctrl_tab_with_one_tab_says_so(monkeypatch, tmp_path):
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            spoken: list[str] = []
+            monkeypatch.setattr(blindpilot_app, "announce", spoken.append)
+            frame._cycle_tab(+1)
+            assert spoken == ["Only one tab is open"]
+        finally:
+            frame.Destroy()
+
+
+def test_the_macs_own_control_key_with_tab_moves_between_tabs(monkeypatch, tmp_path):
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            moved: list[int] = []
+            monkeypatch.setattr(frame, "_cycle_tab", moved.append)
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(wx.WXK_TAB)
+            event.SetRawControlDown(True)
+            frame._on_agent_char_hook(event)
+            event.SetShiftDown(True)
+            frame._on_agent_char_hook(event)
+            assert moved == [1, -1]
+        finally:
+            frame.Destroy()
+
+
+def test_shift_f6_gets_past_an_empty_conversation_to_the_strip(monkeypatch, tmp_path):
+    with _running_app():
+        frame = _frame(monkeypatch, tmp_path)
+        try:
+            page = frame.notebook.GetCurrentPage()
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.prompt))
+            reached: list[str] = []
+            frame.tab_switcher.SetFocus = lambda: reached.append("strip")
+            page.focus_first_control = lambda: reached.append("prompt again")
+            frame._cycle_pane(-1)
+            assert reached == ["strip"]
+        finally:
+            frame.Destroy()

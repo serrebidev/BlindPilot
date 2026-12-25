@@ -105,7 +105,8 @@ def asset_name_for_platform(
     """Return the release asset expected by this operating system and CPU."""
     system = (system or platform.system()).casefold()
     machine = (machine or platform.machine()).casefold()
-    if system == "windows" and machine in ("amd64", "x86_64"):
+    # Windows on ARM runs the x64 build, and Python names the real processor there.
+    if system == "windows" and machine in ("amd64", "x86_64", "arm64"):
         if (kind or install_kind()) == INSTALL_SETUP:
             return "BlindPilot-Setup-x64.exe"
         return "BlindPilot-Windows-x64.zip"
@@ -358,7 +359,11 @@ function Get-Blockers([int]$TargetPid, [string]$Folder, [bool]$Deep = $false) {
     $found = @()
     if ($TargetPid -gt 0) {
         $one = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
-        if ($one) { $found += $one }
+        # Windows hands a finished program's number to a new one within moments,
+        # and what this finds gets closed. BlindPilot started before this script.
+        try {
+            if ($one -and $one.StartTime -lt (Get-Process -Id $PID).StartTime) { $found += $one }
+        } catch { }
     }
     foreach ($item in (Get-Process -ErrorAction SilentlyContinue)) {
         # Never count this script: killing the updater cancels the update.
@@ -479,9 +484,10 @@ function Wait-Unlocked([string]$Folder) {
     return $true
 }
 
-function Invoke-Robocopy([string]$From, [string]$To, [bool]$Move) {
+function Invoke-Robocopy([string]$From, [string]$To, [bool]$Move, [bool]$Mirror = $false) {
     $arguments = @($From, $To, "/E", "/R:10", "/W:3", "/NFL", "/NDL", "/NP", "/NJH", "/NJS")
     if ($Move) { $arguments += "/MOVE" }
+    if ($Mirror) { $arguments += "/PURGE" }
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -670,8 +676,9 @@ try {
             Write-Log ("Previous version restored; its backup is kept at " + $backup)
         }
     }
-    if (-not $handedOver) { Start-BlindPilot $InstallDir | Out-Null }
+    # Saved first: the BlindPilot started here reads it as it opens.
     Save-Failure $message
+    if (-not $handedOver) { Start-BlindPilot $InstallDir | Out-Null }
     Remove-Leftovers @($stage, $Archive, $PSCommandPath)
     exit 1
 }
@@ -723,6 +730,10 @@ if (-not (Enter-UpdateTurn)) {
     exit 0
 }
 $setupLog = [IO.Path]::ChangeExtension($LogFile, ".setup.log")
+$backup = Join-Path ([IO.Path]::GetTempPath()) ("BlindPilot-update-backup-" + [guid]::NewGuid().ToString("N"))
+$exe = Join-Path $InstallDir $Executable
+$internal = Join-Path $InstallDir "_internal"
+$kept = $false
 Send-Ready "ready"
 try {
     Write-Log ("Updating the installed copy in " + $InstallDir)
@@ -736,6 +747,20 @@ try {
     if (-not (Wait-Unlocked $InstallDir)) {
         throw "Some BlindPilot files are still in use, so the installer could not replace them."
     }
+
+    # A version that installs and then will not start has to be undone here; the
+    # installer undoes only its own failures. Only the program itself is copied:
+    # the folder can hold anything else the person put there, and the installer
+    # leaves that alone.
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    Copy-Item -LiteralPath $exe -Destination $backup
+    if (Test-Path -LiteralPath $internal -PathType Container) {
+        $code = Invoke-Robocopy $internal (Join-Path $backup "_internal") $false
+        if ($code -ge 8) {
+            throw "The current version could not be copied first, so nothing was changed. The disk may be full."
+        }
+    }
+    $kept = $true
 
     # The setup program owns this installation: it keeps the uninstaller and
     # the Add or Remove Programs entry correct, and it remembers the shortcuts
@@ -767,16 +792,37 @@ try {
     # The installer's own run entry is skipped when it runs silently, so
     # restarting is this script's job.
     if (-not (Start-BlindPilot $InstallDir "--updated")) {
-        throw "BlindPilot was updated but could not be restarted."
+        throw "The new version did not start, so the previous one was put back."
     }
+    # Its own catch: a refused recursive delete gets past SilentlyContinue in
+    # Windows PowerShell, and would undo an update that worked.
+    try { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Stop } catch { }
     Write-Log "Done."
 } catch {
     $message = $_.Exception.Message
     Write-Log ("Update failed: " + $message)
-    # The installer either succeeded or left the old copy alone, so there is
-    # nothing to undo — but the user must not be left with no application.
-    Start-BlindPilot $InstallDir | Out-Null
+    $restored = $true
+    if ($kept) {
+        Write-Log "Putting the previous version back."
+        try {
+            Wait-ForExit 0 $InstallDir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $backup $Executable) -Destination $exe -Force
+            $from = Join-Path $backup "_internal"
+            if (Test-Path -LiteralPath $from -PathType Container) {
+                $restored = (Invoke-Robocopy $from $internal $false $true) -lt 8
+            }
+        } catch {
+            $restored = $false
+            Write-Log ("Restore failed: " + $_.Exception.Message)
+        }
+        if (-not $restored) { Write-Log ("The previous version is kept at " + $backup) }
+    }
+    # Saved first: the BlindPilot started here reads it as it opens.
     Save-Failure $message
+    Start-BlindPilot $InstallDir | Out-Null
+    if ($restored) {
+        try { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Stop } catch { }
+    }
     Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     exit 1
@@ -1173,6 +1219,23 @@ def macos_install_problem(app_path: Path) -> str:
     return ""
 
 
+def _require_writable(install_dir: Path) -> None:
+    """Refuse, while BlindPilot is still open to say so, a folder it cannot change."""
+    # Windows' os.access reads only the read-only flag, not the permissions, and
+    # because of that tempfile keeps retrying in a folder that refuses it.
+    probe = install_dir / f"{TEMPORARY_PREFIX}{os.getpid()}.tmp"
+    try:
+        probe.touch()
+        probe.unlink()
+    except FileNotFoundError:
+        pass
+    except PermissionError as exc:
+        raise UpdateError(
+            f"This account is not allowed to change {install_dir}. Close BlindPilot, "
+            "run it once as administrator, and check for updates again."
+        ) from exc
+
+
 STATUS_FILE_NAME = "BlindPilot-update-status.txt"
 
 
@@ -1386,6 +1449,7 @@ def schedule_install(archive: Path) -> None:
     executable = Path(sys.executable).resolve()
     if platform.system() == "Windows":
         install_dir = executable.parent
+        _require_writable(install_dir)
         log = Path(tempfile.gettempdir()) / f"{TEMPORARY_PREFIX}{os.getpid()}.log"
         shared = [
             "-InstallDir",

@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.80.2 - 2026-12-24
+
+Tab switching was audited in both modes with key messages sent to the real window. In Chat mode, Ctrl+Tab from outside the strip left focus on a bare panel and said nothing: the handler asked where focus was after syncing the strip, which moves focus into it. The Agent handler already asked first. One open tab is now announced, Shift+F6 passes an empty conversation, and the Mac's own Control key is accepted with Tab.
+
+The updater was audited for copies installed with Setup, using real installers that succeed, stop halfway, and install a version that will not start. Setup takes back only the files it added, so a stopped update left a mix of versions; it now renames the old program first and restores it. This is in the installer, so it also protects updates started by older versions. The update helper keeps a copy as well, for a new version that will not start. The reason for a failure is saved before BlindPilot is reopened, not five seconds after, in both Windows helpers. Files of earlier versions no longer pile up in _internal. Windows on ARM is offered the x64 build, a folder the account cannot write to is refused before closing, and a process that was given BlindPilot's old number is left alone.
+
 ## v0.80.1 - 2026-12-23
 
 The updater was audited on Windows and Linux. The Linux copy failed to reopen because the new process inherited PyInstaller's variables from the old one and loaded its libraries; every helper is now started with those reset. An install in /opt came back as root, with files owned by whoever built the archive; the elevated helper now only swaps the folder, and a waiter running as the person reopens it. Both helpers keep files the person put in the folder and put the old version back when the new one does not start. On Windows the relaunch no longer depends on the working folder and is retried, and where PowerShell cannot run, the installer updates and reopens BlindPilot on its own. The version already installed performs an update, so these fixes apply from the update after this one.

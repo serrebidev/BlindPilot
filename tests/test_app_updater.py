@@ -64,6 +64,8 @@ class _Response(io.BytesIO):
 def test_version_and_platform_asset_selection():
     assert version_tuple("v1.2.10-beta") == (1, 2, 10)
     assert asset_name_for_platform("Windows", "AMD64") == "BlindPilot-Windows-x64.zip"
+    # Windows on ARM installs and runs the x64 build, so it updates to it too.
+    assert asset_name_for_platform("Windows", "ARM64", "setup") == "BlindPilot-Setup-x64.exe"
     assert asset_name_for_platform("Darwin", "arm64") == "BlindPilot-macOS-arm64.zip"
     assert asset_name_for_platform("Linux", "x86_64") == "BlindPilot-Linux-x64.tar.gz"
     # Intel Macs are no longer built, so they get no automatic update.
@@ -1297,6 +1299,73 @@ def test_the_setup_helper_hands_the_installer_paths_with_spaces_as_one_argument(
     arguments = recorded.read_text(encoding="utf-8", errors="replace").splitlines()
     assert f"/DIR={install_dir}" in arguments, arguments
     assert f"/LOG={log_dir / 'updater.setup.log'}" in arguments, arguments
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
+def test_a_failed_setup_puts_the_old_version_back_and_tells_it_why(tmp_path):
+    """The reopened copy reads the reason as it opens, so it has to be there first."""
+    install_dir = tmp_path / "BlindPilot"
+    internal = install_dir / "_internal"
+    internal.mkdir(parents=True)
+    library = internal / "library.txt"
+    library.write_text("old", encoding="ascii")
+    status_file = tmp_path / "status.txt"
+    seen = tmp_path / "seen.txt"
+    (install_dir / "BlindPilot.vbs").write_text(
+        'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
+        f'found = fso.FileExists("{status_file}")\r\n'
+        f'Set out = fso.CreateTextFile("{seen}.tmp", True)\r\n'
+        "out.Write CStr(CInt(found))\r\n"
+        "out.Close\r\n"
+        f'fso.MoveFile "{seen}.tmp", "{seen}"\r\n',
+        encoding="ascii",
+    )
+    installer = tmp_path / "Setup.vbs"
+    installer.write_text(
+        'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
+        f'fso.CreateTextFile("{library}", True).Write "half of the new version"\r\n'
+        f'fso.CreateTextFile("{internal / "added.txt"}", True).Close\r\n'
+        "WScript.Quit 4\r\n",
+        encoding="ascii",
+    )
+    helper = tmp_path / "setup-updater.ps1"
+    helper.write_text(app_updater._WINDOWS_SETUP_HELPER, encoding="utf-8-sig")
+    command = [str(_windows_powershell()), "-NoProfile", "-NonInteractive"]
+    command += ["-ExecutionPolicy", "Bypass", "-File", str(helper), "-ParentPid", "0"]
+    command += ["-Installer", str(installer), "-InstallDir", str(install_dir)]
+    command += ["-Executable", "BlindPilot.vbs", "-LogFile", str(tmp_path / "updater.log")]
+    command += ["-StatusFile", str(status_file)]
+
+    result = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=tempfile.gettempdir(),
+        timeout=180,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    deadline = time.monotonic() + 15
+    while not seen.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert seen.read_text(encoding="ascii") == "-1"
+    assert library.read_text(encoding="ascii") == "old"
+    assert [item.name for item in internal.iterdir()] == ["library.txt"]
+
+
+def test_a_folder_this_account_cannot_change_is_refused_while_still_open(monkeypatch, tmp_path):
+    def denied(_path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "BlindPilot.exe"))
+    monkeypatch.setattr("app_updater.platform.system", lambda: "Windows")
+    monkeypatch.setattr(Path, "touch", denied)
+    with pytest.raises(UpdateError, match="not allowed to change"):
+        schedule_install(tmp_path / "setup.exe")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")

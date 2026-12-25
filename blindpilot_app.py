@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.80.1"
+APP_VERSION = "0.80.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -18525,6 +18525,7 @@ class MainFrame(wx.Frame):
         self.tab_switcher.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self._on_tab_switcher_changed)
         self._syncing_tab_switcher = False
         self._strip_keeps_focus = False
+        self._changing_chat_tabs = False
 
         # Session and Ctrl+Tab provide all session navigation. Simplebook has
         # the same page-management API without a native tab strip. A native
@@ -18827,7 +18828,8 @@ class MainFrame(wx.Frame):
         if event.GetKeyCode() != wx.WXK_TAB:
             event.Skip()
             return
-        if event.ControlDown() or event.CmdDown():
+        if event.ControlDown() or event.RawControlDown():
+            # RawControlDown is the Mac's own Control key; ControlDown is Command there.
             # Ctrl+Tab is session navigation from anywhere in the window,
             # including from inside the tab strip, whose own native Ctrl+Tab
             # would otherwise move the strip without moving the page. Handling
@@ -18896,7 +18898,11 @@ class MainFrame(wx.Frame):
         panel.on_title_changed = lambda p=panel: self._relabel_chat_tab(p)
         panel.send_with_ctrl_enter = lambda: SETTINGS.send_with_ctrl_enter
         self.chat_panel = panel
-        book.AddPage(panel, _chat_tab_label(panel), select=True)
+        self._changing_chat_tabs = True
+        try:
+            book.AddPage(panel, _chat_tab_label(panel), select=True)
+        finally:
+            self._changing_chat_tabs = False
         self._sync_tab_switcher()
         return panel
 
@@ -18915,13 +18921,17 @@ class MainFrame(wx.Frame):
         if book is None:
             return
         self.chat_panel = book.GetCurrentPage()
+        # Asked before the sync, as in _on_tab_changed: the sync moves focus
+        # into the strip, which would read as having come from there.
+        on_strip = self._strip_keeps_focus or self._focus_is_within(
+            wx.Window.FindFocus(), self.tab_switcher
+        )
         self._sync_tab_switcher()
         if self.chat_panel is None or self._app_mode != APP_MODE_CHAT:
             return
         # Arrowing the strip: the native tab control already said the tab.
-        if self._strip_keeps_focus or self._focus_is_within(
-            wx.Window.FindFocus(), self.tab_switcher
-        ):
+        # Opening or closing a chat says so itself, and moves focus.
+        if on_strip or self._changing_chat_tabs:
             return
         sel = book.GetSelection()
         label = _chat_tab_label(self.chat_panel)
@@ -18949,7 +18959,11 @@ class MainFrame(wx.Frame):
         if sel == wx.NOT_FOUND:
             return
         cast(Any, book.GetPage(sel)).shutdown()
-        book.DeletePage(sel)
+        self._changing_chat_tabs = True
+        try:
+            book.DeletePage(sel)
+        finally:
+            self._changing_chat_tabs = False
         self.chat_panel = book.GetCurrentPage()
         self._sync_tab_switcher()
         label = _chat_tab_label(self.chat_panel) if self.chat_panel else ""
@@ -21861,6 +21875,7 @@ class MainFrame(wx.Frame):
         book = self._active_book()
         count = book.GetPageCount()
         if count <= 1:
+            announce("Only one tab is open")
             return
         cur = book.GetSelection()
         self._select_session((cur + direction) % count)
@@ -22828,6 +22843,9 @@ class MainFrame(wx.Frame):
             current = 3
         self._status_stop_from = None
         target = (current + step) % 4
+        if target == 1 and step < 0 and not page._row_count() and not page._subagents_shown():
+            # Nothing to read there: focus_first_control would go back to the prompt.
+            target = 0
         if target == 0:
             self.tab_switcher.SetFocus()
         elif target == 1:

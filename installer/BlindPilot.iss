@@ -53,6 +53,14 @@ VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoVersion={#MyAppVersion}
 
+[InstallDelete]
+; Setup only adds and replaces, so every update left the previous version's
+; libraries behind, and Python can find an old package beside the new one.
+; The old program is set aside rather than deleted, because an installation that
+; stops halfway takes back only the files it added; see DeinitializeSetup.
+Type: files; Name: "{app}\{#MyAppExeName}.previous"
+Type: filesandordirs; Name: "{app}\_internal.previous"; AfterInstall: SetPreviousAside
+
 [Files]
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -82,7 +90,45 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; WorkingDi
   again however the installation ended, and a failure is left where the next
   start reads it out. }
 var
-  Installed: Boolean;
+  Installed, SetAside: Boolean;
+
+{ Runs once whatever used the files has been closed. Where a file is still held
+  the rename is refused, and Setup installs over the old files as it always did. }
+procedure SetPreviousAside();
+var
+  Internal, Exe: String;
+begin
+  Internal := ExpandConstant('{app}\_internal');
+  Exe := ExpandConstant('{app}\{#MyAppExeName}');
+  if RenameFile(Internal, Internal + '.previous') then
+  begin
+    SetAside := True;
+    RenameFile(Exe, Exe + '.previous');
+  end;
+end;
+
+procedure FinishPrevious();
+var
+  Internal, Exe: String;
+begin
+  Internal := ExpandConstant('{app}\_internal');
+  Exe := ExpandConstant('{app}\{#MyAppExeName}');
+  if not Installed then
+  begin
+    DelTree(Internal, True, True, True);
+    RenameFile(Internal + '.previous', Internal);
+    if FileExists(Exe + '.previous') then
+    begin
+      DeleteFile(Exe);
+      RenameFile(Exe + '.previous', Exe);
+    end;
+  end
+  else
+  begin
+    DelTree(Internal + '.previous', True, True, True);
+    DeleteFile(Exe + '.previous');
+  end;
+end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
@@ -96,6 +142,8 @@ var
   Lines: TArrayOfString;
   Folder, Argument: String;
 begin
+  if SetAside then
+    FinishPrevious();
   if ExpandConstant('{param:RELAUNCH|0}') <> '1' then
     exit;
   Folder := ExpandConstant('{param:DIR}');
