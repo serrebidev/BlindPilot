@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import contextlib
 import datetime
 import difflib
 import hashlib
@@ -34,6 +35,7 @@ import os
 import platform
 import queue
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,7 +44,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Callable, NamedTuple, Optional, Protocol, Sequence, cast
+from typing import IO, Callable, Iterator, NamedTuple, Optional, Protocol, Sequence, cast
 
 import backend_pool
 import certificates
@@ -192,8 +194,7 @@ class BackendInfo:
     supports_effort: bool
     supports_permissions: bool
     # Whether the provider can summarise a long conversation in place to free
-    # up its context window. FreeBuff's CLI has no such command — its only
-    # context control is starting a new conversation.
+    # up its context window.
     supports_compaction: bool = False
     # Whether the CLI opens the sign-in page itself. Claude Code does, even
     # when BlindPilot starts it with no console, so that one is left to the CLI
@@ -287,7 +288,7 @@ BACKENDS = {
         True,
         False,
         False,
-        supports_compaction=False,
+        supports_compaction=True,
         npm_package="freebuff",
     ),
     BACKEND_OPENCODE: BackendInfo(
@@ -470,6 +471,7 @@ BACKEND_PITCH_ORDER = tuple(BACKENDS)
 # way, so the row in the list says what was asked for.
 _COMPACTION_REQUESTS: dict[str, tuple[str, dict]] = {
     BACKEND_CLAUDE: ("/compact", {}),
+    BACKEND_FREEBUFF: ("/compact", {}),
     BACKEND_CODEX: ("/compact", {"compact": True}),
     BACKEND_OPENCODE: ("/compact", {"compact": True}),
     # Hermes compacts through a request of its own, like Codex. Its own name
@@ -1676,12 +1678,11 @@ def _codex_call(binary: str, timeout: int, method: str, params: dict) -> object:
     process is held, one is started for the question and stopped again, the
     way every other part of this report is asked.
 
-    Asked of the Account the backend is set to use, because that is whose
-    windows the report is about: a plan's remaining usage is not the same
-    question as the one Codex's own login answers.
+    Always asked of Codex's own login. Codex answers these from that login
+    whatever provider its turns use, so a ChatGPT-plan account's token would be
+    renewed for nothing, and a signed-out one would hide the answer.
     """
-    account = codex_plan_account()
-    key = codex_pool_key(account)
+    key = codex_pool_key(None)
     shared = backend_pool.pool()
     server: Optional[CodexServer] = None
     with _CODEX_START_LOCK:
@@ -1696,7 +1697,7 @@ def _codex_call(binary: str, timeout: int, method: str, params: dict) -> object:
         finally:
             server.give_back()
     try:
-        started = _start_codex_server(binary, plan_account=account)
+        started = _start_codex_server(binary)
     except OSError:
         return None
     try:
@@ -1802,8 +1803,11 @@ def _codex_balance_lines(result: object) -> list[str]:
 def _codex_usage_lines(binary: str, timeout: int) -> list[str]:
     """Windows, the banked resets, then the balance, from one `rateLimits/read`."""
     result = _codex_usage_result(binary, timeout)
+    windows = _usage_lines(_codex_usage_windows(result))
+    if windows and codex_plan_account() is not None:
+        windows.append("These limits are for the ChatGPT account Codex itself is signed in to.")
     return [
-        *_usage_lines(_codex_usage_windows(result)),
+        *windows,
         *_codex_banked_lines(result),
         *_codex_balance_lines(result),
         *(_codex_activity_lines(_codex_activity_result(binary, timeout)) if result else []),
@@ -1905,18 +1909,18 @@ def backend_limit_state(backend: str, binary: str, timeout: int = 20) -> dict:
             "windows": _codex_usage_windows(result),
             "banked_count": _codex_banked_count(result),
             "credits": _codex_banked_credits(result),
+            "failed": result is None,
         }
     return {"windows": [], "banked_count": 0, "credits": []}
 
 
-# FreeBuff's own banner reads this, and reaching it is one request against an
-# account that is already signed in, so the report does not wait on a CLI to
-# start. The app URL is the one its CLI compiles in, overridable by the same
-# environment variable the CLI reads, for anyone pointed at another deployment.
+# The address FreeBuff's CLI compiles in, overridable by the same environment
+# variable the CLI reads, for anyone pointed at another deployment.
 _FREEBUFF_APP_URL = "https://www.codebuff.com"
-_FREEBUFF_USAGE_PATH = "/api/v1/usage"
-# A cycle runs a month, which is only ever used to order the lines.
-_FREEBUFF_CYCLE_MINUTES = 43200.0
+# What an account has left. 0.2.39 counts Freebucks and reports them with the
+# session; the older /api/v1/usage is gone (404 on 2026-12-25).
+_FREEBUFF_SESSION_PATH = "/api/v1/freebuff/session"
+_FREEBUFF_MODELS_PATH = "/api/v1/freebuff/models"
 
 
 def _freebuff_app_url() -> str:
@@ -1925,8 +1929,8 @@ def _freebuff_app_url() -> str:
     )
 
 
-def _freebuff_usage_payload(timeout: int) -> Optional[dict]:
-    """Ask FreeBuff's account endpoint what this balance looks like.
+def _freebuff_get(path: str, timeout: int) -> Optional[dict]:
+    """Read one of FreeBuff's own account addresses, or None.
 
     Signed out there is nothing to ask with, and asking anyway would be a
     request that can only come back rejected.
@@ -1937,17 +1941,12 @@ def _freebuff_usage_payload(timeout: int) -> Optional[dict]:
     account = _freebuff_account()
     if account is None or not _freebuff_signed_in(account):
         return None
-    body = json.dumps(
-        {
-            "fingerprintId": str(account.get("fingerprintId") or ""),
-            "authToken": str(account.get("authToken") or ""),
-        }
-    ).encode("utf-8")
     request = urllib.request.Request(
-        _freebuff_app_url() + _FREEBUFF_USAGE_PATH,
-        data=body,
-        headers={"Content-Type": "application/json", "User-Agent": f"BlindPilot/{_app_version()}"},
-        method="POST",
+        _freebuff_app_url() + path,
+        headers={
+            "Authorization": f"Bearer {account['authToken']}",
+            "User-Agent": f"BlindPilot/{_app_version()}",
+        },
     )
     try:
         # The packaged trust store, not OpenSSL's guess: a frozen
@@ -1961,41 +1960,36 @@ def _freebuff_usage_payload(timeout: int) -> Optional[dict]:
     return payload if isinstance(payload, dict) else None
 
 
-def _credit_words(amount: float) -> str:
-    count = int(round(amount))
-    return f"{count:,} credit{'' if count == 1 else 's'}"
+def _freebuff_usage_payload(timeout: int) -> Optional[dict]:
+    """What this account has left to spend."""
+    return _freebuff_get(_FREEBUFF_SESSION_PATH, timeout)
 
 
 def _freebuff_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
-    """Read the balance. What is left is the figure; the fraction is derived.
-
-    The endpoint reports what has been spent this cycle and what is left, and
-    what is left is the number worth hearing first -- a percentage of a balance
-    that top-ups and referrals move around is the less honest half of it, so it
-    is only added where the two figures together say what the cycle held.
-    """
-    if not isinstance(payload, dict):
+    """Read the Freebucks: today's allowance first, then the wallet behind it."""
+    bucks = payload.get("freebucks") if isinstance(payload, dict) else None
+    if not isinstance(bucks, dict):
         return []
-    used = _as_number(payload.get("usage"))
-    remaining = _as_number(payload.get("remainingBalance"))
-    if used is None and remaining is None:
-        return []
-    said = []
-    if remaining is not None:
-        said.append(f"{_credit_words(remaining)} left")
-    if used is not None:
-        said.append(f"{_credit_words(used)} used this cycle")
-    granted = (used or 0.0) + (remaining or 0.0)
-    percent = used / granted * 100.0 if used is not None and granted > 0 else None
-    return [
-        UsageWindow(
-            "Credit balance",
-            percent,
-            _epoch_from_iso(payload.get("next_quota_reset")),
-            _FREEBUFF_CYCLE_MINUTES,
-            detail=", ".join(said),
-        )
-    ]
+    found: list[UsageWindow] = []
+    daily = bucks.get("daily")
+    if isinstance(daily, dict):
+        limit = _as_number(daily.get("limit"))
+        left = _as_number(daily.get("remaining"))
+        if limit is not None and left is not None:
+            found.append(
+                UsageWindow(
+                    "Freebucks today",
+                    (limit - left) / limit * 100.0 if limit > 0 else None,
+                    _epoch_from_iso(daily.get("resetAt")),
+                    1440.0,
+                    detail=f"{left:,.0f} of {limit:,.0f} left",
+                )
+            )
+    wallet = bucks.get("wallet")
+    saved = _as_number(wallet.get("balance")) if isinstance(wallet, dict) else None
+    if saved is not None:
+        found.append(UsageWindow("Freebucks wallet", minutes=43200.0, detail=f"{saved:,.0f} left"))
+    return found
 
 
 # What Hermes writes against a credential once it has stopped taking work. Any
@@ -2988,11 +2982,137 @@ def _freebuff_models_from_install(binary: Optional[str]) -> list[str]:
     return models
 
 
+# FreeBuff 0.2.39 takes its models from the account, not from the release, and
+# names them by keys of its own. The list is kept this long before it is read
+# again, because a message must not wait on the network to be sent.
+_FREEBUFF_LIVE_SECONDS = 6 * 60 * 60.0
+_freebuff_live_cache: Optional[tuple[float, list[dict]]] = None
+
+
+def _freebuff_model_digest(model: str) -> str:
+    """FreeBuff's own fingerprint of a model id, which its list carries."""
+    first, second = 2166136261, 1523705862
+    for character in f"freebuff-legacy-model:{model}":
+        first = ((first ^ ord(character)) * 16777619) & 0xFFFFFFFF
+        second = ((second ^ ord(character)) * 1540483477) & 0xFFFFFFFF
+    return f"{first:08x}{second:08x}"
+
+
+def _freebuff_match_models(catalog: Optional[dict], ids: list[str]) -> list[dict]:
+    """The models this account can use, as id, key and name, the default first."""
+    rows = catalog.get("rows") if isinstance(catalog, dict) else None
+    if not isinstance(catalog, dict) or not isinstance(rows, list):
+        return []
+    by_digest = {_freebuff_model_digest(model): model for model in reversed(ids)}
+    found: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("access") == "locked":
+            continue
+        digests = row.get("legacyDigests")
+        model = next(
+            (by_digest[d] for d in digests if isinstance(d, str) and d in by_digest)
+            if isinstance(digests, list)
+            else iter(()),
+            "",
+        )
+        if model and isinstance(row.get("key"), str):
+            found.append(
+                {"id": model, "key": row["key"], "name": str(row.get("displayName") or model)}
+            )
+    found.sort(key=lambda entry: entry["key"] != catalog.get("recommendedKey"))
+    return found
+
+
+def _freebuff_live_path() -> Path:
+    return blindpilot_config_dir() / "freebuff-live-models.json"
+
+
+def _freebuff_live_models(fetch: bool = True, refresh: bool = False) -> list[dict]:
+    """The account's models. Empty means the list could not be read at all.
+
+    Without ``fetch`` only what is already known is returned, which is what the
+    window's own thread may ask for.
+    """
+    global _freebuff_live_cache
+    if _freebuff_live_cache is None:
+        try:
+            saved = json.loads(_freebuff_live_path().read_text(encoding="utf-8"))
+            known = [
+                entry
+                for entry in saved["models"]
+                if all(isinstance(entry[part], str) for part in ("id", "key", "name"))
+            ]
+            _freebuff_live_cache = (float(saved["time"]), known)
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    at, models = _freebuff_live_cache or (0.0, [])
+    if not fetch or (not refresh and 0 <= time.time() - at < _FREEBUFF_LIVE_SECONDS):
+        return models
+    catalog = _freebuff_get(_FREEBUFF_MODELS_PATH, 5)
+    if catalog is None:
+        # Out of date is better than nothing, but do not ask again every turn.
+        _freebuff_live_cache = (time.time() - _FREEBUFF_LIVE_SECONDS + 300, models)
+        return models
+    session = _freebuff_get(_FREEBUFF_SESSION_PATH, 5) or {}
+    prices = (session.get("freebucks") or {}).get("prices")
+    ids = _freebuff_models_from_install(find_backend_cli(BACKEND_FREEBUFF))
+    ids += [model for model in prices if model not in ids] if isinstance(prices, dict) else []
+    models = _freebuff_match_models(catalog, ids)
+    _freebuff_live_cache = (time.time(), models)
+    try:
+        path = _freebuff_live_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps({"time": time.time(), "models": models}, indent=2), encoding="utf-8"
+        )
+        os.replace(temporary, path)
+    except OSError:
+        pass
+    return models
+
+
+def _freebuff_launch_model(model: str, fetch: bool = True) -> str:
+    """The model to start FreeBuff on: the one asked for, if it is still offered."""
+    wanted = model.strip() or _read_freebuff_choice()
+    live = _freebuff_live_models(fetch)
+    if live and wanted not in [entry["id"] for entry in live]:
+        return live[0]["id"]
+    return wanted or FREEBUFF_PREFERRED_MODEL
+
+
+def _forget_freebuff_sessions(key: str) -> None:
+    """Drop the records of closed terminals that ran another model.
+
+    FreeBuff resumes the session of a terminal that was killed, model and all,
+    and ignores the chosen one. BlindPilot always ends its terminal that way,
+    and one ended a moment ago can still be on its way out.
+    """
+    give_up = time.monotonic() + 1.0
+    for record in (Path.home() / ".config" / "manicode").glob("freebuff-live-*.json"):
+        try:
+            saved = json.loads(record.read_text(encoding="utf-8"))
+            if saved["model"] == key:
+                continue
+            owner = int(saved["ownerPid"])
+            while running := process_utils.process_running(owner):
+                if time.monotonic() >= give_up:
+                    break
+                time.sleep(0.05)
+            if not running:
+                record.unlink()
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+
+
 def freebuff_model_options() -> tuple[list[str], str, str]:
     """Return the model choices exposed by the installed FreeBuff release."""
+    chosen = _read_freebuff_choice()
+    offered = [entry["id"] for entry in _freebuff_live_models(refresh=True)]
+    if offered:
+        return offered, chosen if chosen in offered else offered[0], ""
     binary = find_backend_cli(BACKEND_FREEBUFF)
     models = _freebuff_models_from_install(binary)
-    chosen = _read_freebuff_choice()
     saved = ""
     try:
         settings = Path.home() / ".config" / "manicode" / "settings.json"
@@ -3099,7 +3219,7 @@ def _freebuff_picker_options(visible: str, models: list[str]) -> tuple[list[str]
 
 def invalidate_backend_cache(backend: str) -> None:
     """Drop version-derived provider data before an explicit runtime refresh."""
-    global _freebuff_catalog_cache, _login_shell_path
+    global _freebuff_catalog_cache, _freebuff_live_cache, _login_shell_path
     # The wizard may have just put a backend on PATH. The answer cached before
     # that happened is precisely the one that made putting it there necessary.
     _login_shell_path = None
@@ -3108,10 +3228,12 @@ def invalidate_backend_cache(backend: str) -> None:
             _opencode_catalog_cache.clear()
     if normalize_backend(backend) == BACKEND_FREEBUFF:
         _freebuff_catalog_cache = None
-        try:
-            _freebuff_catalog_cache_path().unlink()
-        except OSError:
-            pass
+        _freebuff_live_cache = None
+        for cached in (_freebuff_catalog_cache_path(), _freebuff_live_path()):
+            try:
+                cached.unlink()
+            except OSError:
+                pass
 
 
 def set_freebuff_model(model: str) -> None:
@@ -3120,6 +3242,7 @@ def set_freebuff_model(model: str) -> None:
     if not selected:
         models, current, _error = freebuff_model_options()
         selected = current or (models[0] if models else FREEBUFF_PREFERRED_MODEL)
+    key = next((e["key"] for e in _freebuff_live_models() if e["id"] == selected), None)
     settings = Path.home() / ".config" / "manicode" / "settings.json"
     with _FREEBUFF_SETTINGS_LOCK:
         try:
@@ -3130,10 +3253,17 @@ def set_freebuff_model(model: str) -> None:
             raise OSError(f"Could not read FreeBuff settings: {exc}") from exc
         if not isinstance(payload, dict):
             raise OSError("FreeBuff settings must contain a JSON object")
-        _write_freebuff_choice(selected)
-        if payload.get("freebuffModel") == selected:
+        if _read_freebuff_choice() != selected:
+            _write_freebuff_choice(selected)
+        if key:
+            _forget_freebuff_sessions(key)
+        if payload.get("freebuffModel") == selected and payload.get("freebuffModelKey") == key:
             return
         payload["freebuffModel"] = selected
+        # The key is what 0.2.39 goes by; one left from another model would win.
+        payload.pop("freebuffModelKey", None)
+        if key:
+            payload["freebuffModelKey"] = key
         settings.parent.mkdir(parents=True, exist_ok=True)
         temporary = settings.with_suffix(".json.blindpilot.tmp")
         temporary.write_text(
@@ -3180,6 +3310,10 @@ def ask_through_the_tool(tool: str) -> str:
     )
 
 
+# Models since GPT-6 are offered only the second, whose answer is a new message.
+_CODEX_QUESTION_TOOLS = "request_user_input or request_user_input_async"
+
+
 def _codex_developer_instructions() -> str:
     """BlindPilot's instruction, behind whatever the person wrote themselves.
 
@@ -3199,7 +3333,7 @@ def _codex_developer_instructions() -> str:
         # No config file, or one Codex itself would refuse to load and report
         # on. Either way there is nothing here of theirs to lose.
         theirs = ""
-    return f"{theirs.strip()}\n\n{ask_through_the_tool('request_user_input')}".strip()
+    return f"{theirs.strip()}\n\n{ask_through_the_tool(_CODEX_QUESTION_TOOLS)}".strip()
 
 
 def codex_question_args() -> tuple[str, ...]:
@@ -3240,6 +3374,9 @@ PLAN_TOKEN_REFRESH_MS = 600_000
 # 30-second exchanges plus 30), so a refresh that waited is not reported as a
 # failing token command.
 PLAN_TOKEN_TIMEOUT_MS = 120_000
+# How long stopping Codex waits for a renewal to finish. Longer than one exchange
+# may take, and never on the window's thread.
+PLAN_STOP_WAIT_SECONDS = 35.0
 
 
 @dataclass(frozen=True)
@@ -3766,6 +3903,8 @@ class CodexServer:
         self._read_error = ""
         # How many turns are speaking through this process right now.
         self._borrowers = 0
+        # The ChatGPT-plan account this process renews its token for, or 0.
+        self.plan_account_id = 0
 
     # ----- lifetime -----
 
@@ -4080,6 +4219,13 @@ class CodexServer:
             if self._closed:
                 return
             if thread_id:
+                item = params.get("item")
+                if isinstance(item, dict) and item.get("type") == "subAgentActivity":
+                    # Bound here, not by the turn: the agent may speak, or ask
+                    # permission, before the turn has read this message.
+                    agent, parent = item.get("agentThreadId"), self._threads.get(thread_id)
+                    if agent and parent is not None:
+                        self._threads.setdefault(str(agent), parent)
                 # Nobody reading means the turn it belongs to has ended -- a
                 # trailing delta or a `turn/completed` for a turn that was
                 # interrupted. Keeping it would hand the *next* turn on this
@@ -4165,13 +4311,36 @@ class CodexServer:
 
     def stop(self) -> None:
         try:
-            process_utils.end_process_group(self.proc, timeout=2)
+            with _no_plan_renewal(self.plan_account_id):
+                process_utils.end_process_group(self.proc, timeout=2)
         finally:
             # Both happen even when the process had already exited: waiting
             # turns must still be woken, and the pipe handles must still be
             # released.
             self._close("")
             process_utils._close_process_pipes(self.proc)
+
+
+@contextlib.contextmanager
+def _no_plan_renewal(account_id: int) -> Iterator[None]:
+    """Keep a plan account's token command from being killed halfway.
+
+    Codex runs that command as its own child, so stopping Codex stops it too.
+    Between OpenAI spending the old refresh token and the new one being saved,
+    that signs the account out. The command holds this lock for that stretch.
+    """
+    with contextlib.ExitStack() as held:
+        if account_id:
+            from accessible_ai.providers import chatgpt
+
+            try:
+                held.enter_context(
+                    chatgpt._cross_process_refresh_lock(account_id, PLAN_STOP_WAIT_SECONDS)
+                )
+            except (chatgpt.ChatGPTError, OSError):
+                # An unreachable sign-in service must not keep Codex running.
+                pass
+        yield
 
 
 def _app_version() -> str:
@@ -4288,6 +4457,8 @@ def _start_codex_server(
         **process_utils.no_window_kwargs(),
     )
     server = CodexServer(proc)
+    if plan_account is not None and not api_key:
+        server.plan_account_id = plan_account.account_id
     server.start_readers()
     return server
 
@@ -4484,7 +4655,7 @@ def auto_review_line(params: dict) -> str:
     if isinstance(action, dict):
         kind = action.get("type")
         if kind == "command" and action.get("command"):
-            what = f"running {subagent_line(action['command'], 120)}"
+            what = f"running {subagent_line(codex_command(action['command']), 120)}"
         elif kind == "execve" and action.get("program"):
             what = f"running {action['program']}"
         elif kind == "applyPatch":
@@ -4507,14 +4678,34 @@ def auto_review_line(params: dict) -> str:
     return line + ("" if line.endswith(".") else ".")
 
 
+def codex_command(command: object) -> str:
+    """A command as it was written, without the shell Codex wraps it in.
+
+    Only an exact shell, options, script shape is unwrapped, so nothing that
+    will run is ever left out of what is read aloud.
+    """
+    if isinstance(command, list):
+        command = shlex.join(map(str, command))
+    text = str(command or "")
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        return text
+    if len(parts) < 3 or parts[-2] not in ("-Command", "-c", "-lc"):
+        return text
+    shell = re.split(r"[\\/]", parts[0])[-1].lower().removesuffix(".exe")
+    if shell not in ("pwsh", "powershell", "bash", "zsh", "sh"):
+        return text
+    if any(part not in ("-NoProfile", "-NoLogo", "-l") for part in parts[1:-2]):
+        return text
+    return parts[-1]
+
+
 def _codex_item_label(item: dict) -> str:
     """The line that says what a Codex item is doing as it starts, or nothing."""
     kind = item.get("type")
     if kind == "commandExecution":
-        command = item.get("command")
-        if isinstance(command, list):
-            command = " ".join(map(str, command))
-        return f"Running: {command or 'command'}"
+        return f"Running: {codex_command(item.get('command')) or 'command'}"
     if kind == "fileChange":
         changes = item.get("changes") or []
         paths = [str(c.get("path")) for c in changes if isinstance(c, dict) and c.get("path")]
@@ -4640,7 +4831,11 @@ def codex_notice_lines(method: str, params: object, *, buffering_said: bool = Fa
     if method == "error":
         if params.get("willRetry") is not True:
             return []
-        detail = _notice_text(params.get("error") or params.get("message"))
+        error = params.get("error")
+        detail = _notice_text(error or params.get("message"))
+        reason = _notice_text(error.get("additionalDetails")) if isinstance(error, dict) else ""
+        if reason and reason != detail:
+            detail = f"{detail}. {reason}" if detail else reason
         line = "Codex hit an error and will retry"
         return [f"{line}: {detail}" if detail else line]
     return []
@@ -4989,6 +5184,10 @@ _FREEBUFF_STARTUP_SILENCE_SECONDS = 120.0
 # input whatever the log says: 0.2.39 took it in the frame it was painted.
 _FREEBUFF_BOOT_HOLD_SECONDS = 5.0
 
+# How long one of FreeBuff's own commands gets to start its agent. One that
+# does not, such as /diagnostics, only prints, and the turn ends on that.
+_FREEBUFF_COMMAND_SECONDS = 10.0
+
 # How long a mid-turn drop is listened to before it is called. A session can
 # rejoin on its own — the reconnection lands within a second when it does —
 # and a turn abandoned at the first word of trouble would throw away work that
@@ -4999,6 +5198,15 @@ _FREEBUFF_DROP_PATIENCE_SECONDS = 30.0
 # The navigation above it is a fixed number of arrow keys, so this only ever
 # elapses when the model is not on the cards at all — see the swap below.
 _FREEBUFF_PICKER_PATIENCE_SECONDS = 5.0
+
+
+def _screen_text(display: list[str]) -> str:
+    """The screen without its blank edges.
+
+    The first line keeps its indent. Indents are what tell reasoning from the
+    answer, and a scrolled screen can start on the line they are measured from.
+    """
+    return "\n".join(line.rstrip() for line in display).strip("\n")
 
 
 def _unwrap_screen_text(text: str) -> str:
@@ -5053,6 +5261,26 @@ def _keyed(text: str, letters_only: bool = False) -> tuple[str, list[int]]:
     return "".join(kept), positions
 
 
+def _freebuff_typed(prompt: str) -> str:
+    """The message as FreeBuff's composer has to be given it to send it.
+
+    The composer reads some messages as something else (measured on 0.2.39): a
+    lone "help", "new", "exit" or "logout" is a command, "!" opens a shell that
+    never answers, and an @ mention at the very end leaves a file menu open
+    that takes the Enter.
+    """
+    words = prompt.split()
+    if not words:
+        return prompt
+    if len(words) == 1 and words[0].casefold() in ("help", "new", "exit", "logout"):
+        return f"{words[0]}."
+    if words == ["/review"]:
+        return "/review the current changes"
+    if prompt.lstrip().startswith("!") and prompt.strip() != "!":
+        return f"Run this command and show me its output: {prompt.strip()[1:].strip()}"
+    return f"{prompt} " if "@" in words[-1] else prompt
+
+
 def _freebuff_echo(text: str) -> tuple[str, str]:
     """What to look for on screen for a message typed into FreeBuff.
 
@@ -5089,6 +5317,67 @@ def _unspoken_tail(narrated: str, answer: str) -> str:
     # The two do not line up at all, which means the reading was of something
     # else. Reading the answer again is better than never reading it.
     return answer.strip()
+
+
+def _unspoken_parts(narrated: str, answer: str) -> list[str]:
+    """What is left to read of the finished answer, in pieces that stand in it.
+
+    The reading holds things the answer does not -- a progress line, a command
+    and its output -- and misses what the screen draws its own way, such as a
+    table. One difference used to have the whole answer read a second time, so
+    where the two do not line up they are compared line by line. A line only
+    counts as read where the reading began a line or carried straight on.
+    """
+    heard = _keyed(narrated, letters_only=True)[0]
+    if _keyed(answer, letters_only=True)[0].startswith(heard):
+        tail = _unspoken_tail(narrated, answer)
+        return [tail] if tail else []
+    spoken = ""
+    starts = set()
+    for line in narrated.splitlines():
+        starts.add(len(spoken))
+        spoken += _keyed(line, letters_only=True)[0]
+    parts: list[str] = []
+    missed: list[str] = []
+    cursor = 0
+
+    def flush() -> None:
+        part = "".join(missed).strip()
+        missed.clear()
+        if part:
+            parts.append(part)
+
+    for line in answer.splitlines(keepends=True):
+        key, positions = _keyed(line, letters_only=True)
+        if not key:
+            if missed:
+                missed.append(line)
+            continue
+        # A link is drawn as its text alone.
+        drawn = _keyed(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line), letters_only=True)[0]
+        at = spoken.find(drawn, cursor)
+        while at > cursor and at not in starts:
+            at = spoken.find(drawn, at + 1)
+        # Where the reading stopped partway through this very line, if it did.
+        stopped = min(
+            (
+                start
+                for start in {cursor, *starts}
+                if cursor <= start < len(spoken) and key.startswith(spoken[start:])
+            ),
+            default=-1,
+        )
+        if at >= 0:
+            flush()
+            cursor = at + len(drawn)
+        elif stopped >= 0:
+            flush()
+            missed.append(line[positions[len(spoken) - stopped] :])
+            cursor = len(spoken)
+        else:
+            missed.append(line)
+    flush()
+    return parts
 
 
 def _append_delta(spoken: str, current: str) -> str:
@@ -5154,6 +5443,33 @@ def _freebuff_answer_id(chat: Optional[Path]) -> str:
         return ""
     message = _freebuff_answer_message(payload)
     return str(message.get("id") or "") if message else ""
+
+
+def _freebuff_turn_error(chat: Optional[Path]) -> tuple[str, str]:
+    """The id and text of an error FreeBuff saved on the chat's last message.
+
+    A turn its service refused -- a session that ended, an allowance that ran
+    out -- is saved with this and no answer.
+    """
+    if chat is None:
+        return "", ""
+    try:
+        payload = json.loads((chat / "chat-messages.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    last = payload[-1] if isinstance(payload, list) and payload else None
+    text = last.get("userError") if isinstance(last, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return "", ""
+    return str(last.get("id") or ""), text.strip()  # type: ignore[union-attr]
+
+
+def _freebuff_run_started(chat: Optional[Path], offset: int) -> bool:
+    """Whether FreeBuff's log shows it gave this launch's message to its agent."""
+    return chat is not None and any(
+        message.startswith(("[send-message] Sending", "Start agent "))
+        for message in _freebuff_log_messages(_freebuff_log_tail(chat, offset))
+    )
 
 
 def _freebuff_chat_snapshot(
@@ -6214,7 +6530,7 @@ def prewarm_freebuff(cwd: str, session_id: Optional[str], model: str, delay: flo
     key = (
         os.path.abspath(cwd),
         session_id or "",
-        model or _read_freebuff_choice() or FREEBUFF_PREFERRED_MODEL,
+        _freebuff_launch_model(model, fetch=False),
     )
     with _FREEBUFF_PREWARM_LOCK:
         holding = _freebuff_prewarm
@@ -6832,6 +7148,9 @@ def opencode_server() -> OpencodeServer:
         return _opencode_server
 
 
+_OPENCODE_LOAD_SECONDS = 15.0
+
+
 def opencode2_load_location(server: OpencodeServer, cwd: Optional[str]) -> None:
     """Have opencode 2 load a folder before anything is read about it.
 
@@ -6841,7 +7160,15 @@ def opencode2_load_location(server: OpencodeServer, cwd: Optional[str]) -> None:
     answers only once the folder is loaded, so asking it first is what makes
     the questions after it get real answers.
     """
-    server.request("GET", "/api/location", params=opencode2.location(cwd), timeout=60)
+    where = opencode2.location(cwd)
+    server.request("GET", "/api/location", params=where, timeout=60)
+    # With plugins to load, 2.6.7 answers that early too, and its lists stay
+    # empty for a second more. There is always an agent once it has loaded.
+    until = time.monotonic() + _OPENCODE_LOAD_SECONDS
+    while opencode2.data(server.request("GET", "/api/agent", params=where, timeout=60)) == []:
+        if time.monotonic() >= until:
+            return
+        time.sleep(0.1)
 
 
 def _start_opencode_server(binary: str, launch: str) -> OpencodeServer:
@@ -6943,7 +7270,7 @@ def _opencode_models_from_cli() -> list[str]:
         return []
     try:
         result = subprocess.run(
-            [binary, "models"],
+            [_opencode_server_binary(binary), "models"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -7284,7 +7611,7 @@ def _opencode_tool_label(name: str, arguments: object) -> str:
     """One spoken line for a tool that has just started."""
     values = arguments if isinstance(arguments, dict) else {}
     detail = ""
-    for key in ("command", "filePath", "path", "pattern", "query", "url", "description"):
+    for key in ("command", "pattern", "filePath", "path", "query", "url", "description", "id"):
         value = values.get(key)
         if isinstance(value, str) and value.strip():
             detail = " ".join(value.split())
@@ -7304,6 +7631,7 @@ def _opencode_tool_label(name: str, arguments: object) -> str:
         "shell": "Running",
         "subagent": "Delegating",
         "patch": "Editing",
+        "execute": "Running code",
     }
     verb = verbs.get(name, f"Using {name}")
     return f"{verb}: {detail}" if detail else verb
@@ -7412,8 +7740,9 @@ def _cli_signed_in(backend: str, args: tuple[str, ...]) -> Callable[[int], bool]
         binary = find_backend_cli(backend)
         if not binary:
             return False
+        program = _codex_app_server_binary(binary) if backend == BACKEND_CODEX else binary
         proc = subprocess.run(
-            [binary, *args],
+            [program, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

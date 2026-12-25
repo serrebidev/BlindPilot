@@ -127,6 +127,9 @@ _CLAUDE_BYPASS_GAP_NOTE = (
 
 def _looks_like_refusal(text: str) -> bool:
     lowered = text.casefold()
+    if lowered.lstrip().startswith("exit code"):
+        # The command ran. "Permission denied" is then the system's answer to it.
+        return False
     return any(marker in lowered for marker in _CLAUDE_REFUSAL_MARKERS)
 
 
@@ -146,7 +149,32 @@ AUTH_ERROR_MARKERS = (
     "auth required",
     "oauth token",
 )
+API_KEY_HINT = (
+    "Anthropic did not accept the API key this tab is charged to. Open API Credits to replace "
+    "it, or turn API credits off."
+)
 AUTH_HINT = "Not signed in. Run `claude auth login` in a terminal, then try again."
+
+
+def _was_refused(event: dict, call_id: object, text: str) -> bool:
+    """Whether a failed call was refused, by Claude Code's own account of it.
+
+    An older CLI gives none, which leaves the wording to go by.
+    """
+    meta = event.get("tool_result_meta")
+    for entry in meta if isinstance(meta, list) else []:
+        decision = entry.get("permission_decision") if isinstance(entry, dict) else None
+        if isinstance(decision, dict) and entry.get("id") == call_id:
+            return decision.get("decision") == "reject"
+    return _looks_like_refusal(text)
+
+
+def _agent_answer(event: dict) -> str:
+    """A subagent's own report, without the frame the model is given it in."""
+    raw = event.get("tool_use_result")
+    if not isinstance(raw, dict) or not raw.get("agentId"):
+        return ""
+    return _tool_result_text(raw.get("content"))
 
 
 def _looks_like_auth_error(text: str) -> bool:
@@ -444,6 +472,10 @@ class ClaudeWorker(threading.Thread):
         content = message.get("content") if isinstance(message, dict) else None
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
         parent = str(event.get("parent_tool_use_id") or "")
+        task = str(event.get("agent_id") or "")
+        if parent and parent not in session.agent_calls and task in session.agent_calls:
+            # A command run by an agent (/review) has no tool call to go by.
+            parent = task
         if etype == "assistant":
             for block in blocks:
                 btype = block.get("type")
@@ -471,7 +503,7 @@ class ClaudeWorker(threading.Thread):
             for block in blocks:
                 if block.get("type") != "tool_result":
                     continue
-                result = _tool_result_text(block.get("content"))
+                result = _agent_answer(event) or _tool_result_text(block.get("content"))
                 call_id = str(block.get("tool_use_id") or "")
                 if parent:
                     if result:
@@ -574,6 +606,14 @@ class ClaudeWorker(threading.Thread):
         if "include-partial-messages" not in stderr_text:
             return False
         claude_session.include_partial_messages = False
+        return True
+
+    @staticmethod
+    def _retry_without_thinking_display(stderr_text: str) -> bool:
+        """Whether this failure was `--thinking-display`, now off."""
+        if not claude_session.thinking_display or "thinking-display" not in stderr_text:
+            return False
+        claude_session.thinking_display = False
         return True
 
     def _handle_control_request(self, event: dict) -> None:
@@ -845,7 +885,8 @@ class ClaudeWorker(threading.Thread):
             # prompt now would start the very turn that was called off.
             return
         self._apply_remote_control(session)
-        if self._fable_credit_blocked():
+        if self._cancelled or self._fable_credit_blocked():
+            # Stop can land while Remote Control is being asked for.
             return
         if self._prompt is not None and not session.send_user(self._prompt):
             self._fail("Could not send the prompt to Claude Code")
@@ -857,6 +898,10 @@ class ClaudeWorker(threading.Thread):
         self._turn_spend = {}
         self._limit_said = False
         text_parts: list[str] = []
+        # What Claude Code writes in place of an answer when a request fails.
+        # Its result says the same again, so it is kept until that is known.
+        request_error = ""
+        compacted = False
         first_assistant_seen = False
         complete = False
         died = False
@@ -951,6 +996,18 @@ class ClaudeWorker(threading.Thread):
                 if sid:
                     self._on_session(sid)
 
+            elif etype == "system" and event.get("subtype") == "compact_boundary":
+                # Asked for or automatic, this is the only word of it.
+                compacted = True
+                sizes = event.get("compact_metadata")
+                sizes = sizes if isinstance(sizes, dict) else {}
+                before, after = (self._count(sizes.get(k)) for k in ("pre_tokens", "post_tokens"))
+                self._on_activity(
+                    "notice",
+                    "Conversation compacted"
+                    + (f" from {before:,} to {after:,} tokens" if before and after else ""),
+                )
+
             elif etype == "stream_event":
                 # Token-level partials (--include-partial-messages): the same
                 # stream a terminal renders as it arrives. Text goes out as
@@ -1043,7 +1100,9 @@ class ClaudeWorker(threading.Thread):
                         # Claude's own words, as it writes them — streamed live to
                         # the list so the user reads the narration as it happens.
                         text = (block.get("text") or "").strip()
-                        if text:
+                        if text and event.get("error") and not from_subagent:
+                            request_error = text
+                        elif text:
                             if not from_subagent:
                                 text_parts.append(text)
                             kind = "subagent" if from_subagent else "assistant"
@@ -1115,7 +1174,7 @@ class ClaudeWorker(threading.Thread):
                     if not isinstance(block, dict):
                         continue
                     if block.get("type") == "tool_result":
-                        result = _tool_result_text(block.get("content"))
+                        result = _agent_answer(event) or _tool_result_text(block.get("content"))
                         task_call = task_calls.pop(str(block.get("tool_use_id") or ""), None)
                         report_tasks = self.on_tasks
                         if task_call and task_call[0] in claude_waits.TOOLS:
@@ -1142,7 +1201,7 @@ class ClaudeWorker(threading.Thread):
                         name = (
                             tool_names.get(call_id, "tool") if isinstance(call_id, str) else "tool"
                         )
-                        refused = _looks_like_refusal(result)
+                        refused = _was_refused(event, call_id, result)
                         first = " ".join(result.split())[:200]
                         verb = "Refused" if refused else "Failed"
                         self._on_activity("tool", f"{verb}: {name}: {first}")
@@ -1175,10 +1234,16 @@ class ClaudeWorker(threading.Thread):
                     )
                     continue
                 if event.get("is_error"):
-                    detail = (event.get("result") or "").strip()
+                    errors = event.get("errors")
+                    detail = str(event.get("result") or "").strip() or "; ".join(
+                        str(error) for error in (errors if isinstance(errors, list) else [])
+                    )
+                    request_error = ""
                     if _looks_like_auth_error(detail):
-                        self._fail(AUTH_HINT)
+                        self._fail(API_KEY_HINT if self._api_key else AUTH_HINT)
                         return
+                    if event.get("startup_failure_reason") == "resume_target_not_found":
+                        detail += ". Start a new conversation to go on."
                     note = detail or "Claude Code returned an error"
                     if text_parts:
                         # The turn answered before it ended badly. Saying how it
@@ -1221,6 +1286,10 @@ class ClaudeWorker(threading.Thread):
         if self._cancelled:
             return
 
+        if request_error:
+            text_parts.append(request_error)
+            self._on_activity("assistant", request_error)
+
         if died:
             # The stream ends before the process is reaped, so the code is
             # waited for rather than asked for once.
@@ -1228,14 +1297,16 @@ class ClaudeWorker(threading.Thread):
             session.wait_stderr()
             stderr_text = session.stderr_since(mark)
             if _looks_like_auth_error(stderr_text):
-                self._fail(AUTH_HINT)
+                self._fail(API_KEY_HINT if self._api_key else AUTH_HINT)
                 return
             if self._retry_without_prompt_tool(stderr_text):
                 # The installed Claude Code is older than the flag. Turn it off
                 # for the rest of the session and send the message again.
                 self._do_run()
                 return
-            if self._retry_without_partial_messages(stderr_text):
+            if self._retry_without_partial_messages(
+                stderr_text
+            ) or self._retry_without_thinking_display(stderr_text):
                 self._do_run()
                 return
             self._log_unfinished_turn(rc, complete, stderr_text)
@@ -1253,6 +1324,6 @@ class ClaudeWorker(threading.Thread):
             self._on_complete("\n\n".join(text_parts).strip())
             return
 
-        if not text_parts:
+        if not text_parts and not compacted:
             self._on_activity("notice", "Claude Code finished the turn without saying anything.")
         self._on_complete("\n\n".join(text_parts).strip())

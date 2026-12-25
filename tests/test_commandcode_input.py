@@ -6,6 +6,7 @@ from types import MethodType, SimpleNamespace
 import pytest
 
 import blindpilot_app as app
+import commandcode_backend
 from test_send_race import _DeadWorker, _panel
 
 
@@ -23,6 +24,8 @@ def panel(backend=app.BACKEND_COMMANDCODE):
         "_queue_message",
         "_send_queued_message",
         "_commandcode_command",
+        "_ask_commandcode_commands",
+        "_commandcode_commands_known",
     ):
         setattr(tab, name, MethodType(getattr(app.SessionPanel, name), tab))
     tab._backend_uploads_attachments = lambda: False
@@ -247,6 +250,11 @@ def offered(monkeypatch):
         "commandcode_agent_commands",
         lambda _cwd, wait=False: [("/ponytail", "Lazy mode"), ("/loop", "Repeat a task")],
     )
+    monkeypatch.setattr(
+        commandcode_backend,
+        "known_agent_commands",
+        lambda _cwd: [("/ponytail", "Lazy mode"), ("/loop", "Repeat a task")],
+    )
 
 
 @pytest.mark.parametrize(
@@ -276,6 +284,37 @@ def test_the_agents_own_commands_go_to_command_code_as_typed(command, offered):
     assert any(sent[0] == command for sent in tab.sent) or any(
         p[0] == command for p in tab._pending_messages
     )
+
+
+def test_a_folder_not_asked_yet_is_asked_off_the_windows_thread(monkeypatch):
+    """Asking starts Command Code, which took up to six seconds."""
+    asked_on = []
+
+    def ask(_cwd, wait=False):
+        asked_on.append(threading.current_thread())
+        return []
+
+    monkeypatch.setattr(commandcode_backend, "known_agent_commands", lambda _cwd: None)
+    monkeypatch.setattr(commandcode_backend, "commandcode_agent_commands", ask)
+    answered = threading.Event()
+    calls = []
+
+    def later(function, *args):
+        calls.append((function, args))
+        answered.set()
+
+    monkeypatch.setattr(app, "_call_after_alive", later)
+    tab = panel()
+    ran = []
+    tab._run_commandcode_console = ran.append
+    tab.prompt.SetValue("/context")
+    tab._on_send()
+    assert answered.wait(10) and ran == [] and tab.prompt.GetValue() == "/context"
+    assert asked_on[0] is not threading.current_thread()
+    function, args = calls[0]
+    function(*args)
+    # An empty answer is an answer: it is not asked again.
+    assert ran == ["/context"] and len(asked_on) == 1
 
 
 def test_plan_task_queues_a_real_prompt_and_changes_mode():

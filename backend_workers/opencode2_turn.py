@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import agent_backends as ab
 import opencode2
+from markdown_rows import SentenceStreamer
 
 
 # The events that end a run, one way or another.
@@ -56,6 +57,7 @@ class Opencode2Turn:
     _on_activity: Any
     _on_subagent: Any
     _on_question: Any
+    _on_permission: Any
     _on_session: Any
     _on_started: Any
     _accepting_input: Any
@@ -66,6 +68,10 @@ class Opencode2Turn:
     _v2_running: bool
     _v2_inbox: set[str]
     _v2_declined: bool
+    _v2_texts: dict[str, list]
+    context_tokens: Optional[tuple[int, int]]
+    session_replaced: bool
+    lost_session: bool
 
     if TYPE_CHECKING:
         # Provided by _TurnWorker and OpencodeWorker. Declared only for the
@@ -184,10 +190,11 @@ class Opencode2Turn:
             self._server.request("POST", f"{self._v2_session_path()}/compact", body={}, timeout=120)
         elif command is not None:
             name, arguments = command
+            body = self._v2_prompt_body(arguments)
             self._server.request(
                 "POST",
                 f"{self._v2_session_path()}/command",
-                body={"name": name, "text": arguments},
+                body={"name": name, **body},
                 timeout=120,
             )
         else:
@@ -241,9 +248,30 @@ class Opencode2Turn:
             self._fail(ab.opencode_error_text(exc, "Could not follow opencode's progress."))
             return
         try:
-            self._v2_open_session()
+            problem = ""
+            try:
+                self._v2_open_session()
+            except (OSError, ValueError) as exc:
+                problem = ab.opencode_error_text(exc, "Could not start an opencode conversation.")
+            if problem.startswith("Session not found") and self._session_id:
+                # Deleted, or in another database: every later message to it
+                # would fail the same way.
+                self.lost_session = True
+                if self._compact:
+                    problem = "opencode no longer has this conversation. Nothing was compacted."
+                else:
+                    self._session_id, problem = "", ""
+                    self.session_replaced = True
+                    self._on_activity(
+                        "notice",
+                        "opencode no longer has this conversation. Starting a new one, which "
+                        "does not know what was said before.",
+                    )
+                    self._v2_open_session()
         except (OSError, ValueError) as exc:
-            self._fail(ab.opencode_error_text(exc, "Could not start an opencode conversation."))
+            problem = ab.opencode_error_text(exc, "Could not start an opencode conversation.")
+        if problem:
+            self._fail(problem)
             return
         self._on_session(self._session_id)
         # Stop pressed while the conversation was being opened had nothing to
@@ -291,7 +319,9 @@ class Opencode2Turn:
         """Handle one event. True when the turn is over."""
         session = opencode2.event_session(kind, body)
         if kind == "session.created":
-            if self._session_id and body.get("parentID") == self._session_id and session:
+            # A subagent can start its own, and its requests need answers too.
+            parent = body.get("parentID")
+            if session and parent and (parent == self._session_id or parent in self._children):
                 self._v2_child_started(session, body)
             return False
         if session in self._children:
@@ -307,6 +337,10 @@ class Opencode2Turn:
             return False
         if kind in ("session.execution.started", "session.compaction.started"):
             self._v2_running = True
+            if kind == "session.compaction.started" and not self._compact:
+                self._on_activity(
+                    "notice", "The conversation is nearly full. opencode is summarizing it."
+                )
         elif kind == "session.inbox.enqueued":
             self._v2_inbox.add(str(body.get("inboxID") or ""))
         elif kind == "session.inbox.delivered":
@@ -314,13 +348,22 @@ class Opencode2Turn:
             # own; its delivery is what says this turn is under way.
             if str(body.get("inboxID") or "") in self._v2_inbox:
                 self._v2_running = True
+        elif kind == "session.text.delta":
+            self._v2_text(body, str(body.get("delta") or ""))
         elif kind == "session.text.ended":
             text = str(body.get("text") or "").strip()
             key = f"text:{body.get('assistantMessageID')}:{body.get('ordinal')}"
             if text and key not in self._emitted:
                 self._emitted.add(key)
                 self._answer.append(text)
-                self._on_activity("assistant", text)
+                if key in self._v2_texts:
+                    # The whole text settles it, had a piece not arrived.
+                    whole, heard = str(body["text"]), self._v2_texts[key][1]
+                    if whole.startswith(heard):
+                        self._v2_text(body, whole[len(heard) :], ended=True)
+                    self._v2_flush_text()
+                else:
+                    self._on_activity("assistant", text)
         elif kind == "session.reasoning.ended":
             text = str(body.get("text") or "").strip()
             key = f"reasoning:{body.get('assistantMessageID')}:{body.get('ordinal')}"
@@ -331,7 +374,15 @@ class Opencode2Turn:
             self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or "tool")
         elif kind == "session.tool.called":
             name = self._v2_tools.get(str(body.get("id") or ""), "tool")
-            self._on_activity("tool", ab._opencode_tool_label(name, body.get("input")))
+            # What was said before the tool is read before it.
+            self._v2_flush_text()
+            self._v2_child_resumed(name, body.get("input"))
+            if name != "question":
+                self._on_activity("tool", ab._opencode_tool_label(name, body.get("input")))
+        elif kind == "session.step.ended":
+            used = opencode2.prompt_tokens(body.get("tokens"))
+            if used:
+                self.context_tokens = (used, 0)
         elif kind == "session.tool.success":
             output = opencode2.tool_output(body.get("content"))
             if output:
@@ -340,7 +391,9 @@ class Opencode2Turn:
             name = self._v2_tools.get(str(body.get("id") or ""), "tool")
             self._on_activity("result", opencode2.error_text(body.get("error"), f"{name} failed"))
         elif kind == "session.retry.scheduled":
-            self._on_activity("tool", f"opencode is retrying (attempt {body.get('attempt') or 1})")
+            reason = opencode2.error_text(body.get("error"), "")
+            line = f"opencode is retrying (attempt {body.get('attempt') or 1})"
+            self._on_activity("tool", f"{line}: {reason}" if reason else line)
         elif kind == "permission.asked":
             self._v2_permission(body)
         elif kind == "form.created":
@@ -359,6 +412,7 @@ class Opencode2Turn:
                 # turn is that whole exchange, so it waits for that run.
                 self._v2_running = False
                 return False
+            self._v2_context_window()
             self._finish()
             return True
         elif kind == "session.execution.failed":
@@ -383,6 +437,41 @@ class Opencode2Turn:
             return True
         return False
 
+    def _v2_text(self, body: dict, delta: str, ended: bool = False) -> None:
+        """Speak the answer a sentence at a time while it is written."""
+        key = f"text:{body.get('assistantMessageID')}:{body.get('ordinal')}"
+        if key in self._emitted and not ended:
+            return
+        if key not in self._v2_texts:
+            self._v2_flush_text()
+            streamer = SentenceStreamer(lambda text: self._on_activity("assistant", text))
+            self._v2_texts[key] = [streamer, ""]
+        self._v2_texts[key][0].feed(delta)
+        self._v2_texts[key][1] += delta
+
+    def _v2_flush_text(self) -> None:
+        for streamer, _heard in self._v2_texts.values():
+            streamer.flush()
+
+    def _v2_context_window(self) -> None:
+        """How large the model's window is, which the event stream does not say."""
+        if self.context_tokens is None:
+            return
+        try:
+            usage = opencode2.data(
+                self._server.request(
+                    "GET",
+                    f"/api/experimental/session/{ab._path_part(self._session_id)}/context/usage",
+                    timeout=3,
+                )
+            )
+            window = usage.get("window") if isinstance(usage, dict) else None
+            limit = window.get("limit") if isinstance(window, dict) else None
+        except (OSError, ValueError):
+            return
+        if isinstance(limit, int):
+            self.context_tokens = (self.context_tokens[0], limit)
+
     # ----- agents the task tool started -----
 
     def _v2_child_started(self, child: str, body: dict) -> None:
@@ -390,8 +479,21 @@ class Opencode2Turn:
         name = ab.subagent_line(body.get("title") or body.get("agent"), 80)
         self._on_subagent(child, name or "Subagent", ab.SUBAGENT_RUNNING, "")
 
+    def _v2_child_resumed(self, tool: str, arguments: object) -> None:
+        """Follow a subagent that is sent more work: it is not created again."""
+        if tool != "subagent" or not isinstance(arguments, dict):
+            return
+        child = str(arguments.get("sessionID") or "")
+        if child and child != self._session_id and child not in self._children:
+            self._v2_child_started(child, {"title": arguments.get("description")})
+
     def _v2_child_event(self, child: str, kind: str, body: dict) -> None:
-        if kind == "session.text.ended":
+        if kind == "session.execution.started":
+            if self._children[child] != ab.SUBAGENT_RUNNING:
+                # Another round, such as reading what its own subagent found.
+                self._children[child] = ab.SUBAGENT_RUNNING
+                self._on_subagent(child, "", ab.SUBAGENT_RUNNING, "Working again")
+        elif kind == "session.text.ended":
             text = ab.subagent_line(body.get("text"))
             key = f"text:{body.get('assistantMessageID')}:{body.get('ordinal')}"
             if text and key not in self._emitted:
@@ -401,6 +503,7 @@ class Opencode2Turn:
             self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or "tool")
         elif kind == "session.tool.called":
             name = self._v2_tools.get(str(body.get("id") or ""), "tool")
+            self._v2_child_resumed(name, body.get("input"))
             self._on_subagent(child, "", "", ab._opencode_tool_label(name, body.get("input")))
         elif kind == "permission.asked":
             # A subagent asks its permissions on the same stream.
@@ -438,22 +541,39 @@ class Opencode2Turn:
             return
         action = str(body.get("action") or "")
         mode = self._permission_mode
+        reason, by_person = "", False
         if mode in ("bypassPermissions", "auto"):
             # Never "always": opencode 2 saves that for the whole project, and
             # it would go on allowing in the stricter modes and in opencode itself.
             reply = "once"
         elif mode == "acceptEdits" and action in ("edit", "write", "patch"):
             reply = "once"
+        elif mode in ("default", "acceptEdits") and self._on_permission is not None:
+            tool, details = opencode2.permission_details(body)
+            try:
+                asked = self._on_permission(tool, details, [])
+            except Exception:  # noqa: BLE001 - an unanswered request would hang the turn
+                asked = {}
+            asked = asked if isinstance(asked, dict) else {}
+            reply = "once" if asked.get("behavior") == "allow" else "reject"
+            reason, by_person = str(asked.get("message") or ""), True
         else:
             reply = "reject"
+        if reply == "reject" and not reason:
+            # A bare rejection ends the whole turn; one with a reason is read by
+            # the model, which goes on without the tool.
+            reason = "The permission mode does not allow this. Continue without it."
         answered = self._v2_send(
             "POST",
             f"{self._v2_session_path(owner)}/permission/{ab._path_part(request_id)}/reply",
-            {"decision": reply},
+            {"decision": reply, "message": reason} if reply == "reject" else {"decision": reply},
             "a permission request",
         )
         if answered and reply == "reject":
             self._v2_declined = True
+            if by_person:
+                # The person was asked, and heard their own answer.
+                return
             self._on_activity(
                 "tool",
                 f"Declined {action or 'a request'} — the permission mode does not allow it",

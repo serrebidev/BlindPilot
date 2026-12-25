@@ -42,6 +42,11 @@ class OpencodeWorker(_TurnWorker, Opencode2Turn):
         self._v2_running = False
         self._v2_inbox = set()
         self._v2_declined = False
+        self._v2_texts = {}
+        # Read by the window when the turn ends.
+        self.context_tokens = None
+        self.session_replaced = False
+        self.lost_session = False
 
     # ----- what the window drives -----
 

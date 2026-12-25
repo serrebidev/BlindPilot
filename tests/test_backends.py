@@ -319,12 +319,12 @@ def test_codex_stream_deltas_become_one_accessible_activity_row():
     worker = CodexWorker("test", None, ".", "default", **callbacks)
     worker._assistant_delta_seen.add("message-1")
     worker._assistant_streams["message-1"] = ["Blind", "Pilot", " ready."]
-    worker._assistant_parts.extend(["Blind", "Pilot", " ready."])
+    worker._answers["message-1"] = "BlindPilot ready."
 
     worker._item_completed({"id": "message-1", "type": "agentMessage", "text": "BlindPilot ready."})
 
     assert events == [("assistant", "BlindPilot ready.")]
-    assert "".join(worker._assistant_parts) == "BlindPilot ready."
+    assert worker._answers == {"message-1": "BlindPilot ready."}
 
 
 def test_freebuff_catalog_is_discovered_at_runtime_and_preferred_is_default(
@@ -1151,14 +1151,13 @@ def test_only_the_backends_with_a_compaction_command_offer_one():
 
     assert BACKENDS[BACKEND_CLAUDE].supports_compaction is True
     assert BACKENDS[BACKEND_CODEX].supports_compaction is True
-    # FreeBuff's CLI has no compaction command at all.
-    assert BACKENDS[BACKEND_FREEBUFF].supports_compaction is False
+    assert BACKENDS[BACKEND_FREEBUFF].supports_compaction is True
+    assert compaction_request(BACKEND_FREEBUFF) == ("/compact", {})
 
     # Claude Code acts on "/compact" as an ordinary message; Codex needs its
     # worker told, because the text alone would mean nothing to it.
     assert compaction_request(BACKEND_CLAUDE) == ("/compact", {})
     assert compaction_request(BACKEND_CODEX) == ("/compact", {"compact": True})
-    assert compaction_request(BACKEND_FREEBUFF) is None
 
 
 class _ScriptedOpencodeServer:
@@ -2554,36 +2553,41 @@ def test_usage_keeps_two_codex_windows_that_would_be_called_the_same_thing():
     assert "40% used" in lines[1]
 
 
-def test_usage_reports_the_freebuff_credit_balance_and_when_the_cycle_refills(monkeypatch):
-    """FreeBuff counts credits rather than filling a window, and says so."""
+def test_usage_reports_the_freebucks_left_today_and_in_the_wallet(monkeypatch):
+    """The figures an account on 0.2.39 was sent on 2026-12-25."""
     monkeypatch.setattr(
         agent_backends,
         "_freebuff_usage_payload",
         lambda _timeout: {
-            "type": "usage-response",
-            "usage": 250,
-            "remainingBalance": 750,
-            "next_quota_reset": "2026-10-08T04:25:51.218Z",
+            "freebucks": {
+                "balance": 250,
+                "daily": {
+                    "limit": 105,
+                    "spent": 50,
+                    "remaining": 55,
+                    "resetAt": "2026-12-26T07:00:00.000Z",
+                },
+                "wallet": {"balance": 195},
+            }
         },
     )
     lines = agent_backends.backend_usage_lines(BACKEND_FREEBUFF, "freebuff")
-    assert _usage_labels(lines) == ["Credit balance"]
-    # What is left is the figure worth hearing first; the fraction follows it.
-    assert "750 credits left" in lines[0]
-    assert "250 credits used this cycle" in lines[0]
-    assert "25% used" in lines[0]
+    assert _usage_labels(lines) == ["Freebucks today", "Freebucks wallet"]
+    assert "55 of 105 left" in lines[0]
+    assert "48% used" in lines[0]
     assert "resets" in lines[0]
+    assert "195 left" in lines[1]
 
 
-def test_usage_says_what_is_left_even_when_the_cycle_held_nothing(monkeypatch):
+def test_usage_says_what_is_left_even_when_the_day_held_nothing(monkeypatch):
     """An empty balance has no fraction to report, and still has a figure."""
     monkeypatch.setattr(
         agent_backends,
         "_freebuff_usage_payload",
-        lambda _timeout: {"usage": 0, "remainingBalance": 0, "next_quota_reset": None},
+        lambda _timeout: {"freebucks": {"daily": {"limit": 0, "remaining": 0}}},
     )
     lines = agent_backends.backend_usage_lines(BACKEND_FREEBUFF, "freebuff")
-    assert lines == ["Credit balance: 0 credits left, 0 credits used this cycle"]
+    assert lines == ["Freebucks today: 0 of 0 left"]
 
 
 # Held before the fixture that keeps the rest of the suite off the network

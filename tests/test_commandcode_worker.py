@@ -96,6 +96,7 @@ def _run(
     auto_context_tokens=None,
     model="gpt-5.5",
     prompt="do the thing",
+    on_subagent=None,
 ):
     rec = _Recorder()
     worker = CommandcodeWorker(
@@ -114,6 +115,7 @@ def _run(
         on_complete=rec.callback("complete"),
         on_failed=rec.callback("failed"),
         on_done=rec.callback("done"),
+        on_subagent=on_subagent,
     )
     worker.start()
     worker.join(20)
@@ -1252,7 +1254,9 @@ def test_a_hook_block_repeats_the_reason_the_hook_gave(worker_env):
 
     _worker, rec = _run()
 
-    assert any("Blocked: write_file: Error:" in t for t in rec.activity("tool"))
+    assert "Blocked: write_file" in rec.activity("tool")
+    # Not its advice to pass --yolo, which nobody in a window can do.
+    assert any("only in Bypass permissions mode" in t for t in rec.activity("notice"))
 
 
 def test_a_turn_that_permission_denied_stopped_says_so(worker_env):

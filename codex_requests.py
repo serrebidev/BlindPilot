@@ -9,6 +9,7 @@ from __future__ import annotations
 import collections
 from typing import Optional, Sequence
 
+import agent_backends
 from questions import Question, QuestionOption
 
 # Auto-review denials kept per conversation for /approve, as Codex's own CLI does.
@@ -23,14 +24,50 @@ def _dict(value: object) -> dict:
 # ----- approvals -----
 
 
-def approval_request(params: dict, kind: str, agent: str = "") -> tuple[str, dict]:
+FILE_CHANGE_WORDS = {"add": "Added", "delete": "Deleted", "update": "Edited"}
+# Of a change's text, how much the permission dialog shows.
+_SHOWN_CHANGE = 20_000
+
+
+def file_change_lines(changes: object) -> list[str]:
+    """What a file change did to each file, one line per file."""
+    lines = []
+    for change in changes if isinstance(changes, list) else []:
+        path = _dict(change).get("path")
+        if not path:
+            continue
+        kind = change.get("kind")
+        moved = _dict(kind).get("move_path")
+        word = str(_dict(kind).get("type") or kind or "")
+        line = f"{FILE_CHANGE_WORDS.get(word, 'Changed')}: {path}"
+        lines.append(f"{line}, moved to {moved}" if moved else line)
+    return lines
+
+
+def approval_request(
+    params: dict, kind: str, agent: str = "", changes: object = None
+) -> tuple[str, dict]:
     """The tool name and the details to show for a command, file or network approval."""
+    params = dict(params)
+    if params.get("command"):
+        params["command"] = agent_backends.codex_command(params["command"])
     network = _dict(params.get("networkApprovalContext"))
     if network.get("host"):
         tool = f"network access to {network['host']}"
     else:
         tool = str(params.get("command") or params.get("tool") or kind)
     payload = {key: params[key] for key in ("command", "cwd", "reason") if params.get(key)}
+    files = file_change_lines(changes)
+    if files:
+        payload["files"] = "\n".join(files)
+        text = "\n\n".join(
+            f"{change['path']}\n{change['diff']}"
+            for change in changes  # type: ignore[attr-defined]
+            if _dict(change).get("path") and change.get("diff")
+        )
+        payload["changes"] = (
+            text if len(text) <= _SHOWN_CHANGE else f"{text[:_SHOWN_CHANGE]}\n(more not shown)"
+        )
     if network.get("host"):
         payload["network"] = f"{network.get('protocol') or ''} {network['host']}".strip()
     if params.get("grantRoot"):

@@ -3,6 +3,39 @@
 
 # Audit: the FreeBuff backend
 
+## Full audit on FreeBuff 0.2.39, 2026-12-25
+
+Every item was seen live through the real worker, or read from FreeBuff's
+compiled source where it says so.
+
+1. **A message ending in an @ mention was never sent.** The file menu it opens
+   takes the Enter. A trailing space closes it.
+2. **The chosen model was ignored.** 0.2.39 goes by `freebuffModelKey`, from a
+   list its server keeps for the account, and resumes the session of a killed
+   terminal with that session's model. BlindPilot now writes the key and drops
+   the record left by a closed terminal that ran another model. The list comes
+   from `/api/v1/freebuff/models`, matched to ids by FreeBuff's own digest.
+   This replaces the claim below that a session's model cannot be changed.
+3. **Turns that could not end ran for an hour**: `/diagnostics` and other
+   commands that only print, `/plan` with no request, `!command`, and a lone
+   `help`, `new`, `exit` or `logout`, which the composer runs as commands.
+4. **Answers were read twice.** A progress line that is not in the saved answer,
+   a table or a code block made the comparison fail and the whole answer was
+   read again. It is compared line by line now. The same comparison could skip
+   a short answer that the progress line had quoted.
+5. **A scrolled answer was read as reasoning**, because the first line on the
+   screen lost its indent. Table borders and the scroll bar were read too.
+6. **Service errors were lost** (from source: the saved message's `userError`).
+7. **Usage was always empty.** `/api/v1/usage` is 404. Freebucks come with
+   `/api/v1/freebuff/session`.
+8. **Compacting works** (`/compact`) and is offered now.
+
+Also checked live and right: single and multiple choice questions, a terminal
+command, a pasted message of 120 lines, a project below a Git root, resuming.
+
+Not checked: macOS and Linux live, a real service error, `/logout`, and the model
+picker, which this account is never shown. Reasoning effort is not offered.
+
 ## Live recheck on FreeBuff 0.2.39, 2026-12-25
 
 A user heard "FreeBuff is still starting", then a dropped-session error, on every

@@ -6,7 +6,6 @@ request to Codex runs on a worker; the rows are built by plain functions.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -76,7 +75,7 @@ def _codex_cli(*arguments: str, timeout: int = 180, cwd: Optional[str] = None) -
         raise ab.CodexRefused("Codex is not installed")
     try:
         done = subprocess.run(
-            [binary, *arguments],
+            [ab._codex_app_server_binary(binary), *arguments],
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -230,50 +229,67 @@ MCP_ACTIONS = (
 
 
 def plugin_rows(result: dict) -> list[Row]:
-    """Installed plugins first, followed by the CLI's available catalog."""
+    """Installed plugins first, then what can be installed.
+
+    OpenAI's own catalog holds thousands, too many for a list, so of those only
+    the ones it features are offered.
+    """
+    featured = result.get("featuredPluginIds") or []
     rows: dict[str, Row] = {}
-    for plugin in _rows(result.get("installed")) + _rows(result.get("available")):
-        plugin_id = str(plugin.get("pluginId") or "")
-        if not plugin_id or plugin_id in rows:
-            continue
-        installed = bool(plugin.get("installed"))
-        name = str(plugin.get("name") or plugin_id)
-        market = str(plugin.get("marketplaceName") or "")
-        state = "not installed"
-        if installed:
-            state = "installed, on" if plugin.get("enabled") else "installed, off"
-        details = [f"From: {market}"]
-        if plugin.get("version"):
-            details.append(f"Version: {plugin['version']}")
-        rows[plugin_id] = Row(
-            f"{name}, {state}",
-            "\n".join(details),
-            {"id": plugin_id, "name": name, "marketplace": market, "installed": installed},
-        )
+    for marketplace in _rows(result.get("marketplaces")):
+        market, path = str(marketplace.get("name") or ""), marketplace.get("path")
+        for plugin in _rows(marketplace.get("plugins")):
+            plugin_id = str(plugin.get("id") or "")
+            installed = bool(plugin.get("installed"))
+            if not plugin_id or not (installed or path or plugin_id in featured):
+                continue
+            shown = _dict(plugin.get("interface"))
+            name = str(shown.get("displayName") or plugin.get("name") or plugin_id)
+            state = "not installed"
+            if installed:
+                state = "installed, on" if plugin.get("enabled") else "installed, off"
+            details = [f"From: {market}"]
+            version = plugin.get("localVersion") or plugin.get("version")
+            if version:
+                details.append(f"Version: {version}")
+            if shown.get("shortDescription"):
+                details.append(str(shown["shortDescription"]))
+            remote = str(plugin.get("remotePluginId") or "")
+            source = (
+                {"marketplacePath": path, "pluginName": plugin.get("name")}
+                if path
+                else {"remoteMarketplaceName": market, "pluginName": remote}
+            )
+            rows[plugin_id] = Row(
+                f"{name}, {state}",
+                "\n".join(details),
+                {
+                    "id": plugin_id,
+                    "name": name,
+                    "marketplace": market,
+                    "installed": installed,
+                    "install": source,
+                    "uninstall": plugin_id if path else remote or plugin_id,
+                },
+            )
     return sorted(rows.values(), key=lambda row: (not row.data["installed"], row.label.lower()))
 
 
 def load_plugins(cwd: str) -> Work:
-    def work(_ask: ab.CodexAsk) -> list[Row]:
-        raw = _codex_cli("plugin", "list", "--available", "--json", cwd=cwd or None)
-        try:
-            return plugin_rows(_dict(json.loads(raw)))
-        except ValueError:
-            raise ab.CodexRefused("Codex did not return a plugin list") from None
-
-    return work
+    # Not `codex plugin list`: with OpenAI's whole catalog it never finishes.
+    return lambda ask: plugin_rows(ask("plugin/list", {"cwds": [cwd] if cwd else None}, 60))
 
 
-def _plugin_install(_ask: ab.CodexAsk, row: Row) -> str:
-    _codex_cli("plugin", "add", row.data["id"])
+def _plugin_install(ask: ab.CodexAsk, row: Row) -> str:
+    ask("plugin/install", row.data["install"], 180)
     return (
         f"{row.data['name']} installed. Start a new conversation to use it. "
         "If it needs an account, sign in under Codex MCP Servers"
     )
 
 
-def _plugin_remove(_ask: ab.CodexAsk, row: Row) -> str:
-    _codex_cli("plugin", "remove", row.data["id"])
+def _plugin_remove(ask: ab.CodexAsk, row: Row) -> str:
+    ask("plugin/uninstall", {"pluginId": row.data["uninstall"]}, 60)
     return f"{row.data['name']} removed"
 
 

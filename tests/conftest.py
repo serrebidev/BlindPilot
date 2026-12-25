@@ -153,6 +153,8 @@ def the_usage_report_stays_off_the_network(monkeypatch):
     import copilot_backend
 
     monkeypatch.setattr(agent_backends, "_freebuff_usage_payload", lambda _timeout: None)
+    monkeypatch.setattr(agent_backends, "_freebuff_get", lambda _path, _timeout: None)
+    monkeypatch.setattr(agent_backends, "_freebuff_live_cache", None)
     monkeypatch.setattr(agent_backends, "_codex_activity_result", lambda _binary, _timeout: None)
     monkeypatch.setattr(agent_backends, "_hermes_usage_payload", lambda _binary, _timeout: None)
     monkeypatch.setattr(commandcode_backend, "commandcode_credits", lambda _timeout=10: None)

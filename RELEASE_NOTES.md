@@ -1,3 +1,25 @@
+# BlindPilot 0.81.4
+
+This release fixes problems found by testing FreeBuff, Claude Code, Codex, Command Code and opencode from start to finish.
+
+**Three fixes to know about first.**
+
+- Command Code could run PowerShell commands without asking in Default, Accept Edits and Auto. It no longer can. Command Code changes files and runs commands only in Bypass permissions mode, and BlindPilot now says so when something is blocked.
+- Claude Code could edit files in Plan mode, if you had approved a plan earlier and then chose Plan again.
+- Checking your Codex limits could sign out a ChatGPT account you added in Chat. If yours stopped working, sign in to it again.
+
+**opencode.** You hear the answer while it is being written. In Default and Accept Edits, opencode's permission requests now come to you; before, they were refused and the reply ended there. Files attached to a slash command are sent. Agents started by other agents can ask you things too. If a conversation no longer exists, BlindPilot says so and starts a new one.
+
+**Command Code.** The slash command list is complete again. The first slash command in a folder no longer freezes the window. Errors are read once, retries say why, and an agent that stops with the reply is no longer shown as running.
+
+**Codex.** Questions open a dialog on current models, agents are listed, and Accept Edits asks about commands instead of refusing them. Compact no longer waits for ever. The plugin list opens. Approving a file change shows the change.
+
+**Claude Code.** Switching between your subscription and API credits takes effect at once. BlindPilot recognises session limits, so it can wait for the reset. You hear summaries of Claude's thinking.
+
+**FreeBuff.** The model you choose is the one it uses. A message that ends with an @ mention is sent. Answers are no longer read twice. Usage shows your Freebucks, and Compact works.
+
+**"The input line is too long" is gone** for Claude Code, Codex, Command Code and opencode on Windows.
+
 # BlindPilot 0.81.3
 
 **FreeBuff works on computers where it never got past starting.** BlindPilot said FreeBuff was still starting, then that it had dropped its session, although FreeBuff was ready. BlindPilot did not recognise how FreeBuff starts on some computers. Now your message is sent.

@@ -1328,7 +1328,7 @@ def test_a_stopped_turn_looks_for_its_own_name_before_it_leaves():
 
     assert worker._turn_id == "turn-9"
     assert worker._turn_id_known.is_set()
-    assert worker._assistant_parts == [], "a stopped turn kept reading what Codex said"
+    assert worker._answers == {}, "a stopped turn kept reading what Codex said"
 
 
 def test_a_turn_codex_refused_leaves_the_thread_alone():

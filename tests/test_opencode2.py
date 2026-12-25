@@ -683,9 +683,10 @@ def test_permission_requests_are_answered_by_mode(monkeypatch, mode, action, dec
         _event("session.execution.succeeded"),
     ]
     _seen, server, _worker = _turn(events, monkeypatch, permission_mode=mode)
-    assert server.sent("POST", "/api/session/ses_2/permission/per_1/reply") == {
-        "decision": decision
-    }
+    sent = server.sent("POST", "/api/session/ses_2/permission/per_1/reply")
+    assert sent["decision"] == decision
+    # Without a reason a refusal ends the whole turn.
+    assert ("message" in sent) == (decision == "reject")
 
 
 _FORM = {
@@ -1011,9 +1012,8 @@ def test_a_declined_permission_ends_the_turn_without_calling_it_a_failure(monkey
         _event("session.execution.interrupted", reason="user"),
     ]
     seen, server, _worker = _turn(events, monkeypatch)
-    assert server.sent("POST", "/api/session/ses_2/permission/per_1/reply") == {
-        "decision": "reject"
-    }
+    sent = server.sent("POST", "/api/session/ses_2/permission/per_1/reply")
+    assert sent["decision"] == "reject"
     assert seen["failed"] == [] and seen["complete"] == [""]
     assert ("notice", "opencode ended the turn there.") in seen["activity"]
 

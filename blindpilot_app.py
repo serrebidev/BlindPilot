@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.3"
+APP_VERSION = "0.81.4"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -838,7 +838,8 @@ def _parse_current_model(text: str) -> tuple[str, str]:
     match = re.search(r"Current model:\s*([^\n(]+)(?:\(effort:\s*([^)]*)\))?", text, re.I)
     if not match:
         return "", ""
-    return match.group(1).strip(), (match.group(2) or "").strip()
+    # 2.1.358 puts the name in backticks, as it does an alias's.
+    return match.group(1).strip("` "), (match.group(2) or "").strip()
 
 
 def _parse_alias_target(text: str) -> str:
@@ -1298,14 +1299,11 @@ _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
 
 _CLAUDE_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/compact [instructions]", "Compact with custom summary instructions"),
+    ("/context", "Show what fills this conversation's context"),
     ("/cost", "Show token usage and cost for this session"),
     ("/init", "Create or update CLAUDE.md in the current directory"),
-    ("/login", "Switch Claude account or re-authenticate"),
-    ("/logout", "Sign out of Claude"),
-    ("/memory", "Open memory files in the editor"),
-    ("/pr_comments", "View pull request comments"),
-    ("/release-notes", "Show Claude Code release notes"),
-    ("/review", "Review a file or directory"),
+    ("/review [pull request]", "Review the current changes, or a pull request"),
+    ("/security-review", "Look for security problems in the current changes"),
 ]
 
 # opencode's own commands are not a fixed list: a project can define its own,
@@ -1382,10 +1380,10 @@ _FREEBUFF_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/history", "Open FreeBuff conversation history [BlindPilot]"),
     ("/diagnostics", "Show FreeBuff's resource usage and tool processes"),
     ("/init", "Create project instructions"),
-    ("/usage", "Show FreeBuff credit usage [BlindPilot]"),
+    ("/usage", "Show the Freebucks you have left [BlindPilot]"),
     ("/review", "Review the current changes"),
-    ("/plan", "Plan before making changes"),
-    ("/theme:toggle", "Toggle FreeBuff's terminal theme"),
+    ("/plan [request]", "Plan before making changes"),
+    ("/interview [request]", "Answer questions that turn a request into a specification"),
     ("/logout", "Sign out of FreeBuff"),
 ]
 
@@ -1552,7 +1550,7 @@ def _slash_commands_for_backend(backend: str, cwd: Optional[str] = None) -> list
             if name.lower() not in have:
                 have.add(name.lower())
                 commands.append((name, description or f"Run Command Code's {name[1:]}"))
-        for name, description in commandcode_console_commands():
+        for name, description in commandcode_console_commands(cwd):
             if name.lower() not in have:
                 have.add(name.lower())
                 commands.append((name, f"{description} [Command Code console]"))
@@ -9596,6 +9594,12 @@ class SessionPanel(wx.Panel):
         if state is None or not binary:
             self._announce("Error: Codex is not installed, so banked resets cannot be read")
             return
+        if state.get("failed"):
+            self._announce(
+                "Error: Codex did not answer, so banked resets could not be read. "
+                "Check that Codex is signed in, with /status."
+            )
+            return
         count = int(state.get("banked_count") or 0)
         windows = state.get("windows") or []
         if count < 1:
@@ -11974,26 +11978,27 @@ class SessionPanel(wx.Panel):
                 else "Error: No response to copy or clipboard unavailable"
             )
         elif name == "/help":
-            text = "Enter queues a follow-up while Command Code is running. Steer stops and resumes with your instruction. Stop pauses queued messages.\n\n"
-            text += "\n".join(
-                f"{command}: {description}"
-                for command, description in _slash_commands_for_backend(BACKEND_COMMANDCODE)
-            )
-            text += (
-                "\n\nAny other slash command works too. Command Code's skills and mod commands "
-                "go to Command Code as typed. Its console commands run in Command Code's own "
-                "console, off screen, on this conversation, and what they show is added here. "
-                "A command that opens a menu lists the choices; pick one with BlindPilot's own "
-                "control for it, or in Command Code's console."
-            )
-            with ReadView(self, text, "Command Code commands") as dialog:
-                dialog.ShowModal()
-        else:
-            from commandcode_backend import commandcode_agent_commands
+            self._announce("Collecting Command Code's commands")
+            cwd = self.cwd
 
-            # Cached per folder after the first look (a couple of seconds).
-            offered = {n.lower() for n, _ in commandcode_agent_commands(self.cwd, wait=True)}
-            if name in offered:
+            def collect() -> None:
+                _call_after_alive(
+                    self._show_commandcode_help,
+                    _slash_commands_for_backend(BACKEND_COMMANDCODE, cwd),
+                )
+
+            # Command Code itself is asked, which takes seconds the first time.
+            threading.Thread(target=collect, daemon=True).start()
+        else:
+            import commandcode_backend
+
+            offered = getattr(self, "_commandcode_offered", None)
+            if offered is None:
+                offered = commandcode_backend.known_agent_commands(self.cwd)
+            if offered is None:
+                self._ask_commandcode_commands(raw)
+                return True
+            if name in {known.lower() for known, _ in offered}:
                 # A skill, a mod's command, /loop, /peek: Command Code's agent
                 # runs these itself, so they go out as typed.
                 return False
@@ -12003,6 +12008,45 @@ class SessionPanel(wx.Panel):
             return True
         self.prompt.SetValue("")
         return True
+
+    def _ask_commandcode_commands(self, raw: str) -> None:
+        """Find out what Command Code's agent offers in this folder, then send `raw`."""
+        self._announce(f"Checking {raw.split()[0]} with Command Code")
+        cwd = self.cwd
+
+        def ask() -> None:
+            from commandcode_backend import commandcode_agent_commands
+
+            _call_after_alive(
+                self._commandcode_commands_known, raw, commandcode_agent_commands(cwd, wait=True)
+            )
+
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _commandcode_commands_known(self, raw: str, offered: list[tuple[str, str]]) -> None:
+        if not self or self.prompt.GetValue().strip() != raw:
+            return
+        # Even an empty answer settles it, or the same question would be asked again.
+        self._commandcode_offered: Optional[list[tuple[str, str]]] = offered
+        try:
+            self._on_send()
+        finally:
+            self._commandcode_offered = None
+
+    def _show_commandcode_help(self, commands: list[tuple[str, str]]) -> None:
+        if not self:
+            return
+        text = "Enter queues a follow-up while Command Code is running. Steer stops and resumes with your instruction. Stop pauses queued messages.\n\n"
+        text += "\n".join(f"{command}: {description}" for command, description in commands)
+        text += (
+            "\n\nAny other slash command works too. Command Code's skills and mod commands "
+            "go to Command Code as typed. Its console commands run in Command Code's own "
+            "console, off screen, on this conversation, and what they show is added here. "
+            "A command that opens a menu lists the choices; pick one with BlindPilot's own "
+            "control for it, or in Command Code's console."
+        )
+        with ReadView(self, text, "Command Code commands") as dialog:
+            dialog.ShowModal()
 
     def _codex_task_command(self, raw: str) -> bool:
         """Run a Codex command through the app-server request behind it.
@@ -12676,10 +12720,10 @@ class SessionPanel(wx.Panel):
         cwd, session = self.cwd, self._session_id or ""
 
         def run() -> None:
-            from commandcode_backend import commandcode_console_command
+            import commandcode_backend
 
             try:
-                text = commandcode_console_command(command, cwd, session)
+                text = commandcode_backend.commandcode_console_command(command, cwd, session)
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 text = f"Error: {command} could not be run in Command Code's console: {exc}"
             wx.CallAfter(self._commandcode_console_done, command, text)
@@ -13584,8 +13628,8 @@ class SessionPanel(wx.Panel):
 
         Compaction replaces the conversation so far with a summary of it, which
         is how a long session keeps going once its context window fills up.
-        Claude Code takes it as a message; Codex has a request of its own for
-        it; FreeBuff's CLI cannot do it at all.
+        Claude Code and FreeBuff take it as a message; Codex has a request of
+        its own for it.
         """
         backend = self.selected_backend()
         request = compaction_request(backend)

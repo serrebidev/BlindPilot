@@ -731,15 +731,15 @@ def test_compacting_codex_tells_its_worker_rather_than_typing_a_command():
     assert calls["sent"] == [{"compact": True}]
 
 
-def test_freebuff_says_plainly_that_it_cannot_compact():
+def test_gemini_says_plainly_that_it_cannot_compact():
     """Silence here would read as a broken command rather than a missing one."""
-    compact, panel, calls = _compaction_panel("freebuff", "chat-1")
+    compact, panel, calls = _compaction_panel("gemini", "chat-1")
 
     compact(panel)
 
     assert calls["sent"] == []
     assert calls["announced"] == [
-        "Error: FreeBuff cannot compact a conversation. Start a new conversation instead"
+        "Error: Gemini CLI cannot compact a conversation. Start a new conversation instead"
     ]
 
 

@@ -338,6 +338,42 @@ def execution_error(error: object) -> str:
     return message
 
 
+def prompt_tokens(tokens: object) -> int:
+    """The context a step carried: what was sent, cached or not."""
+    if not isinstance(tokens, dict):
+        return 0
+    cache = tokens.get("cache")
+    cache = cache if isinstance(cache, dict) else {}
+    counts = (tokens.get("input"), cache.get("read"), cache.get("write"))
+    return int(sum(count for count in counts if isinstance(count, (int, float))))
+
+
+# Longest change shown in the permission dialog, in characters.
+_SHOWN_CHANGE = 20_000
+
+
+def permission_details(request: dict) -> tuple[str, dict]:
+    """A ``permission.asked`` request as the permission dialog's tool and details."""
+    action = str(request.get("action") or "a tool")
+    resources = [str(item) for item in request.get("resources") or []]
+    metadata = request.get("metadata")
+    details: dict = {}
+    if request.get("message"):
+        details["reason"] = str(request["message"])
+    if resources:
+        details["command" if action == "shell" else "for"] = "\n".join(resources)
+    files = metadata.get("files") if isinstance(metadata, dict) else None
+    changes = "\n\n".join(
+        str(entry["patch"])
+        for entry in (files if isinstance(files, list) else [])
+        if isinstance(entry, dict) and entry.get("patch")
+    )
+    if changes:
+        cut = len(changes) > _SHOWN_CHANGE
+        details["changes"] = changes[:_SHOWN_CHANGE] + ("\n(more not shown)" if cut else "")
+    return action, details
+
+
 def tool_output(content: object) -> str:
     """The text a finished tool handed back, files named rather than inlined."""
     lines: list[str] = []

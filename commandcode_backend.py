@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -88,9 +89,30 @@ def commandcode_credentials() -> Optional[dict]:
     return payload if isinstance(payload, dict) and payload else None
 
 
+def commandcode_program(binary: str) -> list[str]:
+    """What the Windows `command-code.cmd` starts: node and the CLI's script.
+
+    cmd.exe limits a line to 8191 characters, which its AutoRun scripts and a
+    long PATH count against, and it reads an `&` or `%` in a folder's name.
+    Anything but npm's own wrapper is started as it came.
+    """
+    if not binary.lower().endswith(".cmd"):
+        return [binary]
+    folder = Path(binary).parent
+    script = folder / "node_modules" / "command-code" / "dist" / "index.mjs"
+    beside = folder / "node.exe"
+    node = (
+        str(beside)
+        if beside.is_file()
+        else shutil.which("node.exe", path=agent_backends.subprocess_env(binary)["PATH"])
+    )
+    return [node, str(script)] if node and script.is_file() else [binary]
+
+
 def _probe(binary: str, args: list[str], timeout: int) -> tuple[Optional[int], str]:
     """One short CLI command, through the shared probe the suite can fence."""
-    return agent_backends._probe_backend(binary, args, timeout)
+    program, *before = commandcode_program(binary)
+    return agent_backends._probe_backend(program, [*before, *args], timeout)
 
 
 def _says_signed_out(text: str) -> bool:
@@ -377,7 +399,7 @@ def commandcode_model_options(
     else:
         try:
             proc = subprocess.Popen(  # noqa: S603 - fixed CLI argument, no shell
-                [binary, "--list-models"],
+                [*commandcode_program(binary), "--list-models"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -447,6 +469,13 @@ _AGENT_COMMANDS_LOCK = threading.Lock()
 _AGENT_COMMANDS_INFLIGHT: dict[str, threading.Event] = {}
 
 
+def known_agent_commands(cwd: Optional[str]) -> Optional[list[tuple[str, str]]]:
+    """The agent's commands if this folder was asked lately. Never waits."""
+    with _AGENT_COMMANDS_LOCK:
+        hit = _AGENT_COMMANDS.get(str(cwd or ""))
+    return hit[1] if hit and time.monotonic() - hit[0] < _AGENT_COMMANDS_TTL else None
+
+
 def commandcode_agent_commands(cwd: Optional[str], wait: bool = False) -> list[tuple[str, str]]:
     """The slash commands Command Code's agent offers in `cwd`, as (/name, description).
 
@@ -499,7 +528,7 @@ def _fetch_agent_commands(cwd: str) -> list[tuple[str, str]]:
         return []
     try:
         proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-            [binary, "acp"],
+            [*commandcode_program(binary), "acp"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -601,7 +630,7 @@ def _fetch_agent_commands(cwd: str) -> list[tuple[str, str]]:
 # input box, hints and footers. None of it is the command's answer.
 _CONSOLE_CHROME = re.compile(
     r"^(# Command Code v|# models:|# [~A-Za-z].*[\\/]|Press Esc to return|❯ Ask your question|"
-    r"\? for shortcuts|"
+    r"\? for shortcuts|Your \d+ Wrapped is ready|Background tasks now running|"
     r"» permission|◼ Ran \d+ session start hook|◼ .* is free and uses shared capacity)"
 )
 _MENU_HINT = re.compile(r"↑/↓|Enter (to )?(confirm|select)|esc to (cancel|close|go back)", re.I)
@@ -639,7 +668,7 @@ def commandcode_console_command(
     binary = agent_backends.find_backend_cli(BACKEND_COMMANDCODE)
     if not binary:
         return "Command Code is not installed."
-    args = [binary, "-t", "--skip-onboarding"]
+    args = [*commandcode_program(binary), "-t", "--skip-onboarding"]
     if session_id:
         args += ["--resume", session_id]
     args.append(command)
@@ -666,11 +695,14 @@ def commandcode_console_command(
     finally:
         ended.set()
         try:
-            terminal.terminate(force=True)
+            # Not terminate(): the hidden console itself would stay behind.
+            terminal.close(force=True)
         except Exception:  # noqa: BLE001 - already gone
             pass
     history = [
-        "".join(cell.data for _, cell in sorted(line.items())) for line in screen.history.top
+        # A cell the console skipped over is missing from the line, not blank.
+        "".join(line[column].data if column in line else " " for column in range(180))
+        for line in screen.history.top
     ]
     text = _console_text(history + list(screen.display))
     if _MENU_HINT.search(text):
@@ -685,26 +717,35 @@ def commandcode_console_command(
 _CONSOLE_COMMANDS: list[tuple[str, str]] = []
 
 
-def commandcode_console_commands() -> list[tuple[str, str]]:
-    """The console's built-in slash commands, from `command-code --help`."""
+def commandcode_console_commands(cwd: Optional[str] = None) -> list[tuple[str, str]]:
+    """The console's built-in slash commands, from `command-code --help`.
+
+    1.100 lists them only in the console's own `/help`, which takes several
+    seconds and is asked when there is a folder to start it in.
+    """
     if _CONSOLE_COMMANDS:
         return _CONSOLE_COMMANDS
     binary = agent_backends.find_backend_cli(BACKEND_COMMANDCODE)
     if not binary:
         return []
     code, text = _probe(binary, ["--help"], CLI_PROBE_TIMEOUT)
-    if code != 0:
+    found = _listed_commands(text) if code == 0 else []
+    if not found and cwd:
+        found = _listed_commands(commandcode_console_command("/help", cwd))
+    _CONSOLE_COMMANDS[:] = found
+    return found
+
+
+def _listed_commands(text: str) -> list[tuple[str, str]]:
+    """The "Slash Commands" section of Command Code's help, as (/name, description)."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if "Slash Commands" not in lines:
         return []
+    lines = lines[lines.index("Slash Commands") + 1 :]
     found: list[tuple[str, str]] = []
-    in_section = False
-    for line in text.splitlines():
-        if line.strip() == "Slash Commands":
-            in_section = True
-            continue
-        if in_section and line.strip() and not line.startswith(" "):
-            break
-        match = re.match(r"^\s+(/[\w:-]+)(.*?)\s{2,}(\S.*)$", line) if in_section else None
+    for line, after in zip(lines, [*lines[1:], ""], strict=True):
+        match = re.match(r"(/[\w:-]+)(?:.*?\s{2,}(\S.*))?", line)
         if match:
-            found.append((match.group(1), match.group(3).strip()))
-    _CONSOLE_COMMANDS.extend(found)
+            # A long command has its description on the next line.
+            found.append((match.group(1), match.group(2) or after))
     return found

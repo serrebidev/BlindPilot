@@ -383,7 +383,9 @@ def test_restarting_a_prewarm_handles_the_replacement_model_picker(monkeypatch):
     worker._model = "a/selected"
     clock = iter(range(10000))
     monkeypatch.setattr(
-        ab, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None)
+        ab,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None, time=lambda: 0.0),
     )
     monkeypatch.setattr(ab, "find_backend_cli", lambda _: "freebuff")
     monkeypatch.setattr(ab, "set_freebuff_model", lambda _: None)

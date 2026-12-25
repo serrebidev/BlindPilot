@@ -28,18 +28,37 @@ def test_mcp_servers_show_sign_in_tools_and_what_is_off():
 
 
 def test_installed_plugins_come_first_and_state_is_spoken():
-    def plugin(name, installed, **more):
-        return {"pluginId": f"{name}@m", "name": name, "installed": installed, **more}
+    def plugin(name, installed=False, **more):
+        return {"id": f"{name}@m", "name": name, "installed": installed, **more}
 
+    near = [plugin("alpha"), plugin("zed", True, enabled=False)]
+    far = [plugin(name, remotePluginId=f"r_{name}") for name in ("beta", "unfeatured")]
     rows = cb.plugin_rows(
         {
-            "installed": [plugin("zed", True, enabled=False)],
-            "available": [plugin("alpha", False), plugin("zed", True, enabled=True)],
+            "marketplaces": [
+                {"name": "local", "path": "market.json", "plugins": near},
+                {"name": "openai", "path": None, "plugins": far},
+            ],
+            "featuredPluginIds": ["beta@m"],
         }
     )
-    assert [row.label for row in rows] == ["zed, installed, off", "alpha, not installed"]
-    install = cb.PLUGIN_ACTIONS[0]
+    assert [row.label for row in rows] == [
+        "zed, installed, off",
+        "alpha, not installed",
+        "beta, not installed",
+    ]
+    install, remove = cb.PLUGIN_ACTIONS[:2]
     assert install.refuse(rows[0]) and not install.refuse(rows[1])
+    asked = []
+    for row in rows[1:]:
+        install.run(lambda *call: asked.append(call[:2]), row)
+        remove.run(lambda *call: asked.append(call[:2]), row)
+    assert asked == [
+        ("plugin/install", {"marketplacePath": "market.json", "pluginName": "alpha"}),
+        ("plugin/uninstall", {"pluginId": "alpha@m"}),
+        ("plugin/install", {"remoteMarketplaceName": "openai", "pluginName": "r_beta"}),
+        ("plugin/uninstall", {"pluginId": "r_beta"}),
+    ]
 
 
 def test_an_app_shows_the_name_to_type_for_it():

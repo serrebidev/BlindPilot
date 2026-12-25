@@ -131,7 +131,8 @@ class CodexWorker(_TurnWorker):
         self._turn_asked = False
         # Turns known to be somebody else's, however late the rest of them arrive.
         self._stale_turns: set[str] = set()
-        self._assistant_parts: list[str] = []
+        # What each message said, by item id, in the order they began.
+        self._answers: dict[str, str] = {}
         self._assistant_delta_seen: set[str] = set()
         self._assistant_streams: dict[str, list[str]] = {}
         # Live sentence release per message item, so the listener hears a
@@ -153,6 +154,11 @@ class CodexWorker(_TurnWorker):
         self._goal = ""
         self._review_text = ""
         self._buffering_said: set[str] = set()
+        # Files each change touches, for the approval that names only its item.
+        self._file_changes: dict[str, object] = {}
+        # Questions asked without waiting, put to the person when the turn ends.
+        self._open_questions: list[ab.questions.Question] = []
+        self._session_reported = False
         # Plan mode: the plan Codex proposed, offered for approval once the
         # turn has ended, and whether the conversation was left in that mode.
         self.plan_text = ""
@@ -195,6 +201,8 @@ class CodexWorker(_TurnWorker):
     def steer(self, text: str) -> bool:
         if not self.accepting_input() or not self._thread_id or not self._turn_id:
             return False
+        # Whatever was typed after a question is the answer to it.
+        self._open_questions.clear()
         return self._send(
             {
                 "method": "turn/steer",
@@ -596,7 +604,8 @@ class CodexWorker(_TurnWorker):
             request = {
                 "method": "thread/resume",
                 "id": thread_request,
-                "params": {"threadId": self._session_id},
+                # The history is not read here, and Codex warns when it is sent.
+                "params": {"threadId": self._session_id, "excludeTurns": True},
             }
         else:
             params: dict = {
@@ -686,7 +695,10 @@ class CodexWorker(_TurnWorker):
                 # reply. This is the belt and braces for the fall back to the
                 # session id above, and it is idempotent.
                 server.attach(self._thread_id, inbox)
-                self._on_session(self._thread_id)
+                if self._session_id or self._fork_source:
+                    self._report_session()
+                # A new conversation is not saved until its first turn starts, so
+                # one stopped before that must not be the one resumed next.
                 if self._compact:
                     # Compaction is not a message: it answers immediately with
                     # an empty result and then runs a turn of its own, whose
@@ -822,6 +834,7 @@ class CodexWorker(_TurnWorker):
                     continue
                 turn = result.get("turn") or {}
                 self._turn_id = str(turn.get("id") or "")
+                self._report_session()
                 self._watch_turn()
                 self._accepting_input.set()
                 if not started_notified:
@@ -851,7 +864,13 @@ class CodexWorker(_TurnWorker):
                     # is a request id Codex holds for ever.
                     self._send(ab._declined_request(message))
                 continue
-            if (self._compact or goal_deadline or self._shell) and not self._turn_id:
+            if (
+                method == "turn/started"
+                and (self._compact or goal_deadline or self._shell)
+                and not self._turn_id
+            ):
+                # And only from `turn/started`: a resume repeats the last turn's
+                # token count, which can arrive after this turn was asked for.
                 # Only compaction, a goal and a `!` command: the first and last
                 # answer empty and Codex starts a goal's turns itself, so
                 # nothing but the turn's own messages will ever name its turn.
@@ -870,6 +889,7 @@ class CodexWorker(_TurnWorker):
             if method == "turn/started":
                 turn = params.get("turn") or {}
                 self._turn_id = str(turn.get("id") or self._turn_id)
+                self._report_session()
                 goal_deadline = 0.0
                 self._watch_turn()
                 self._accepting_input.set()
@@ -927,6 +947,12 @@ class CodexWorker(_TurnWorker):
                     # every single turn is noise nobody can act on.
                     self._on_activity("tool", f"Codex warning: {warning}")
             elif method in ab.CODEX_NOTICE_METHODS:
+                if method == "error" and params.get("willRetry") is True:
+                    # The answer starts again as a new message.
+                    for item_id in self._assistant_streams:
+                        self._answers.pop(item_id, None)
+                        self._assistant_live.pop(item_id, None)
+                    self._assistant_streams.clear()
                 turn_key = str(params.get("turnId") or self._turn_id)
                 lines = ab.codex_notice_lines(
                     method, params, buffering_said=turn_key in self._buffering_said
@@ -947,10 +973,25 @@ class CodexWorker(_TurnWorker):
                         self._stale_turns.add(self._turn_id)
                         self._turn_id = ""
                         self._turn_id_known.clear()
-                    if self._assistant_parts:
-                        self._assistant_parts.append("\n\n")
                     goal_deadline = ab.time.monotonic() + GOAL_NEXT_TURN_SECONDS
                     continue
+                if status == "completed" and self._open_questions and not self._compact:
+                    answer = self._ask_open_questions()
+                    if answer:
+                        with self._start_gate:
+                            if self._cancelled:
+                                return
+                            self._stale_turns.add(self._turn_id)
+                            self._turn_id = ""
+                            self._turn_id_known.clear()
+                        turn_request = self._next_id()
+                        self._expect(turn_request)
+                        message = {
+                            "threadId": self._thread_id,
+                            "input": codex_input(answer, self._message_files),
+                        }
+                        self._send({"method": "turn/start", "id": turn_request, "params": message})
+                        continue
                 self._charge_turn()
                 if status == "failed":
                     self._fail(self._error_text(turn.get("error"), "Codex turn failed"))
@@ -970,10 +1011,31 @@ class CodexWorker(_TurnWorker):
 
     def _complete_turn(self) -> None:
         self._charge_turn()
-        answer = "".join(self._assistant_parts).strip() or self._review_text
+        said = (text.strip() for text in self._answers.values())
+        answer = "\n\n".join(text for text in said if text) or self._review_text
         if self._shell:
             answer = "\n\n".join(self._shell_output) or "The command printed nothing."
-        self._on_complete(answer or self.plan_text)
+        answer = answer or self.plan_text
+        if not answer:
+            self._on_activity("notice", "Codex finished the turn without saying anything.")
+        self._on_complete(answer)
+
+    def _report_session(self) -> None:
+        if not self._session_reported:
+            self._session_reported = True
+            self._on_session(self._thread_id)
+
+    def _ask_open_questions(self) -> str:
+        """Put the questions this turn left open, and say the answers as one message."""
+        asked, self._open_questions = tuple(self._open_questions), []
+        answers = self._on_question(asked) if self._on_question else None
+        self._on_activity("tool", ab.questions.question_summary(asked, answers))
+        said = []
+        for question, given in zip(asked, answers or [], strict=False):
+            text = "; ".join(part.strip() for part in given if part.strip())
+            if text:
+                said.append(text if len(asked) == 1 else f"{question.question}\n{text}")
+        return "\n\n".join(said)
 
     def _goal_news(self, status: str) -> None:
         """Say where the goal stands, once each time it changes."""
@@ -1135,6 +1197,8 @@ class CodexWorker(_TurnWorker):
                 result = queued.get("result")
                 turn = result.get("turn") if isinstance(result, dict) else None
                 self._turn_id = str(turn.get("id") or "") if isinstance(turn, dict) else ""
+                if self._turn_id:
+                    self._report_session()
                 return
         finally:
             # Whether or not it was found, nobody else is going to find it.
@@ -1226,18 +1290,42 @@ class CodexWorker(_TurnWorker):
             server.await_last_words(ab._CODEX_LAST_WORDS_SECONDS)
 
     def _error_text(self, error: object, fallback: str) -> str:
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str) and message:
-                return message
-        return fallback
+        if not isinstance(error, dict):
+            return fallback
+        message = error.get("message")
+        if not isinstance(message, str) or not message:
+            return fallback
+        if message.lstrip().startswith("{"):
+            # Some refusals arrive as the service's own JSON.
+            try:
+                body = ab.json.loads(message)
+            except ValueError:
+                body = {}
+            inner = body.get("error") if isinstance(body.get("error"), dict) else body
+            message = str(inner.get("message") or inner.get("detail") or message)
+        info = error.get("codexErrorInfo")
+        if info == "unauthorized" or '"httpStatusCode": 401' in ab.json.dumps(info):
+            if self._api_key:
+                hint = (
+                    "OpenAI did not accept the API key this tab is charged to. Open API Credits "
+                    "to replace it, or turn API credits off."
+                )
+            elif isinstance(self._plan_account, ab.PlanAccount):
+                hint = (
+                    "ChatGPT did not accept this account's sign-in. Open Chat, Accounts, edit "
+                    "the account and choose Continue with ChatGPT."
+                )
+            else:
+                hint = "Codex is not signed in. Run `codex login` in a terminal, then try again."
+            message = f"{hint} ({message})"
+        return message
 
     def _handle_server_request(self, message: dict) -> None:
         method = str(message.get("method") or "")
         request_id = message.get("id")
         mode = self._permission_mode
         if method == "item/commandExecution/requestApproval":
-            if mode == "default" and self._on_permission is not None:
+            if mode in ("default", "acceptEdits") and self._on_permission is not None:
                 decision = self._ask_codex_permission(message, "command")
             else:
                 decision = "accept" if mode in ("auto", "bypassPermissions") else "decline"
@@ -1280,7 +1368,8 @@ class CodexWorker(_TurnWorker):
             params = {}
         named = getattr(self, "_child_names", {}).get(str(params.get("threadId") or ""), "")
         agent = ab.subagent_line(named, 60)
-        tool, payload = codex_requests.approval_request(params, kind, agent)
+        changes = getattr(self, "_file_changes", {}).get(str(params.get("itemId") or ""))
+        tool, payload = codex_requests.approval_request(params, kind, agent, changes)
         suggestions = codex_requests.approval_suggestions(params, tool)
         answer = self._asked(tool, payload, suggestions)
         return codex_requests.approval_decision(answer, suggestions)
@@ -1360,10 +1449,30 @@ class CodexWorker(_TurnWorker):
         self._send({"id": request_id, "result": {"answers": payload}})
 
     def _item_started(self, item: dict) -> None:
-        self._collab(item)
+        self._note_item(item)
         label = ab._codex_item_label(item)
         if label:
             self._on_activity("tool", label)
+
+    def _note_item(self, item: dict) -> None:
+        """What later messages need from an item, this thread's or an agent's."""
+        self._collab(item)
+        if item.get("type") == "fileChange":
+            self._file_changes[str(item.get("id") or "")] = item.get("changes")
+        elif item.get("type") == "subAgentActivity":
+            # How agents report since GPT-6. `CodexServer._route` binds the thread.
+            thread, kind = str(item.get("agentThreadId") or ""), item.get("kind")
+            if not thread:
+                return
+            if thread not in self._children:
+                name = str(item.get("agentPath") or "").rsplit("/", 1)[-1].replace("_", " ")
+                self._children[thread] = ab.SUBAGENT_RUNNING
+                self._child_names[thread] = name or "Subagent"
+                self._on_subagent(thread, name or "Subagent", ab.SUBAGENT_RUNNING, "")
+            status = ab.subagent_status(kind)
+            if status and status != self._children[thread]:
+                self._children[thread] = status
+                self._on_subagent(thread, "", status, f"Finished: {status}")
 
     def _collab(self, item: dict) -> None:
         """Follow the agents this thread spawns, from its collab tool calls.
@@ -1418,6 +1527,8 @@ class CodexWorker(_TurnWorker):
                 self._on_subagent(child, "", ab.SUBAGENT_RUNNING, "Working")
         elif method == "item/started":
             item = params.get("item") or {}
+            if isinstance(item, dict):
+                self._note_item(item)
             label = ab._codex_item_label(item) if isinstance(item, dict) else ""
             if label:
                 self._on_subagent(child, "", "", label)
@@ -1430,8 +1541,9 @@ class CodexWorker(_TurnWorker):
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             status = ab.subagent_status(turn.get("status")) or ab.SUBAGENT_COMPLETED
-            self._children[child] = status
-            self._on_subagent(child, "", status, f"Finished: {status}")
+            if self._children[child] != status:
+                self._children[child] = status
+                self._on_subagent(child, "", status, f"Finished: {status}")
 
     def _stop_children(self, server: "CodexServer") -> None:
         """Interrupt each agent still running; the parent's interrupt does not.
@@ -1465,7 +1577,7 @@ class CodexWorker(_TurnWorker):
             return
         self._assistant_delta_seen.add(item_id)
         self._assistant_streams.setdefault(item_id, []).append(delta)
-        self._assistant_parts.append(delta)
+        self._answers[item_id] = self._answers.get(item_id, "") + delta
         live = self._assistant_live.get(item_id)
         if live is None:
             live = self._assistant_live[item_id] = SentenceStreamer(
@@ -1474,11 +1586,19 @@ class CodexWorker(_TurnWorker):
         live.feed(delta)
 
     def _item_completed(self, item: dict) -> None:
-        self._collab(item)
+        self._note_item(item)
         kind = item.get("type")
         item_id = str(item.get("id") or "")
         if kind == "agentMessage":
             text = str(item.get("text") or "")
+            for row in item.get("questions") or []:
+                if isinstance(row, dict) and row.get("title"):
+                    options = tuple(map(ab.questions.QuestionOption, row.get("options") or ()))
+                    self._open_questions.append(
+                        ab.questions.Question(question=str(row["title"]), options=options)
+                    )
+            if text:
+                self._answers[item_id] = text
             if item_id in self._assistant_delta_seen:
                 streamed = "".join(self._assistant_streams.pop(item_id, []))
                 live = self._assistant_live.pop(item_id, None)
@@ -1489,7 +1609,6 @@ class CodexWorker(_TurnWorker):
                 elif streamed:
                     self._on_activity("assistant", streamed)
             elif text:
-                self._assistant_parts.append(text)
                 self._on_activity("assistant", text)
         elif kind == "exitedReviewMode":
             # The same text normally follows as the answer; kept in case not.
@@ -1498,7 +1617,7 @@ class CodexWorker(_TurnWorker):
             # The plan is the answer in Plan mode, so it is read as one.
             self._reasoning_streams.pop(item_id, None)
             self.plan_text = str(item["text"]).strip()
-            self._assistant_parts.append(f"\n\n{self.plan_text}")
+            self._answers[item_id] = self.plan_text
             self._on_activity("assistant", self.plan_text)
         elif kind in ("reasoning", "plan"):
             reasoning = "".join(self._reasoning_streams.pop(item_id, []))
@@ -1507,21 +1626,24 @@ class CodexWorker(_TurnWorker):
         elif kind == "commandExecution":
             chunks = self._tool_outputs.pop(item_id, [])
             output = "".join(chunks) or str(item.get("aggregatedOutput") or "")
+            code = item.get("exitCode")
+            failed = f"Exit code {code}" if code else ""
             if self._shell:
-                code = item.get("exitCode")
-                failed = f"Exit code {code}" if code else ""
                 text = f"```\n{output.strip()}\n```" if output.strip() else ""
                 self._shell_output.extend(part for part in (text, failed) if part)
-            elif output.strip():
-                self._on_activity("result", output.strip())
+            elif output.strip() or failed:
+                self._on_activity("result", "\n".join(filter(None, (output.strip(), failed))))
         elif kind == "fileChange":
-            changes = item.get("changes") or []
-            summary = []
-            for change in changes:
-                if isinstance(change, dict) and change.get("path"):
-                    summary.append(f"{change.get('kind') or 'changed'}: {change['path']}")
+            summary = codex_requests.file_change_lines(item.get("changes"))
+            if item.get("status") in ("failed", "declined"):
+                summary = [f"File change {item['status']}"]
             if summary:
                 self._on_activity("result", "\n".join(summary))
+        elif kind == "imageGeneration":
+            if item.get("savedPath"):
+                self._on_activity("result", f"Image saved: {item['savedPath']}")
+            elif item.get("failure"):
+                self._on_activity("result", "The image could not be made.")
         elif kind == "mcpToolCall":
             # A failed MCP call otherwise completes in silence: its error is
             # the result, the way a failed command's output is.

@@ -217,7 +217,9 @@ def _refresh_lock_path(account_id: int) -> Path:
 
 
 @contextmanager
-def _cross_process_refresh_lock(account_id: int) -> Generator[None, None, None]:
+def _cross_process_refresh_lock(
+    account_id: int, timeout: float = _REFRESH_LOCK_TIMEOUT
+) -> Generator[None, None, None]:
     """Hold the cross-process refresh lock for one account.
 
     The wait is bounded: a holder that never releases fails the refresh rather
@@ -230,7 +232,7 @@ def _cross_process_refresh_lock(account_id: int) -> Generator[None, None, None]:
         if os.name == "nt":
             import msvcrt
 
-            deadline = time.monotonic() + _REFRESH_LOCK_TIMEOUT
+            deadline = time.monotonic() + timeout
             while True:
                 try:
                     msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
@@ -250,7 +252,7 @@ def _cross_process_refresh_lock(account_id: int) -> Generator[None, None, None]:
         else:
             import fcntl
 
-            deadline = time.monotonic() + _REFRESH_LOCK_TIMEOUT
+            deadline = time.monotonic() + timeout
             while True:
                 try:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

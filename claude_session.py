@@ -311,6 +311,10 @@ ASK_THROUGH_THE_TOOL = ask_through_the_tool("AskUserQuestion")
 # prompt tool is dropped. Read by `build_command` on the next start.
 include_partial_messages = True
 
+# Claude Code sends its thinking blocks empty unless asked for their text
+# (2.1.358). Turned off the same way by a CLI too old to know the option.
+thinking_display = True
+
 # Preferences, "Let Claude use Chrome". Set by the window's settings; read
 # when a turn builds its Wants.
 use_chrome = True
@@ -406,6 +410,27 @@ def _login_shell_which(name: str) -> Optional[str]:
     return None
 
 
+def _past_wrapper(binary: str) -> str:
+    """The program a Windows `claude.cmd` starts, or the path as it came.
+
+    cmd.exe has a line limit of 8191 characters, which its AutoRun scripts and
+    the arguments share, and it reads % and ^ in the arguments for itself.
+    """
+    if not binary.lower().endswith((".cmd", ".bat")):
+        return binary
+    try:
+        text = Path(binary).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return binary
+    folder = os.path.dirname(binary)
+    for named in re.findall(r'"([^"\r\n]+claude\.exe)"', text, re.IGNORECASE):
+        named = re.sub(r"%(?:~dp0|dp0%)\\?", lambda _m: folder + os.sep, named, flags=re.I)
+        program = os.path.expandvars(named)
+        if os.path.isfile(program):
+            return os.path.normpath(program)
+    return binary
+
+
 def _find_claude() -> Optional[str]:
     """Locate the `claude` binary even when launched from a GUI app.
 
@@ -414,7 +439,7 @@ def _find_claude() -> Optional[str]:
     """
     binary = shutil.which(CLAUDE_BIN)
     if binary:
-        return binary
+        return _past_wrapper(binary)
 
     for candidate in _fallback_claude_paths():
         if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -447,6 +472,8 @@ def build_command(binary: str, wants: Wants, prompt_tool: str) -> list[str]:
         # messages, so the first words of an answer waited for the whole
         # message however long it ran.
         cmd.append("--include-partial-messages")
+    if thinking_display:
+        cmd.extend(["--thinking-display", "summarized"])
     if prompt_tool:
         cmd.extend(["--append-system-prompt", ASK_THROUGH_THE_TOOL])
         cmd.extend(["--permission-prompt-tool", prompt_tool])
@@ -472,6 +499,24 @@ def build_command(binary: str, wants: Wants, prompt_tool: str) -> list[str]:
     elif wants.session_id:
         cmd.extend(["--resume", wants.session_id])
     return cmd
+
+
+def _starts_turn(event: dict) -> bool:
+    """Whether the CLI said this as part of a turn, rather than in passing.
+
+    A plugin's status line, a hook and a finished task are reported between
+    turns too. A turn started to receive one of those has no result to end on.
+    """
+    if event.get("type") == "system":
+        return event.get("subtype") == "init"
+    return event.get("type") in (
+        "assistant",
+        "command_lifecycle",
+        "control_request",
+        "result",
+        "stream_event",
+        "user",
+    )
 
 
 def task_change(event: dict) -> tuple[bool, str]:
@@ -607,7 +652,8 @@ class ClaudeSession:
         tell = None
         with self._state:
             self._idle_sink = callback
-            if self._pending and self._sink is None and not self._idle_told:
+            waiting = any(_starts_turn(event) for event in self._pending)
+            if waiting and self._sink is None and not self._idle_told:
                 self._idle_told = True
                 tell = callback
         if tell is not None:
@@ -635,7 +681,7 @@ class ClaudeSession:
             if len(self._pending) > _PENDING_KEEP:
                 del self._pending[:_PENDING_TRIM]
                 self._pending_dropped += _PENDING_TRIM
-            if self._idle_sink is not None and not self._idle_told:
+            if self._idle_sink is not None and not self._idle_told and _starts_turn(event):
                 self._idle_told = True
                 tell = self._idle_sink
         if tell is not None:
@@ -680,6 +726,13 @@ class ClaudeSession:
                         sid = event.get("session_id")
                         if sid:
                             self.session_id = sid
+                    if event.get("subtype") == "status" and event.get("permissionMode"):
+                        # An approved plan leaves plan mode without being asked
+                        # to. Remembering "plan" would have the next turn in
+                        # Plan mode find nothing to change, and edit files.
+                        self.wants = replace(
+                            self.wants, permission_mode=str(event["permissionMode"])
+                        )
                     self._note_task(event)
                     self._deliver(event)
         except Exception as exc:
@@ -866,8 +919,8 @@ class ClaudeSession:
     def can_serve(self, wants: Wants) -> bool:
         """Whether this process can carry the turn, given what the stream can change.
 
-        The working directory, the effort and the conversation are fixed at
-        start. The model and the permission mode travel down the stream, so
+        The working directory, the effort, who is charged, Chrome and the
+        conversation are fixed at start. The model and the permission mode travel down the stream, so
         they do not decide this; `adopt` applies them.
         """
         # A stream that has ended is a process on its way out, and `poll()`
@@ -876,7 +929,10 @@ class ClaudeSession:
             return False
         if not self.alive():
             return False
-        if self.wants.computer != wants.computer:
+        if self.wants.computer != wants.computer or self.wants.chrome != wants.chrome:
+            return False
+        if self.wants.api_key != wants.api_key:
+            # Kept, it would go on charging the account it was started with.
             return False
         if (self.wants.cwd, self.wants.effort, self.wants.suggestions, self.wants.agent) != (
             wants.cwd,

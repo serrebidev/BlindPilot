@@ -42,6 +42,7 @@ from agent_backends import (
     SUBAGENT_COMPLETED,
     SUBAGENT_FAILED,
     SUBAGENT_RUNNING,
+    SUBAGENT_STOPPED,
     SubagentReport,
     _tool_use_label,
     find_backend_cli,
@@ -101,10 +102,15 @@ _HIDE_DETACHED_SPAWNS = (
 )
 
 
-def _commandcode_env(binary: str) -> dict[str, str]:
+def _commandcode_env(binary: str, permission_mode: str = _BYPASS_MODE) -> dict[str, str]:
     """The environment a turn runs in: the usual one, plus the preload above on
     Windows, added to whatever NODE_OPTIONS the user already has."""
     env = subprocess_env(binary)
+    if permission_mode not in (_BYPASS_MODE, "plan", "dontAsk"):
+        # Print mode blocks file changes and commands in these modes, but its
+        # list leaves out the powershell tool, which then runs anything unasked
+        # (measured at 1.100.3). Without that tool the block is a block.
+        env["COMMANDCODE_POWERSHELL_TOOL"] = "0"
     if platform.system() == "Windows":
         preload = "--import=data:text/javascript," + urllib.parse.quote(
             _HIDE_DETACHED_SPAWNS, safe=""
@@ -210,6 +216,14 @@ _BYPASS_GAP_NOTE = (
     "of the filesystem root or your home directory still asks first."
 )
 
+# Command Code's own wording tells its reader to pass --yolo, which nobody using
+# this window can do.
+_PRINT_MODE_BLOCK = "requires permissions. Use --yolo"
+_PRINT_MODE_BLOCK_NOTE = (
+    "Outside its terminal, Command Code changes files and runs commands only in "
+    "Bypass permissions mode."
+)
+
 # A refusal that is not a policy one ends the whole run rather than being handed
 # back to the model, and Command Code's print mode still exits 0 with whatever
 # text the turn had produced - measured against the CLI installed here, where a
@@ -253,7 +267,7 @@ _COMPACT_SESSION_LOST = (
 # Command Code's documented print-mode exit codes, said as something a listener
 # can act on rather than a number.
 _EXIT_MESSAGES = {
-    3: "Command Code is not signed in. Run 'cmd login' in a terminal, then try again.",
+    3: "Command Code is not signed in. Type /login, then try again.",
     4: "Command Code refused a tool by its permission rules.",
     5: "Command Code is rate limited. Wait a moment, then try again.",
     6: "Command Code could not reach the network.",
@@ -453,6 +467,7 @@ class CommandcodeWorker(threading.Thread):
         # stderr to read and no reason on the stream, so this is the only place
         # the name of the tool survives.
         self._last_refusal = ""
+        self._block_note_said = False
         # The bypass caveat is worth hearing once a turn, not once a refusal.
         self._gap_note_said = False
         # The same for a capacity stop that could not switch models.
@@ -500,6 +515,9 @@ class CommandcodeWorker(threading.Thread):
                 self._fail(f"Command Code turn failed: {exc}")
         finally:
             self._close_process()
+            for call_id in self._subagent_calls:
+                # A background agent lives in the process that just ended.
+                self._on_subagent(call_id, "", SUBAGENT_STOPPED, "Stopped when the turn ended")
             self._on_done()
 
     def _run_compaction(self) -> None:
@@ -698,13 +716,18 @@ class CommandcodeWorker(threading.Thread):
         """One process for the prompt: started, streamed, and finished."""
         self._run_effort = effort
         self._run_model = model
-        command = build_command(
-            binary,
-            self._permission_mode,
-            model,
-            effort,
-            self._session_id,
-            self._additional_dirs,
+        from commandcode_backend import commandcode_program
+
+        command = (
+            commandcode_program(binary)
+            + build_command(
+                binary,
+                self._permission_mode,
+                model,
+                effort,
+                self._session_id,
+                self._additional_dirs,
+            )[1:]
         )
         self._warn_about_bypass_limits()
         try:
@@ -718,7 +741,7 @@ class CommandcodeWorker(threading.Thread):
                 bufsize=1,
                 encoding="utf-8",
                 errors="replace",
-                env=_commandcode_env(binary),
+                env=_commandcode_env(binary, self._permission_mode),
                 **own_group_kwargs(),
                 **no_window_kwargs(),
             )
@@ -796,7 +819,10 @@ class CommandcodeWorker(threading.Thread):
 
     def _error_tail(self) -> str:
         with self._error_lock:
-            return "\n".join(self._error_lines[-6:]).strip()
+            # The first is about a tool BlindPilot asked for, not about the
+            # failure, and an error is often printed twice.
+            lines = [line for line in self._error_lines if not line.startswith("--tools-enable:")]
+        return "\n".join(dict.fromkeys(lines[-6:])).strip()
 
     def _effort_refusal_line(self) -> str:
         """The stderr line refusing this run's effort, or "" when it did not.
@@ -943,10 +969,29 @@ class CommandcodeWorker(threading.Thread):
             "thinking_start",
             "turn_end",
             "run_end",
+            # The result line, the exit code or the tool's own events say it.
+            "run_error",
+            "continuation_recovery",
+            "tool_hooks",
+            "tool_input_coerced",
+            "tool_input_repaired",
+            "subagent_backgrounded",
+            "session_titled",
         ):
             # Bookkeeping and lifecycle frames: nothing to say about them that
             # the tool and text events have not already said.
             return
+        elif etype == "api_retry":
+            reason = str(event.get("error") or "").strip()
+            line = f"Command Code is retrying (attempt {event.get('attempt') or 1})"
+            self._on_activity("tool", f"{line}: {reason}" if reason else line)
+        elif etype == "stream_restart":
+            self._release_all()
+            self._on_activity(
+                "tool", "Command Code lost the connection and is starting this answer again"
+            )
+        elif etype == "notice" and str(event.get("message") or "").strip():
+            self._on_activity("notice", str(event["message"]).strip())
         else:
             self._generic_event(etype, event)
 
@@ -971,12 +1016,16 @@ class CommandcodeWorker(threading.Thread):
             self._on_subagent(call_id, name, SUBAGENT_RUNNING, f"Task: {task}" if task else "")
         elif etype == "subagent_progress":
             tool = str(event.get("toolName") or "tool")
+            # The child's input arrives as its one telling value, a string.
             tool_input = event.get("toolInput")
+            if not isinstance(tool_input, dict):
+                keys = ("command", "file_path", "path", "pattern", "query")
+                tool_input = dict.fromkeys(keys, str(tool_input or ""))
             self._on_subagent(
                 call_id,
                 "",
                 "",
-                _tool_label(tool, tool_input if isinstance(tool_input, dict) else {}),
+                _tool_label(tool, tool_input),
             )
         else:
             self._subagent_calls.discard(call_id)
@@ -1058,9 +1107,15 @@ class CommandcodeWorker(threading.Thread):
         detail = str(event.get("hookOutput") or event.get("error") or "").strip()
         first = detail.splitlines()[0][:200] if detail else ""
         verb = "Blocked" if blocked else "Failed"
+        print_mode = blocked and _PRINT_MODE_BLOCK in detail
+        if print_mode:
+            first = self._tool_subjects.get(call_id, "")
         line = f"{verb}: {name}: {first}" if first else f"{verb}: {name}"
         self._last_refusal = line
         self._on_activity("tool", line)
+        if print_mode and not self._block_note_said:
+            self._block_note_said = True
+            self._on_activity("notice", _PRINT_MODE_BLOCK_NOTE)
         if blocked:
             self._say_bypass_gap()
 
@@ -1129,6 +1184,8 @@ class CommandcodeWorker(threading.Thread):
             or _content_text(event.get("content"))
             or str(event.get("text") or "")
             or str(event.get("delta") or "")
+            or str(event.get("message") or "")
+            or str(event.get("error") or "")
         ).strip()
         first = detail.splitlines()[0][:120] if detail else ""
         self._on_activity("tool", f"{etype}: {first}" if first else etype)
@@ -1325,6 +1382,8 @@ class CommandcodeWorker(threading.Thread):
                 # different things to whoever debugs them, so both are named.
                 message += f" (exit code {code})." if code is not None else "."
         detail = self._error_tail()
+        if self._result_error and self._result_error in detail:
+            detail = ""
         if detail:
             message = f"{message} {detail}"
         if self._free_fallback_retried:

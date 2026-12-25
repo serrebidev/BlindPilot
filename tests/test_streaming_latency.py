@@ -77,7 +77,7 @@ def test_codex_deltas_are_said_before_the_item_completes():
         ("assistant", "First sentence."),
         ("assistant", " Second sentence."),
     ]
-    assert "".join(worker._assistant_parts) == "First sentence. Second sentence."
+    assert worker._answers == {"m1": "First sentence. Second sentence."}
 
 
 def test_claude_partial_messages_are_said_before_the_whole_message():

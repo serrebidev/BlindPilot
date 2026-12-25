@@ -27,6 +27,8 @@ the window. Nothing here touches a process, a thread or the GUI.
 
 from __future__ import annotations
 
+import re
+
 import time
 from typing import Optional
 
@@ -42,6 +44,18 @@ AUTO_SPEND_REMAINING_MAX = 10.0
 RESUME_GRACE_SECONDS = 5.0
 
 
+# Claude Code names the window: "You've hit your session limit · resets 1pm".
+_HIT_LIMIT = re.compile(r"you(?:'ve| have) (?:hit|reached) your (?:[\w'-]+ ){0,3}limit")
+
+
+def _hit_limit(text: str) -> str:
+    """The plan or spending limit a message says was hit, or ""."""
+    found = _HIT_LIMIT.search(text)
+    if not found or re.search(r"\b(?:context|fast|length|token) limit", found.group()):
+        return ""
+    return found.group()
+
+
 def is_usage_limit_failure(message: str) -> bool:
     """Whether a failed turn's message names a plan usage limit.
 
@@ -54,15 +68,15 @@ def is_usage_limit_failure(message: str) -> bool:
         return True
     if "rate limit" in text and ("hit" in text or "reached" in text):
         return True
-    if "you've hit your limit" in text or "you have hit your limit" in text:
-        return True
-    return False
+    hit = _hit_limit(text)
+    # A spending limit is raised by hand. Waiting does not bring it back.
+    return bool(hit) and "spend" not in hit
 
 
 def credit_exhausted(message: str) -> bool:
     """A billing or plan rejection, not a transient rate or context limit."""
     text = message.lower().replace("_", " ").replace("\u2019", "'")
-    return any(
+    return bool(_hit_limit(text)) or any(
         phrase in text
         for phrase in (
             "insufficient credits",

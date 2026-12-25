@@ -274,7 +274,7 @@ def test_a_permission_profile_replaces_the_sandbox(monkeypatch):
         lambda p: _turn(p, _event("item/agentMessage/delta", turnId="u", itemId="a", delta="ok")),
         profile=":read-only",
     )
-    assert proc.sent("thread/resume")[0]["params"] == {"threadId": "t"}
+    assert proc.sent("thread/resume")[0]["params"] == {"threadId": "t", "excludeTurns": True}
     sent = proc.sent("turn/start")[0]["params"]
     assert sent["permissions"] == ":read-only"
     assert "sandbox" not in sent and "sandboxPolicy" not in sent

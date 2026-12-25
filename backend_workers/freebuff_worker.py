@@ -41,6 +41,7 @@ class FreebuffWorker(_TurnWorker):
         # backend is built from one set of arguments, and this is what the
         # diagnostics record says was in force instead.
         self._permission_mode = "n/a"
+        self._typed = ab._freebuff_typed(self._prompt)
         self._write_lock = ab.threading.Lock()
         self._pty: Optional[FreebuffTerminal] = None
         # Set once the terminal can produce no further output.
@@ -48,7 +49,7 @@ class FreebuffWorker(_TurnWorker):
         # Everything typed into FreeBuff's composer this turn, as its echo is
         # recognised on screen: the prompt, and a steer if one is sent. Only
         # the prompt is a boundary -- see `_freebuff_sections`.
-        self._echoes: list[tuple[str, str]] = [ab._freebuff_echo(self._prompt)]
+        self._echoes: list[tuple[str, str]] = [ab._freebuff_echo(self._typed)]
         # Everything read out this turn, and the frame each kind is waiting to
         # see a second time before believing it.
         self._narrated: dict[str, str] = {}
@@ -105,8 +106,14 @@ class FreebuffWorker(_TurnWorker):
         # all that is needed here; the catalog is only fetched if the model
         # picker actually appears, which happens on a first launch.
         try:
-            self._model = self._model or ab._read_freebuff_choice() or ab.FREEBUFF_PREFERRED_MODEL
+            wanted = self._model or ab._read_freebuff_choice()
+            self._model = ab._freebuff_launch_model(wanted)
             ab.set_freebuff_model(self._model)
+            if wanted and wanted != self._model:
+                self._tell_model_once(
+                    (wanted, self._model),
+                    f"FreeBuff no longer offers {wanted}; using {self._model} instead",
+                )
         except OSError as exc:
             self._fail(f"Could not select the FreeBuff model: {exc}")
             return
@@ -195,6 +202,12 @@ class FreebuffWorker(_TurnWorker):
         # recognised as new the moment FreeBuff writes it.
         baseline_answer_id = ab._freebuff_answer_id(chat_path)
         structured_answer_id = ""
+        baseline_error_id = ab._freebuff_turn_error(chat_path)[0]
+        service_error = ""
+        # A command FreeBuff ran in its own terminal, with no agent and no answer.
+        ran_locally = False
+        lines_before: set[str] = set()
+        next_idle_check = 0.0
         chat_stamp: tuple = ()
         run_status = ""
         # A mid-turn drop is awaited, not failed on sight — the patience
@@ -235,7 +248,7 @@ class FreebuffWorker(_TurnWorker):
                     stream.feed(waiting)
                 if ab.time.monotonic() >= until:
                     break
-            current = "\n".join(line.rstrip() for line in screen.display).strip()
+            current = ab._screen_text(screen.display)
             if current != last_visible:
                 last_visible = current
                 screen_changed_at = ab.time.monotonic()
@@ -328,7 +341,7 @@ class FreebuffWorker(_TurnWorker):
                 break
             if chunk:
                 stream.feed(chunk)
-                visible = "\n".join(line.rstrip() for line in screen.display).strip()
+                visible = ab._screen_text(screen.display)
                 if visible != last_visible:
                     last_visible = visible
                     ready_since = None
@@ -442,7 +455,7 @@ class FreebuffWorker(_TurnWorker):
                     # log, and must not be read as a drop during the turn.
                     log_offset = len(ab._freebuff_log_tail(chat_path).encode())
                 self._tell_swapped_model(last_visible)
-                if not self._submit_text(self._prompt):
+                if not self._submit_text(self._typed):
                     self._fail("Could not send the prompt to FreeBuff")
                     return
                 sent = True
@@ -452,6 +465,7 @@ class FreebuffWorker(_TurnWorker):
                 # A resumed TUI initially contains the previous turn. Treat it
                 # as a baseline so it is not announced again while the new
                 # prompt is being painted onto the screen.
+                lines_before = {line.strip() for line in last_visible.splitlines()}
                 previous_thinking, previous_answer = self._freebuff_sections(last_visible)
                 spoken_thinking = ab._complete_sentences(ab._unwrap_screen_text(previous_thinking))
                 spoken_answer = ab._complete_sentences(ab._unwrap_screen_text(previous_answer))
@@ -530,6 +544,10 @@ class FreebuffWorker(_TurnWorker):
                                 "",
                             )
                     run_status = ab._freebuff_run_status(chat_path, log_offset)
+                    error_id, error = ab._freebuff_turn_error(chat_path)
+                    if error and error_id != baseline_error_id:
+                        service_error = error
+                        break
                 if run_status == "cancelled":
                     self._fail("FreeBuff reported that the response was interrupted")
                     return
@@ -556,14 +574,23 @@ class FreebuffWorker(_TurnWorker):
                     elif now - completion_seen_at >= 0.2:
                         break
 
-            if (
-                sent_unconfirmed
-                and not saw_busy
-                and not structured_answer
-                and now - (turn_started_at or now) >= ab._FREEBUFF_STARTUP_SILENCE_SECONDS
-            ):
-                self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
-                return
+            if sent and not saw_busy and not structured_answer and now >= next_idle_check:
+                # Nothing has picked the message up. A command of FreeBuff's own
+                # never will; anything else was lost.
+                next_idle_check = now + 1.0
+                waited = now - (turn_started_at or now)
+                command = self._typed.startswith("/")
+                patience = (
+                    ab._FREEBUFF_COMMAND_SECONDS
+                    if command
+                    else ab._FREEBUFF_STARTUP_SILENCE_SECONDS
+                )
+                if waited >= patience and not ab._freebuff_run_started(chat_path, log_offset):
+                    if not command:
+                        self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                        return
+                    ran_locally = True
+                    break
 
             if sent and now >= next_heartbeat:
                 elapsed = max(1, int(now - (turn_started_at or now)))
@@ -613,15 +640,20 @@ class FreebuffWorker(_TurnWorker):
         # mid-sentence was delivered through the same `_on_complete` a finished
         # one uses: announced as the answer, kept in the transcript as the
         # answer, with nothing to suggest it was not the whole of it.
+        if service_error:
+            self._fail(f"FreeBuff: {service_error}")
+            return
         timed_out = not self._cancelled and ab.time.monotonic() >= deadline
+        if ran_locally:
+            # Its lines are its own, not an answer the terminal wrapped.
+            structured_answer = self._command_output(last_visible, lines_before)
         response = structured_answer or ab._unwrap_screen_text(screen_response)
         if response:
             # An answer taller than the terminal scrolls its own beginning off
             # the screen, and the reading stops there. The saved chat is the
             # whole of it, so whatever was never read is read now.
-            tail = ab._unspoken_tail(self._narrated.get("assistant", ""), response)
-            if tail:
-                self._on_activity("assistant", tail)
+            for part in ab._unspoken_parts(self._narrated.get("assistant", ""), response):
+                self._on_activity("assistant", part)
             if timed_out:
                 # Kept, not discarded: an hour of work is worth having. Said
                 # first, so it is not mistaken for the end of the answer.
@@ -636,6 +668,12 @@ class FreebuffWorker(_TurnWorker):
                 "FreeBuff was still working an hour after the message was sent and had "
                 "produced no answer, so BlindPilot stopped waiting for it."
             )
+        elif ran_locally:
+            self._fail(
+                f"FreeBuff gave no answer to {self._typed.split()[0]}. It may need a request "
+                "after it, or work only in FreeBuff's own terminal."
+            )
+            return
         else:
             self._fail("No response received from FreeBuff")
             return
@@ -664,23 +702,53 @@ class FreebuffWorker(_TurnWorker):
         chat = ab._freebuff_new_chat_path(before, self._cwd, getattr(self._pty, "pid", 0))
         return chat.name if chat is not None else None
 
-    def _tell_swapped_model(self, visible: str) -> None:
-        """Say so when FreeBuff runs a model from another family than the chosen one.
+    @staticmethod
+    def _command_output(visible: str, before: set[str]) -> str:
+        """What a command of FreeBuff's own printed, off the screen.
 
-        0.2.39 swaps without showing its picker. shortcut: only the family is
-        compared, because the status line paints a display name whose version
-        differs from the id; compare whole names if FreeBuff ever shows the id.
+        Its boxes are the logo, the ads and the composer, and nothing below the
+        composer is output.
+        """
+        lines = [line.strip() for line in ab._strip_terminal_noise(visible).splitlines()]
+        composer = max((i for i, line in enumerate(lines) if line.startswith("╭")), default=None)
+        return "\n".join(
+            line
+            for line in lines[:composer]
+            if line
+            and line not in before
+            and line[0] not in "│╭╰┌└├█▀▄△"
+            and not line.endswith("End session")
+            and not ab._FREEBUFF_TIMESTAMP_RE.match(line)
+        )
+
+    def _tell_model_once(self, told: tuple[str, str], text: str) -> None:
+        if ab._freebuff_model_told != told:
+            ab._freebuff_model_told = told
+            self._on_activity("notice", text)
+
+    def _tell_swapped_model(self, visible: str) -> None:
+        """Say so when FreeBuff runs another model than the chosen one.
+
+        0.2.39 swaps without showing its picker. The status line paints a
+        display name. Where the account's list is not known to give the chosen
+        model's, only the family is compared.
         """
         shown = ab._FREEBUFF_STATUS_MODEL_RE.search(visible)
+        if not shown:
+            return
+        used = ab._freebuff_display_key(shown.group(1))
+        name = next(
+            (e["name"] for e in ab._freebuff_live_models(fetch=False) if e["id"] == self._model),
+            "",
+        )
         family = ab.re.match(r"[a-z]+", self._model.rsplit("/", 1)[-1].casefold())
-        if not shown or not family or family.group() in ab._freebuff_display_key(shown.group(1)):
+        if name:
+            if ab._freebuff_display_key(name) == used:
+                return
+        elif not family or family.group() in used:
             return
-        told = (self._model, shown.group(1))
-        if ab._freebuff_model_told == told:
-            return
-        ab._freebuff_model_told = told
-        self._on_activity(
-            "notice",
+        self._tell_model_once(
+            (self._model, shown.group(1)),
             f"FreeBuff is using {shown.group(1)}, not {self._model}. "
             "It keeps one model for a whole session, and drops models between releases.",
         )
@@ -878,7 +946,11 @@ class FreebuffWorker(_TurnWorker):
 
     def _freebuff_sections(self, visible: str) -> tuple[str, str]:
         """Extract reasoning and answer text from FreeBuff's rendered screen."""
-        raw_lines = ab._strip_terminal_noise(visible).splitlines()
+        # A long conversation draws a scroll bar down the right-hand edge.
+        raw_lines = [
+            ab.re.sub(r"\s{2,}[▄█▀]\s*$", "", raw)
+            for raw in ab._ANSI_RE.sub("", visible).splitlines()
+        ]
         # 0.2.39 draws a status line under the composer, the last box on the
         # screen. Nothing from that box down is the answer.
         bottom = max(
@@ -980,7 +1052,7 @@ class FreebuffWorker(_TurnWorker):
                 )
             ):
                 continue
-            if ab.re.fullmatch(r"[╭╮╰╯│─━═┄┈\s]+", raw):
+            if ab.re.fullmatch(r"[╭╮╰╯│─━═┄┈┌┐└┘├┤┬┴┼\s]+", raw):
                 continue
             if stripped.startswith("⎘") or ab.re.fullmatch(r"[⎘•△▽✕xs\d.\s]+", stripped):
                 continue

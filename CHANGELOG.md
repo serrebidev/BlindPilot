@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.4 - 2026-12-25
+
+FreeBuff, Claude Code, Codex, Command Code and opencode were each audited by running the current CLI through the real worker, mostly against a local stand-in for the model service. What was found, fixed and left alone is in `docs/code-audit/`, one file per backend.
+
+Three fixes concern accounts and permissions. Checking Codex limits could sign a ChatGPT-plan account out, because the short-lived Codex was stopped while it renewed the sign-in. Claude Code's Plan mode could edit files when Plan was chosen again after an approved plan. Command Code's block on commands outside Bypass misses its powershell tool, so commands ran in Default, Accept Edits and Auto; the tool is switched off there.
+
+opencode answers are read while they are written, and Default and Accept Edits ask instead of declining. Command Code 1.100 no longer lists its slash commands in `--help`; they come from its console. The npm `.cmd` wrappers are not used for Claude Code, Codex, Command Code or opencode, because cmd.exe limits the length of a line.
+
 ## v0.81.3 - 2026-12-25
 
 FreeBuff could not be used on some computers. BlindPilot held each message until FreeBuff's log had one exact line, and FreeBuff writes a different one when it cannot read the computer's ID. The message waited two minutes and then failed as a dropped session. Both lines count now, and a start the log never finishes is sent after five seconds. FreeBuff's status line is no longer read as part of an answer, and a model FreeBuff swaps for another is named.

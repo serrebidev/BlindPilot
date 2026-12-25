@@ -256,6 +256,31 @@ def _banish_window(handle: int) -> None:
         pass
 
 
+def process_running(pid: int) -> bool:
+    """Whether a process with this id is running."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass
+        return True
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 258  # WAIT_TIMEOUT
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _descendant_pids(roots: set[int]) -> set[int]:
     """Every process descended from ``roots``, so only our own are touched."""
     if platform.system() != "Windows":
