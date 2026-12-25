@@ -53,16 +53,16 @@ def frame(wx_app):
         window.Destroy()
 
 
-def test_find_and_browse_holds_queued_messages(frame):
+def test_the_prompt_submenu_holds_queued_messages(frame):
     menu = app.MainFrame._build_conversation_menu(frame)
-    browse = next(
+    prompt = next(
         item.GetSubMenu()
         for item in menu.GetMenuItems()
-        if item.GetItemLabelText().startswith("Find and Browse")
+        if item.GetItemLabelText().startswith("Prompt")
     )
-    labels = " | ".join(item.GetItemLabelText() for item in browse.GetMenuItems())
-    for wanted in ("Task List", "Queued Messages", "Connected Tools", "Open Sessions"):
-        assert wanted in labels, f"Find and Browse has no {wanted!r}: {labels}"
+    labels = " | ".join(item.GetItemLabelText() for item in prompt.GetMenuItems())
+    for wanted in ("Attach Files", "Queued Messages", "Prompt History", "Mention a File"):
+        assert wanted in labels, f"Prompt has no {wanted!r}: {labels}"
 
 
 class FakePanel:

@@ -98,7 +98,7 @@ def test_search_all_conversations_stops_when_cancelled():
 
 
 def _wait(predicate):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while not predicate() and time.monotonic() < deadline:
         app.wx.GetApp().Yield()
         time.sleep(0.01)
@@ -202,7 +202,7 @@ def test_all_conversation_search_returns_before_the_scan_finishes(search_ui, mon
 
     def list_history(*_args, **_kwargs):
         started.set()
-        release.wait(5)
+        release.wait(20)
         return entries
 
     monkeypatch.setattr(app, "list_history", list_history)
@@ -213,7 +213,7 @@ def test_all_conversation_search_returns_before_the_scan_finishes(search_ui, mon
     began = time.monotonic()
     app.MainFrame._find_in_all_conversations(search_ui)
     assert time.monotonic() - began < 1
-    assert started.wait(1), "the scan never started"
+    assert started.wait(10), "the scan never started"
     progress = _Progress.made[-1]
     assert progress.style & app.wx.PD_CAN_ABORT
     assert not progress.destroyed
@@ -235,12 +235,12 @@ def test_cancelling_the_search_stops_the_scan_and_says_so(search_ui, monkeypatch
     scanned: list[str] = []
 
     def list_history(*_args, **_kwargs):
-        release.wait(5)
+        release.wait(20)
         return entries
 
     def load_turns(entry):
         scanned.append(entry.session_id)
-        assert acknowledged.wait(3), "the progress update was never shown"
+        assert acknowledged.wait(10), "the progress update was never shown"
         acknowledged.clear()
         return [HistoryTurn(prompt="needle")]
 

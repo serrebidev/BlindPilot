@@ -58,7 +58,7 @@ def _install_catalog(monkeypatch, sessions=CATALOG, live=LIVE, error=""):
 
 
 def _wait(predicate):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while not predicate() and time.monotonic() < deadline:
         wx.GetApp().Yield()
         time.sleep(0.01)

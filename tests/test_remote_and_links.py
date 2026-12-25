@@ -204,10 +204,9 @@ def test_recent_conversations_filters_and_names_groups(frame, monkeypatch):
         dialog._loading = False
         dialog._entries = [one, two]
         dialog._refresh()
-        assert dialog.group_picker.GetStrings() == ["All groups", "Work"]
         assert "group Work" in dialog.list_box.GetRows()[0].label
 
-        dialog.group_picker.SetSelection(1)
+        dialog.filter_box.ChangeValue("work")
         dialog._refresh()
         assert dialog._shown == [one]
     finally:

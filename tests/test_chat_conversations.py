@@ -312,7 +312,7 @@ def test_the_dialog_says_when_a_filter_matches_nothing(tmp_path):
         assert dialog.listbox.GetCount() == 0
         assert dialog.selected() is None
         # A silent empty list is the thing this sentence exists to prevent.
-        assert dialog.summary.GetLabel() == "No conversations match that filter."
+        assert dialog.summary.GetLabel() == "No conversations match that search."
         assert dialog.open_button.IsEnabled() is False
     finally:
         dialog.Destroy()

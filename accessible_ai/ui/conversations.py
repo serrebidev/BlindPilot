@@ -83,14 +83,6 @@ class ConversationsDialog(wx.Dialog):
         outer = wx.BoxSizer(wx.VERTICAL)
 
         outer.Add(
-            wx.StaticText(panel, label="&Filter:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
-        )
-        self.filter_box = wx.TextCtrl(panel)
-        self.filter_box.SetName("Filter conversations")
-        self.filter_box.SetHint("Type part of a conversation's first message")
-        outer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad_dialog)
-
-        outer.Add(
             wx.StaticText(panel, label="Con&versations:"),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
@@ -99,6 +91,14 @@ class ConversationsDialog(wx.Dialog):
         self.listbox = wx.ListBox(panel)
         self.listbox.SetName("Conversations")
         outer.Add(self.listbox, 1, wx.EXPAND | wx.ALL, pad_dialog)
+
+        outer.Add(
+            wx.StaticText(panel, label="&Search:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
+        )
+        self.filter_box = wx.TextCtrl(panel)
+        self.filter_box.SetName("Search conversations")
+        self.filter_box.SetHint("Type part of a conversation's first message")
+        outer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad_dialog)
 
         self.summary = wx.StaticText(panel, label="")
         self.summary.SetName("Summary")
@@ -142,7 +142,7 @@ class ConversationsDialog(wx.Dialog):
         self.SetAffirmativeId(wx.ID_OK)
 
         self.reload()
-        self.filter_box.SetFocus()
+        self.listbox.SetFocus()
         self.CentreOnParent()
 
     # ----- The list -----
@@ -194,7 +194,7 @@ class ConversationsDialog(wx.Dialog):
         if not self.conversations:
             self.summary.SetLabel("No conversations yet.")
         elif not self.shown:
-            self.summary.SetLabel("No conversations match that filter.")
+            self.summary.SetLabel("No conversations match that search.")
         else:
             self.summary.SetLabel(f"{_plural(len(self.shown), 'conversation')} listed.")
         self._sync_buttons()
@@ -304,7 +304,7 @@ class ConversationsDialog(wx.Dialog):
             return
         deleted = self.db.delete_all_conversations()
         self.reload()
-        self.filter_box.SetFocus()
+        self.listbox.SetFocus()
         if self._speak is not None:
             self._speak(f"Deleted {_plural(deleted, 'conversation')}.")
 

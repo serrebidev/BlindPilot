@@ -211,6 +211,7 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
         "_stop_background_task_active",
         "_send_to_background_active",
         "_put_files_back_active",
+        "_side_chat_active",
         "_connected_tools_active",
         "_open_sessions_active",
         "_computer_use_browse_active",
@@ -223,47 +224,23 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
         setattr(frame, name, lambda: None)
     menu = app.MainFrame._build_conversation_menu(frame)
     try:
-        browse = next(item.GetSubMenu() for item in menu.GetMenuItems() if item.GetSubMenu())
-        items = [item for item in browse.GetMenuItems() if not item.IsSeparator()]
-        assert items[0] in frame._agent_menu_items
-        for item, chord in zip(items[1:3], ("Ctrl+Shift+B", "Ctrl+Shift+L"), strict=True):
+        subs = {i.GetItemLabelText(): i.GetSubMenu() for i in menu.GetMenuItems() if i.IsSubMenu()}
+        items = list(subs["Browse"].GetMenuItems())
+        for item, chord in zip(items[:2], ("Ctrl+Shift+B", "Ctrl+Shift+L"), strict=True):
             assert item not in frame._agent_menu_items
             assert item.GetItemLabel().endswith(chord)
             assert item.GetAccel() is not None
-        # Task List, Commands, Decisions, Find in All Conversations, Send
-        # Response, Pass On the Waiting Reply, Properties and Chat
-        # Permissions act on Agent sessions only.
-        agent_chords = (
-            "Ctrl+Shift+J",
-            "&Queued Messages…",
-            "Back&ground Tasks…",
-            "Ctrl+B",
-            "&Connected Tools…",
-            "&Open Sessions…",
-            "Computer &Use…",
-            "Ctrl+Shift+X",
-            "Ctrl+Shift+Y",
-            "Ctrl+Shift+S",
-            "Ctrl+Shift+O",
-            "Pass On the Waiting &Reply…",
-            "Alt+Enter",
-            "Chat &Permissions…",
-            "Copy Session Lin&k",
-            "&Remote Control…",
-            "API Cre&dits…",
-            "Ctrl+Shift+U",
-            "Re&view Changes with Codex…",
-            "Se&t Codex Goal…",
-            "Mention a File…",
-            "Prompt &History…",
-        )
-        for item, chord in zip(items[3 : 3 + len(agent_chords)], agent_chords, strict=True):
+        # Commands, Decisions and Task List act on Agent sessions only.
+        for item, chord in zip(
+            items[2:], ("Ctrl+Shift+X", "Ctrl+Shift+Y", "Ctrl+Shift+J"), strict=True
+        ):
             assert item in frame._agent_menu_items
             assert item.GetItemLabel().endswith(chord)
-        recovery = items[-1]
-        assert recovery not in frame._agent_menu_items
-        assert recovery.GetSubMenu() is not None
-        assert recovery.GetItemLabel() == "Conversation &Copies"
+        copies = {i.GetItemLabelText(): i for i in subs["Branch and Rewind"].GetMenuItems()}
+        for label in ("Branch from Here…", "Retry from Here…", "Ask Aside…"):
+            assert copies[label] not in frame._agent_menu_items
+        for label in ("Rewind Before Here…", "Side Chat in This Folder"):
+            assert copies[label] in frame._agent_menu_items
     finally:
         menu.Destroy()
 

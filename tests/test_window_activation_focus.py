@@ -121,12 +121,12 @@ def test_the_restore_runs_after_wx_puts_focus_where_it_remembers(monkeypatch, tm
 
             taken: list[str] = []
             _fake_prompt(page, taken)
-            page.attach_btn.SetFocus = lambda: taken.append("attach")
+            page.add_btn.SetFocus = lambda: taken.append("attach")
             frame.focus_for_mode = lambda: taken.append("fallback")
 
             frame._on_window_activate(_activate(frame, True))
             # wx's own post-activation focus restore, landing on Attach.
-            page.attach_btn.SetFocus()
+            page.add_btn.SetFocus()
             app.ProcessPendingEvents()
 
             assert taken == ["attach", "prompt"]
@@ -160,7 +160,7 @@ def test_focus_is_restored_when_the_platform_clears_it_before_deactivation(monke
 
             # A late focus change on return must still have a target to restore.
             taken.clear()
-            focused = page.attach_btn
+            focused = page.add_btn
             frame._activation_focus_timer.Stop()
             frame._settle_activation_focus()
 
@@ -390,12 +390,12 @@ def test_tab_from_either_responses_view_goes_to_the_prompt(monkeypatch, tmp_path
             frame.Destroy()
 
 
-def test_prompt_actions_follow_send_attach_slash_order(monkeypatch, tmp_path):
+def test_prompt_actions_follow_send_add_order(monkeypatch, tmp_path):
     with _running_app():
         frame = _frame(monkeypatch, tmp_path)
         try:
             page = frame.notebook.GetCurrentPage()
-            expected = [page.prompt, page.send_btn, page.attach_btn, page.slash_btn]
+            expected = [page.prompt, page.send_btn, page.add_btn]
             assert [child for child in page.GetChildren() if child in expected] == expected
 
             focused = []
@@ -492,11 +492,11 @@ def test_a_spontaneous_focus_move_during_a_run_returns_to_the_prompt(monkeypatch
         try:
             app.ProcessPendingEvents()
             _show_page(page)
-            _slide(page, page.attach_btn)
+            _slide(page, page.add_btn)
 
             assert taken == ["prompt"]
             # The slide is never remembered as the place to restore to.
-            assert frame._last_focused_child is not page.attach_btn
+            assert frame._last_focused_child is not page.add_btn
         finally:
             frame.Destroy()
 
@@ -512,10 +512,10 @@ def test_a_focus_move_with_no_run_in_progress_is_left_alone(monkeypatch, tmp_pat
             page = frame.notebook.GetCurrentPage()
             assert isinstance(page, blindpilot_app.SessionPanel)
             _fake_prompt(page, taken)
-            _slide(page, page.attach_btn)
+            _slide(page, page.add_btn)
 
             assert taken == []
-            assert frame._last_focused_child is page.attach_btn
+            assert frame._last_focused_child is page.add_btn
         finally:
             frame.Destroy()
 
@@ -529,10 +529,10 @@ def test_a_tab_move_during_a_run_is_allowed(monkeypatch, tmp_path):
             app.ProcessPendingEvents()
             _show_page(page)
             frame._tab_pressed_at = time.monotonic()
-            _slide(page, page.attach_btn)
+            _slide(page, page.add_btn)
 
             assert taken == []
-            assert frame._last_focused_child is page.attach_btn
+            assert frame._last_focused_child is page.add_btn
         finally:
             frame.Destroy()
 
@@ -554,10 +554,10 @@ def test_a_click_move_during_a_run_is_allowed(monkeypatch, tmp_path):
                     return False
 
             monkeypatch.setattr(wx, "GetMouseState", lambda: _MouseDown())
-            _slide(page, page.attach_btn)
+            _slide(page, page.add_btn)
 
             assert taken == []
-            assert frame._last_focused_child is page.attach_btn
+            assert frame._last_focused_child is page.add_btn
         finally:
             frame.Destroy()
 
@@ -627,7 +627,7 @@ def test_ctrl_enter_on_attach_sends_instead_of_opening_it(monkeypatch, tmp_path)
                 "create_worker",
                 lambda *_args, **_kwargs: _StubWorker(),
             )
-            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.attach_btn))
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.add_btn))
             event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
             event.SetKeyCode(wx.WXK_RETURN)
             event.SetControlDown(True)
@@ -688,14 +688,14 @@ def test_a_native_tab_along_the_row_during_a_run_is_allowed(monkeypatch, tmp_pat
         try:
             app.ProcessPendingEvents()
             _show_page(page)
-            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.attach_btn))
+            monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: page.add_btn))
             event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
             event.SetKeyCode(wx.WXK_TAB)
             frame.GetEventHandler().ProcessEvent(event)
-            _slide(page, page.slash_btn)
+            _slide(page, page.mode_picker)
 
             assert taken == []
-            assert frame._last_focused_child is page.slash_btn
+            assert frame._last_focused_child is page.mode_picker
         finally:
             frame.Destroy()
 
@@ -709,7 +709,7 @@ def test_an_old_tab_does_not_wave_a_later_slide_through(monkeypatch, tmp_path):
             app.ProcessPendingEvents()
             _show_page(page)
             frame._tab_pressed_at = time.monotonic() - 5
-            _slide(page, page.attach_btn)
+            _slide(page, page.add_btn)
 
             assert taken == ["prompt"]
         finally:

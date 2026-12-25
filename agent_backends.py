@@ -5919,6 +5919,10 @@ class _ConPtyTerminal:
         kernel32.CloseHandle(self._process)
 
 
+# How long the console watcher outlives the terminal it guards.
+_CONSOLE_GRACE_SECONDS = 5.0
+
+
 def _spawn_freebuff_pty(
     args: list[str], cwd: str, stream_ended: threading.Event
 ) -> tuple[FreebuffTerminal, Callable[[float], str]]:
@@ -5943,13 +5947,13 @@ def _spawn_freebuff_pty(
             # Tearing the terminal down raises one last console, after the
             # output has stopped, so this outlives the stream it guards.
             started = time.monotonic()
-            grace_until: Optional[float] = None
+            ended_at: Optional[float] = None
             while True:
                 now = time.monotonic()
                 if stream_ended.is_set():
-                    if grace_until is None:
-                        grace_until = now + 5
-                    elif now > grace_until:
+                    if ended_at is None:
+                        ended_at = now
+                    elif now - ended_at > _CONSOLE_GRACE_SECONDS:
                         return
                 try:
                     process_utils.hide_console_windows(roots)
@@ -5957,13 +5961,13 @@ def _spawn_freebuff_pty(
                     # Never let this thread die: it is the only thing
                     # keeping the terminal off the screen for the whole run.
                     pass
-                quick = now - started < 8 or grace_until is not None
+                quick = now - started < 8 or ended_at is not None
                 # 25 ms still catches a console within a frame or two of
                 # it appearing; the old 5 ms cadence held a core busy in
                 # EnumWindows sweeps for the whole fast phase.
                 time.sleep(0.025 if quick else 0.25)
 
-        threading.Thread(target=hide_terminal, daemon=True).start()
+        threading.Thread(target=hide_terminal, name="freebuff-console", daemon=True).start()
 
         try:
             pty = _ConPtyTerminal(args, cwd, subprocess_env(args[0]), rows=60, cols=180)

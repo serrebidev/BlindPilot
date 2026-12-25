@@ -24,6 +24,8 @@ def muse_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A throwaway home holding a Muse store, and nothing of the real one."""
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    # An installed Muse would answer with the real one.
+    monkeypatch.setattr("muse_backend._muse_home_live", lambda: None)
     data = tmp_path / ".local" / "share" / "muse"
     data.mkdir(parents=True)
     return tmp_path

@@ -1,3 +1,17 @@
+# BlindPilot 0.81.0
+
+**Shorter menus that fit what you are doing.** Related commands now sit together. Conversation has Prompt, Browse, Branch and Rewind, and Send and Export. The tools for Claude Code and Codex are in Utilities and appear only when that agent is in use. In Chat mode, the Model and Projects menus make way for a Chat menu.
+
+**Recent Conversations opens on the list.** Press Ctrl+O, in Agent or Chat mode, and you hear how many conversations there are and the first one. Enter opens it. Tab goes to Search. In Agent mode, Search also looks at the folder, group and agent, and everything you can do to a conversation is in one Actions menu, on the Applications key too. Ctrl+Shift+H still opens Recent Conversations.
+
+**Ctrl+S starts a new muse.ai side chat in its own tab.** Your first message creates it. Side Chat in This Folder used to open your main muse.ai chat again; now it opens a side chat.
+
+**The main window has one order in both modes.** Tab goes through Mode, the tabs, the conversation, where you type, Send and its buttons, then the settings. In Chat mode, Model, Account and Profile now come last, and F6 moves between the main parts, as it does in Agent mode.
+
+**Add to Prompt replaces the Attach and Slash buttons.** Press Alt+A for files, slash commands, saved prompts, prompt history, mentioning a file and queued messages. Agent mode's buttons have Alt letters now: Alt+S sends, Alt+T steers the task, Alt+K stops it, and Alt+E goes to Permission mode. Alt+D goes to Mode.
+
+**Chat has fewer buttons.** Remove Selected and Clear All appear only when files are attached. The New Conversation button is gone; Ctrl+Shift+N does the same.
+
 # BlindPilot 0.80.2
 
 **Ctrl+Tab works everywhere in Chat mode.** From the message box or any other control, it changed the chat, but focus landed on nothing and nothing was said. Now you hear which chat you are in, and you are in its message box.

@@ -437,6 +437,56 @@ def wx_app():
     application.MainLoop()
 
 
+@pytest.fixture(autouse=True)
+def no_window_starts_the_real_freebuff(monkeypatch):
+    """Choosing FreeBuff in a window starts its terminal ahead of the first message.
+
+    Where FreeBuff is installed that was the real one, signed in, and it ran on
+    until the test process ended.
+    """
+    window = sys.modules.get("blindpilot_app")
+    if window is not None:
+        monkeypatch.setattr(window, "prewarm_freebuff", lambda *_a, **_k: None)
+
+
+@pytest.fixture(autouse=True)
+def freebuff_console_watchers_end_with_their_test():
+    """The watcher outlives its terminal by five seconds, and so its test.
+
+    In the tests after it, it read a stand-in clock dry and called stand-ins
+    that fail when used.
+    """
+    yield
+    left = [thread for thread in threading.enumerate() if thread.name == "freebuff-console"]
+    if left:
+        backends = sys.modules["agent_backends"]
+        grace = backends._CONSOLE_GRACE_SECONDS
+        backends._CONSOLE_GRACE_SECONDS = -1.0
+        try:
+            for thread in left:
+                thread.join(2)
+        finally:
+            backends._CONSOLE_GRACE_SECONDS = grace
+        assert not any(thread.is_alive() for thread in left), "a terminal's end was never signalled"
+
+
+@pytest.fixture(autouse=True)
+def windows_are_freed_by_the_test_that_made_them(monkeypatch):
+    """Let wx delete closed windows, and run late callbacks, before the next test.
+
+    `Destroy` only queues a window. Left alone, dozens pile up until some later
+    test yields, and freeing them took over two seconds inside that test's own
+    time limit. A callback left over was heard by that test too. This names
+    `monkeypatch` so the test's own stand-ins are still in place meanwhile.
+    """
+    yield
+    # Not `wx` itself: some tests put a stand-in there.
+    core = sys.modules.get("wx._core")
+    application = core.GetApp() if core is not None else None
+    if application:
+        application.Yield()
+
+
 @pytest.fixture
 def frame(wx_app):
     """A bare top-level window, destroyed however the test ends."""

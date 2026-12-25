@@ -385,6 +385,8 @@ def test_the_index_is_found_under_the_data_home(monkeypatch, tmp_path):
 def test_without_a_store_the_index_is_nowhere(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    # An installed Muse would answer with the real one.
+    monkeypatch.setattr(muse_backend, "_muse_home_live", lambda: None)
     assert muse_backend.muse_index_db() is None
 
 

@@ -85,6 +85,16 @@ def _items(menu) -> list:
     return [item for item in menu.GetMenuItems() if not item.IsSeparator()]
 
 
+def _everything(menu) -> list:
+    """Every item of a menu and of its submenus."""
+    found = []
+    for item in _items(menu):
+        found.append(item)
+        if item.GetSubMenu() is not None:
+            found += _everything(item.GetSubMenu())
+    return found
+
+
 def _labels(menu) -> list[str]:
     return [item.GetItemLabelText() for item in _items(menu)]
 
@@ -92,26 +102,26 @@ def _labels(menu) -> list[str]:
 FILE_ITEMS = [
     "New Session",
     "Recent Conversations",
-    "Side Chat",
+    "Find in All Conversations",
+    "Import, Export and Back Up",
+    "Open Sessions",
     "Next Session",
     "Previous Session",
-    "Projects Folder",
-    "Desktop Shortcut",
     "Close Session",
     "Quit",
 ]
 
 CONVERSATION_ITEMS = [
     "Stop Task",
-    "Attach Files",
-    "Slash Command",
-    "Saved Prompts",
     "Compact Conversation",
     "Start New Conversation",
-    "Find and Browse",
+    "Prompt",
+    "Find in Responses",
     "Jump to Latest Response",
     "Repeat Last Announcement",
-    "Export Conversation",
+    "Browse",
+    "Branch and Rewind",
+    "Send and Export",
 ]
 
 
@@ -164,7 +174,7 @@ def test_a_shortcut_only_command_says_its_chord_in_the_accelerator_column(frame,
     """
     # The menu owns its items. It has to outlive every call made on them.
     menu = app.MainFrame._build_conversation_menu(frame)
-    match = next(entry for entry in _items(menu) if item in entry.GetItemLabelText())
+    match = next(entry for entry in _everything(menu) if item in entry.GetItemLabelText())
 
     assert match.GetItemLabel().endswith(f"\t{chord}")
     assert "(" not in match.GetItemLabelText()

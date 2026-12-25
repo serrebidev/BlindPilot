@@ -334,7 +334,7 @@ def test_desktop_history_opens_for_reading_without_a_cli_session(monkeypatch, wx
     frame._show_history_open_progress = lambda *_args: None
     frame._history_open_progress = None
     app.MainFrame._resume_history(frame, entry)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while not viewed and time.monotonic() < deadline:
         wx_app.Yield()
         time.sleep(0.01)

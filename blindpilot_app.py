@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.80.2"
+APP_VERSION = "0.81.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -7084,7 +7084,6 @@ def sort_history(entries: List[HistoryEntry], order: str, title) -> List[History
 
 # "All backends" sits first in the backend list; the rest follow BACKEND_IDS.
 _HISTORY_ANY_BACKEND = "All backends"
-_HISTORY_ANY_GROUP = "All groups"
 
 
 def conversation_groups(cfg: dict) -> dict[str, list[str]]:
@@ -7370,8 +7369,11 @@ class HistoryDialog(wx.Dialog):
 
     The list is every conversation the chosen backend has stored, newest first,
     each one named by the message that started it — which is the only thing
-    that reliably tells two of them apart when they are read out. Typing in the
-    filter narrows the list by title; the backend and folder pickers widen it.
+    that reliably tells two of them apart when they are read out.
+
+    It opens on the list. Tab goes in the order of the work: the list, search,
+    how the selected one ended, then what the list covers. Everything done to a conversation is in
+    one Actions menu, which the list's own context menu shows too.
 
     Enter (or Open) resumes the selected conversation in a new tab. Esc cancels.
     """
@@ -7392,6 +7394,43 @@ class HistoryDialog(wx.Dialog):
         self._load_error = ""
         self.excluded = _excluded("history_filter")
 
+        cfg = _load_config()
+        self._show_hidden = bool(cfg.get("history_show_hidden", False))
+
+        # Controls are made in Tab order.
+        list_label = wx.StaticText(self, label="&Conversations:")
+        self.list_box = make_conversation_list(self, name="Conversations")
+        self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._accept())
+        self.list_box.Bind(wx.EVT_LISTBOX, lambda _e: self._conversation_selected())
+        self.list_box.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_actions(self.list_box))
+        search_label = wx.StaticText(self, label="&Search:")
+        self.filter_box = wx.TextCtrl(self)
+        self.filter_box.SetName("Search conversations")
+        self.filter_box.SetHint("Part of a title, folder, group or backend")
+        self.filter_box.Bind(wx.EVT_TEXT, lambda _e: self._on_search())
+        # How many are left, said once typing pauses.
+        self._search_timer = wx.CallLater(700, self._say_count)
+        self._search_timer.Stop()
+
+        self.summary = wx.StaticText(self, label="")
+        self.summary.SetName("Summary")
+
+        # How the selected conversation ended, to tell apart ones that began
+        # alike. Read in the background, a moment after the selection settles.
+        preview_label = wx.StaticText(self, label="Las&t exchange:")
+        self.preview = wx.TextCtrl(
+            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name="Last exchange"
+        )
+        self._preview_for: Optional[HistoryEntry] = None
+        self._preview_timer = wx.CallLater(300, self._load_preview)
+        self._preview_timer.Stop()
+
+        scope_label = wx.StaticText(self, label="Sho&w:")
+        self.scope_picker = wx.Choice(self, choices=list(_HISTORY_SCOPE_LABELS))
+        self.scope_picker.SetName("Show")
+        self.scope_picker.SetSelection(0)
+        self.scope_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
+
         backend_label_text = wx.StaticText(self, label="&Backend:")
         self._backend_values = [""] + list(BACKEND_IDS)
         self.backend_picker = wx.Choice(
@@ -7404,107 +7443,54 @@ class HistoryDialog(wx.Dialog):
         )
         self.backend_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
 
-        scope_label = wx.StaticText(self, label="&Show:")
-        self.scope_picker = wx.Choice(self, choices=list(_HISTORY_SCOPE_LABELS))
-        self.scope_picker.SetName("Show")
-        self.scope_picker.SetSelection(0)
-        self.scope_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
-
         sort_label = wx.StaticText(self, label="So&rt:")
         self.sort_picker = wx.Choice(self, choices=list(_HISTORY_SORTS))
         self.sort_picker.SetName("Sort")
-        saved_sort = _load_config().get("history_sort")
+        saved_sort = cfg.get("history_sort")
         self.sort_picker.SetSelection(
             _HISTORY_SORTS.index(saved_sort) if saved_sort in _HISTORY_SORTS else 0
         )
         self.sort_picker.Bind(wx.EVT_CHOICE, lambda _e: self._on_sort())
-        group_label = wx.StaticText(self, label="Gro&up:")
-        self.group_picker = wx.Choice(self, choices=[_HISTORY_ANY_GROUP])
-        self.group_picker.SetName("Group")
-        self.group_picker.SetSelection(0)
-        self.group_picker.Bind(wx.EVT_CHOICE, lambda _e: self._refresh())
-        self.show_hidden = wx.CheckBox(self, label="Show &hidden conversations")
-        self.filters = wx.Button(self, label="Filter sessions… (Ctrl+Shift+V)")
-        self.filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter_sessions())
-        self.export_shown = wx.Button(self, label="E&xport shown…")
-        self.export_shown.Bind(wx.EVT_BUTTON, self._export_shown)
-        self.show_hidden.SetValue(bool(_load_config().get("history_show_hidden", False)))
-        self.show_hidden.Bind(wx.EVT_CHECKBOX, self._visibility_changed)
 
-        filter_label = wx.StaticText(self, label="&Filter:")
-        self.filter_box = wx.TextCtrl(self)
-        self.filter_box.SetName("Filter conversations")
-        self.filter_box.SetHint("Type part of a conversation's first message")
-        self.filter_box.Bind(wx.EVT_TEXT, lambda _e: self._refresh())
-
-        list_label = wx.StaticText(self, label="&Conversations:")
-        self.list_box = make_conversation_list(self, name="Conversations")
-        self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._accept())
-        self.list_box.Bind(wx.EVT_LISTBOX, lambda _e: self._conversation_selected())
-
-        # How the selected conversation ended, to tell apart ones that began
-        # alike. Read in the background, a moment after the selection settles.
-        preview_label = wx.StaticText(self, label="Las&t exchange:")
-        self.preview = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name="Last exchange"
-        )
-        self._preview_for: Optional[HistoryEntry] = None
-        self._preview_timer = wx.CallLater(300, self._load_preview)
-        self._preview_timer.Stop()
-
-        self.summary = wx.StaticText(self, label="")
-        self.summary.SetName("Summary")
+        filters = wx.Button(self, label="More Fi&lters…")
+        filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter_sessions())
+        actions = wx.Button(self, label="&Actions…")
+        actions.Bind(wx.EVT_BUTTON, lambda _e: self._show_actions(actions))
 
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         open_button = self.FindWindow(wx.ID_OK)
         if open_button is not None:
             open_button.SetLabel("&Open")
-        # Names and hiding are BlindPilot's own: no backend's files change.
-        rename_button = wx.Button(self, label="Rena&me…")
-        rename_button.Bind(wx.EVT_BUTTON, lambda _e: self._rename())
-        self.hide_button = wx.Button(self, label="Hi&de")
-        self.hide_button.Bind(wx.EVT_BUTTON, lambda _e: self._toggle_hidden())
-        self.import_button = wx.Button(self, label="&Import Desktop transcript…")
-        self.import_button.SetName("Import FreeBuff Desktop transcript into a new conversation")
-        self.import_button.Bind(wx.EVT_BUTTON, lambda _e: self._import())
-        buttons.Insert(0, rename_button, 0, wx.RIGHT, self.FromDIP(PAD))
-        buttons.Insert(1, self.hide_button, 0, wx.RIGHT, self.FromDIP(PAD))
-        buttons.Insert(2, self.import_button, 0, wx.RIGHT, self.FromDIP(PAD))
-        groups_button = wx.Button(self, label="&Groups…")
-        groups_button.Bind(wx.EVT_BUTTON, lambda _e: self._edit_groups())
-        buttons.Insert(2, groups_button, 0, wx.RIGHT, self.FromDIP(PAD))
 
         pad = self.FromDIP(PAD_DIALOG)
         # Rows 0: as many as there are pickers. Fixing it at 2 made wx refuse
         # the third (Sort) with an assertion, so the dialog never opened.
         pickers = wx.FlexGridSizer(0, 2, self.FromDIP(PAD), self.FromDIP(PAD))
         pickers.AddGrowableCol(1, 1)
-        pickers.Add(backend_label_text, 0, wx.ALIGN_CENTER_VERTICAL)
-        pickers.Add(self.backend_picker, 1, wx.EXPAND)
-        pickers.Add(scope_label, 0, wx.ALIGN_CENTER_VERTICAL)
-        pickers.Add(self.scope_picker, 1, wx.EXPAND)
-        pickers.Add(sort_label, 0, wx.ALIGN_CENTER_VERTICAL)
-        pickers.Add(self.sort_picker, 1, wx.EXPAND)
-        pickers.Add(group_label, 0, wx.ALIGN_CENTER_VERTICAL)
-        pickers.Add(self.group_picker, 1, wx.EXPAND)
+        for label, picker in (
+            (scope_label, self.scope_picker),
+            (backend_label_text, self.backend_picker),
+            (sort_label, self.sort_picker),
+        ):
+            pickers.Add(label, 0, wx.ALIGN_CENTER_VERTICAL)
+            pickers.Add(picker, 1, wx.EXPAND)
         # The list is what gives the dialog its size; Fit then follows it.
         self.list_box.SetMinSize(self.FromDIP(wx.Size(560, 220)))
+        self.preview.SetMinSize(self.FromDIP(wx.Size(560, 100)))
 
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(pickers, 0, wx.EXPAND | wx.ALL, pad)
-        visibility = wx.BoxSizer(wx.HORIZONTAL)
-        visibility.Add(self.show_hidden, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
-        visibility.Add(self.filters, 0, wx.RIGHT, pad)
-        visibility.Add(self.export_shown)
-        sizer.Add(visibility, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-        sizer.Add(filter_label, 0, wx.LEFT | wx.RIGHT, pad)
-        sizer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
         sizer.Add(list_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         sizer.Add(self.list_box, 1, wx.EXPAND | wx.ALL, pad)
+        sizer.Add(search_label, 0, wx.LEFT | wx.RIGHT, pad)
+        sizer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         sizer.Add(self.summary, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-        self.preview.SetMinSize(self.FromDIP(wx.Size(560, 100)))
         sizer.Add(preview_label, 0, wx.LEFT | wx.RIGHT, pad)
         sizer.Add(self.preview, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        sizer.Add(pickers, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(filters, 0, wx.RIGHT, self.FromDIP(PAD))
+        row.Add(actions)
+        sizer.Add(row, 0, wx.LEFT | wx.RIGHT, pad)
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -7512,8 +7498,50 @@ class HistoryDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, lambda _e: self._accept(), id=wx.ID_OK)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self._reload()
-        self.filter_box.SetFocus()
+        self.list_box.SetFocus()
         self.CentreOnParent()
+
+    # ----- Actions -----
+    def _build_actions_menu(self) -> wx.Menu:
+        """Everything done to the selected conversation, or to the list."""
+        menu = wx.Menu()
+        selection = self.list_box.GetSelection()
+        entry = self._shown[selection] if 0 <= selection < len(self._shown) else None
+
+        def add(label: str, action: Callable[[], None], enabled: bool = True) -> None:
+            item = menu.Append(wx.ID_ANY, label)
+            item.Enable(enabled)
+            # After the menu has gone, so a dialog opens over the list.
+            menu.Bind(
+                wx.EVT_MENU,
+                _gui_work("Conversation action", lambda _e: wx.CallAfter(action)),
+                item,
+            )
+
+        chosen = entry is not None
+        add("&Open\tEnter", self._accept, chosen)
+        if entry is not None and not entry.resumable:
+            add("&Import Desktop Transcript…", self._import)
+        # Names, groups and hiding are BlindPilot's own: no backend's files change.
+        add("Rena&me…\tF2", self._rename, chosen)
+        add("&Groups…\tCtrl+G", self._edit_groups, chosen)
+        hidden = entry is not None and _history_key(entry) in self._hidden()
+        add("&Bring Back\tDelete" if hidden else "Hi&de\tDelete", self._toggle_hidden, chosen)
+        menu.AppendSeparator()
+        add("E&xport Shown…", self._export_shown, bool(self._shown))
+        show = menu.AppendCheckItem(wx.ID_ANY, "&Show Hidden Conversations")
+        show.Check(self._show_hidden)
+        menu.Bind(
+            wx.EVT_MENU,
+            _gui_work("Show hidden", lambda _e: wx.CallAfter(self._toggle_show_hidden)),
+            show,
+        )
+        return menu
+
+    def _show_actions(self, over: wx.Window) -> None:
+        menu = self._build_actions_menu()
+        over.PopupMenu(menu)
+        menu.Destroy()
 
     # ----- Loading and filtering -----
     def _selected_backend(self) -> Optional[str]:
@@ -7550,12 +7578,18 @@ class HistoryDialog(wx.Dialog):
         self._load_error = error
         self._entries = entries
         self._refresh()
-        announce(f"Error: {error}" if error else self.summary.GetLabel())
+        message = f"Error: {error}" if error else self.summary.GetLabel()
+        if self._shown and self.list_box.HasFocus():
+            # The list was empty when focus reached it, and filling it says nothing.
+            row = self._label_for(self._shown[self.list_box.GetSelection()])
+            message = f"{message.rstrip('.')}. {row}"
+        announce(message)
 
     def Destroy(self) -> bool:  # type: ignore[override]
         # Cocoa may defer native destruction past an already queued callback.
         self._load_serial += 1
         self._preview_timer.Stop()
+        self._search_timer.Stop()
         self._preview_for = None
         return super().Destroy()
 
@@ -7576,6 +7610,13 @@ class HistoryDialog(wx.Dialog):
         if not hasattr(self, "_names"):
             self._read_own_names()
         return str(self._names.get(_history_key(entry)) or entry.title)
+
+    def _search_text(self, entry: HistoryEntry) -> str:
+        """What Search looks in: all that names a conversation, and not its age."""
+        groups = self._groups.get(_history_key(entry), [])
+        return "\n".join(
+            (self._title(entry), entry.folder, backend_label(entry.backend), *groups)
+        ).lower()
 
     def _hidden(self) -> set:
         if not hasattr(self, "_hidden_keys"):
@@ -7611,16 +7652,26 @@ class HistoryDialog(wx.Dialog):
             "Visibility": ["Hidden" if key in self._hidden_keys else "Current"],
         }
 
-    def _visibility_changed(self, event):
+    def _toggle_show_hidden(self) -> None:
+        self._show_hidden = not self._show_hidden
         self.excluded.pop("Visibility", None)
         _save_or_announce(
             {
                 **_load_config(),
                 "history_filter": self.excluded,
-                "history_show_hidden": self.show_hidden.GetValue(),
+                "history_show_hidden": self._show_hidden,
             }
         )
         self._refresh()
+        announce(self.summary.GetLabel())
+
+    def _on_search(self) -> None:
+        self._refresh()
+        self._search_timer.Start(700)
+
+    def _say_count(self) -> None:
+        if self and not self._loading:
+            announce(self.summary.GetLabel())
 
     def _filter_sessions(self):
         categories = {
@@ -7631,7 +7682,7 @@ class HistoryDialog(wx.Dialog):
             "Visibility": ["Current", "Hidden"],
         }
         initial = dict(self.excluded)
-        if not self.show_hidden.GetValue():
+        if not self._show_hidden:
             initial.setdefault("Visibility", ["Hidden"])
         records = [self._categories(e) for e in self._entries]
         with SessionFilterDialog(self, categories, initial, records) as dlg:
@@ -7652,17 +7703,16 @@ class HistoryDialog(wx.Dialog):
                 return
             self.excluded = dlg.excluded()
         visibility = self.excluded.get("Visibility", [])
-        self.show_hidden.SetValue("Hidden" not in visibility)
+        self._show_hidden = "Hidden" not in visibility
         if visibility == ["Hidden"]:
             self.excluded.pop("Visibility")
         _save_or_announce(
             {
                 **_load_config(),
                 "history_filter": self.excluded,
-                "history_show_hidden": self.show_hidden.GetValue(),
+                "history_show_hidden": self._show_hidden,
             }
         )
-        self.group_picker.SetSelection(0)
         self.filter_box.ChangeValue("")
         if self.backend_picker.GetSelection():
             self.backend_picker.SetSelection(0)
@@ -7678,15 +7728,13 @@ class HistoryDialog(wx.Dialog):
         if keep is None and 0 <= selected < len(self._shown):
             keep = self._shown[selected]
         term = self.filter_box.GetValue().strip().lower()
-        hidden = self._hidden() if not self.show_hidden.GetValue() else set()
-        group = self._sync_group_picker()
+        hidden = self._hidden() if not self._show_hidden else set()
         matching = [
             entry
             for entry in self._entries
-            if (not term or term in self._title(entry).lower())
+            if (not term or term in self._search_text(entry))
             and _history_key(entry) not in hidden
             and (not self.excluded or _matches_categories(self._categories(entry), self.excluded))
-            and (not group or group in self._groups.get(_history_key(entry), []))
         ]
         order = _HISTORY_SORTS[max(0, self.sort_picker.GetSelection())]
         self._shown = sort_history(matching, order, self._title)
@@ -7699,7 +7747,9 @@ class HistoryDialog(wx.Dialog):
         elif self._load_error:
             message = self._load_error
         elif not self._entries:
-            message = "No past conversations found here"
+            message = "No past conversations found"
+            if self._selected_cwd() is not None:
+                message += " in this folder. Set Show to All folders to look further"
         elif count == 1:
             message = "1 conversation"
         else:
@@ -7707,14 +7757,13 @@ class HistoryDialog(wx.Dialog):
         if self._entries and (count != len(self._entries) or self.excluded):
             message = f"Showing {count} of {len(self._entries)} conversations."
             if not count:
-                message += " Clear Filter or use Filter sessions, Reset."
+                message += " Clear Search, or use More Filters, Reset."
         self.summary.SetLabel(message)
         self.list_box.SetHelpText(message)
-        self.export_shown.Enable(bool(self._shown))
         self._set_open_enabled(bool(self._shown))
         self._schedule_preview()
 
-    def _export_shown(self, event):
+    def _export_shown(self) -> None:
         from conversation_export import show_export_dialog
 
         sources = [replace(entry, title=self._title(entry)) for entry in self._shown]
@@ -7762,9 +7811,6 @@ class HistoryDialog(wx.Dialog):
         button = self.FindWindow(wx.ID_OK)
         if button is not None:
             button.Enable(enabled)
-        selection = self.list_box.GetSelection()
-        entry = self._shown[selection] if 0 <= selection < len(self._shown) else None
-        self.import_button.Enable(bool(entry and not entry.resumable))
 
     # ----- Choosing -----
     def _accept(self) -> None:
@@ -7832,16 +7878,6 @@ class HistoryDialog(wx.Dialog):
         announce(f"Renamed to {self._title(entry)}")
         self.list_box.SetFocus()
 
-    def _sync_group_picker(self) -> str:
-        """Offer every group in use, keeping the one chosen; return it, or ""."""
-        chosen = self.group_picker.GetStringSelection()
-        names = group_names(self._groups)
-        wanted = [_HISTORY_ANY_GROUP, *names]
-        if list(self.group_picker.GetStrings()) != wanted:
-            self.group_picker.Set(wanted)
-        self.group_picker.SetSelection(wanted.index(chosen) if chosen in wanted else 0)
-        return chosen if chosen in names else ""
-
     def _edit_groups(self) -> None:
         """Ctrl+G: put this conversation in groups, or take it out of them."""
         entry = self._current()
@@ -7904,7 +7940,7 @@ class HistoryDialog(wx.Dialog):
             said = "Brought back"
         else:
             hidden.add(key)
-            said = "Hidden. Show hidden conversations lists it again"
+            said = "Hidden. Show Hidden Conversations, in Actions, lists it again"
         cfg["hidden_conversations"] = sorted(hidden)
         if not _save_config(cfg):
             # The in-memory set is the one the list reads, so it goes back the
@@ -8859,21 +8895,18 @@ class SessionPanel(wx.Panel):
         self.prompt.SetMinSize(wx.Size(-1, char_h * 5 + self.FromDIP(PAD)))
 
         # Create the buttons in Tab order so native traversal follows the row.
-        self.send_btn = wx.Button(self, label="Send")
+        self.send_btn = wx.Button(self, label="&Send")
         self.send_btn.SetName("Send")
         self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
         self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
 
-        self.attach_btn = wx.Button(self, label="Attach")
-        self.attach_btn.SetName("Attach files")
-        self.attach_btn.Bind(wx.EVT_BUTTON, lambda _e: self.attach_files())
-
-        self.slash_btn = wx.Button(self, label="Slash…")
-        self.slash_btn.SetName("Slash command picker")
-        self.slash_btn.Bind(wx.EVT_BUTTON, lambda _e: self._pick_slash_command())
+        # Everything that can go into a message, as in Conversation, Prompt.
+        self.add_btn = wx.Button(self, label="&Add to Prompt…")
+        self.add_btn.SetName("Add to Prompt")
+        self.add_btn.Bind(wx.EVT_BUTTON, lambda _e: self._show_add_menu())
 
         # Steer is enabled only while a run is actually listening.
-        self.steer_btn = wx.Button(self, label="Steer")
+        self.steer_btn = wx.Button(self, label="S&teer Task")
         self.steer_btn.SetName("Steer the running task")
         self.steer_btn.SetToolTip("Send this message into the task that is already running")
         self.steer_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_steer())
@@ -8881,7 +8914,7 @@ class SessionPanel(wx.Panel):
 
         # Stop follows Steer: the two things you can do to a run in progress sit
         # together. Enabled only while a run is in progress.
-        self.stop_btn = wx.Button(self, label="Stop")
+        self.stop_btn = wx.Button(self, label="Stop Tas&k")
         self.stop_btn.SetName("Stop the running task")
         self.stop_btn.SetToolTip("Stop the task that is running now")
         self.stop_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_stop())
@@ -8892,7 +8925,7 @@ class SessionPanel(wx.Panel):
         self.working = wx.ActivityIndicator(self)
         self.working.Hide()
 
-        mode_label = wx.StaticText(self, label="Permission mode:")
+        mode_label = wx.StaticText(self, label="Permission mod&e:")
         self.mode_picker = wx.Choice(self, choices=_MODE_LABELS)
         self.mode_picker.SetName("Permission mode")
         self.mode_picker.SetSelection(_MODE_VALUES.index(self.mode))
@@ -8905,8 +8938,7 @@ class SessionPanel(wx.Panel):
         group_gap = self.FromDIP(PAD_DIALOG)
         bottom_row = wx.BoxSizer(wx.HORIZONTAL)
         bottom_row.Add(self.send_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
-        bottom_row.Add(self.attach_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
-        bottom_row.Add(self.slash_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
+        bottom_row.Add(self.add_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(self.steer_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         bottom_row.Add(self.stop_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
         bottom_row.Add(self.working, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, group_gap)
@@ -8929,6 +8961,31 @@ class SessionPanel(wx.Panel):
         self.SetSizer(sizer)
         self.apply_view_mode()
         self.backend_changed()
+
+    def _build_add_menu(self) -> wx.Menu:
+        """The Conversation menu's Prompt submenu, at the button beside the prompt."""
+        frame = cast(MainFrame, self.GetTopLevelParent())
+        menu = wx.Menu()
+        actions: tuple[tuple[str, Callable[[], None]], ...] = (
+            ("&Attach Files…\tCtrl+Shift+A", self.attach_files),
+            ("S&lash Command…\tCtrl+/", self._pick_slash_command),
+            ("Saved &Prompts…\tCtrl+Shift+P", self._pick_saved_prompt),
+            ("Prompt &History…", self.open_prompt_history),
+            ("&Mention a File…", self.mention_file),
+            ("&Queued Messages…", frame._queued_messages_active),
+        )
+        by_id = {menu.Append(wx.ID_ANY, label).GetId(): action for label, action in actions}
+        # After the menu has gone, so a dialog opens over the window.
+        menu.Bind(
+            wx.EVT_MENU,
+            _gui_work("Add to Prompt", lambda event: wx.CallAfter(by_id[event.GetId()])),
+        )
+        return menu
+
+    def _show_add_menu(self) -> None:
+        menu = self._build_add_menu()
+        self.add_btn.PopupMenu(menu)
+        menu.Destroy()
 
     def _show_working(self) -> None:
         if not self.working.IsRunning():
@@ -9053,8 +9110,7 @@ class SessionPanel(wx.Panel):
             self.mode_picker,
             self.stop_btn,
             self.steer_btn,
-            self.slash_btn,
-            self.attach_btn,
+            self.add_btn,
             self.send_btn,
             self.prompt,
             self._responses_ctrl(),
@@ -9083,8 +9139,7 @@ class SessionPanel(wx.Panel):
         """The controls in the row under the prompt, in tab order."""
         return (
             self.send_btn,
-            self.attach_btn,
-            self.slash_btn,
+            self.add_btn,
             self.steer_btn,
             self.stop_btn,
             self.mode_picker,
@@ -10039,8 +10094,8 @@ class SessionPanel(wx.Panel):
             )
         if first:
             self._announce(
-                "This session is on Remote Control. Remote Control in Conversation, "
-                "Find and Browse copies its claude.ai address."
+                "This session is on Remote Control. Remote Control in Utilities, "
+                "Claude Code Tools copies its claude.ai address."
             )
 
     def _credits_provider(self, backend: str = "") -> str:
@@ -10293,7 +10348,7 @@ class SessionPanel(wx.Panel):
             wx.MessageBox(
                 "Other machines are reached through Claude Code with Remote Control on, "
                 "and each of them needs it on too. Switch this tab to Claude Code and turn "
-                "on Remote Control in Conversation, Find and Browse, then try again.",
+                "on Remote Control in Utilities, Claude Code Tools, then try again.",
                 "Other Machines",
                 wx.OK | wx.ICON_INFORMATION,
                 self,
@@ -10351,7 +10406,7 @@ class SessionPanel(wx.Panel):
             self._announce(f"Copied a link to {title}")
 
     def open_changed_files(self) -> None:
-        """What differs from the last commit here (Model menu, Ctrl+Shift+D).
+        """What differs from the last commit here (Projects menu, Ctrl+Shift+D).
 
         Enter on a file reads its changes a line at a time; closing that comes
         back to the list on the same file. Git discovery runs on a worker so
@@ -10570,7 +10625,7 @@ class SessionPanel(wx.Panel):
 
     # ----- Attachments -----
     def attach_files(self) -> None:
-        """Pick files to attach (Attach button / Cmd-Ctrl+Shift+A)."""
+        """Pick files to attach (Add to Prompt / Cmd-Ctrl+Shift+A)."""
         with wx.FileDialog(
             self,
             "Attach files",
@@ -15136,7 +15191,7 @@ class SessionPanel(wx.Panel):
         conversation stayed on screen.
         """
         menu = wx.Menu()
-        formatted = menu.Append(wx.ID_ANY, "Read response as formatted page\tShift+Enter")
+        formatted = menu.Append(wx.ID_ANY, "&Read Response as Formatted Page\tShift+Enter")
 
         def read_formatted(_event: wx.CommandEvent) -> None:
             self._read_formatted(row)
@@ -15145,8 +15200,8 @@ class SessionPanel(wx.Panel):
             wx.EVT_MENU, _gui_work("Read response as formatted page", read_formatted), formatted
         )
         for kind, label in (
-            ("code", "Code Blocks in This Response…"),
-            ("links", "Links in This Response…"),
+            ("code", "Code &Blocks in This Response…"),
+            ("links", "&Links in This Response…"),
         ):
             item = menu.Append(wx.ID_ANY, label)
 
@@ -15155,31 +15210,31 @@ class SessionPanel(wx.Panel):
 
             menu.Bind(wx.EVT_MENU, _gui_work(label, browse_items), item)
         if row.kind == "code":
-            item = menu.Append(wx.ID_ANY, "Save code to file…")
+            item = menu.Append(wx.ID_ANY, "&Save Code to File…")
 
             def save_code(_event: wx.CommandEvent) -> None:
                 self._action_save_code(row)
 
             menu.Bind(wx.EVT_MENU, _gui_work("Save code to file", save_code), item)
-        insert_item = menu.Append(wx.ID_ANY, "Insert into prompt")
+        insert_item = menu.Append(wx.ID_ANY, "&Insert into Prompt")
 
         def insert(_event: wx.CommandEvent) -> None:
             self._action_insert(row)
 
         menu.Bind(wx.EVT_MENU, _gui_work("Insert response into prompt", insert), insert_item)
-        copy_item = menu.Append(wx.ID_ANY, "Copy whole response")
+        copy_item = menu.Append(wx.ID_ANY, "&Copy Whole Response")
 
         def copy_response(_event: wx.CommandEvent) -> None:
             self._action_copy_response(row)
 
         menu.Bind(wx.EVT_MENU, _gui_work("Copy whole response", copy_response), copy_item)
-        copy_all_item = menu.Append(wx.ID_ANY, "Copy whole conversation")
+        copy_all_item = menu.Append(wx.ID_ANY, "Copy Whole Con&versation")
         menu.Bind(
             wx.EVT_MENU,
             _gui_work("Copy whole conversation", lambda _e: self._action_copy_conversation()),
             copy_all_item,
         )
-        for retry, label in ((False, "Branch from Here…"), (True, "Retry from Here…")):
+        for retry, label in ((False, "Branch from &Here…"), (True, "Re&try from Here…")):
             item = menu.Append(wx.ID_ANY, label)
             item.Enable(not self._run_in_progress() and row.response_number > 0)
 
@@ -15920,7 +15975,7 @@ class SetupWizard(wx.Dialog):
             p,
             "Choose the folder that holds your projects, if you have one. "
             "New Session browses from there.\n\n"
-            "You can skip this and set it later under File, Set Projects Folder.",
+            "You can skip this and set it later under Projects, Set Projects Folder.",
         )
         self._proj_label = wx.StaticText(p, label=self._proj_display())
         choose_btn = wx.Button(p, label="Choose Folder…")
@@ -18113,7 +18168,10 @@ class MainFrame(wx.Frame):
         menubar.Append(self._build_conversation_menu(), "&Conversation")
 
         menubar.Append(self._build_model_menu(), "&Model")
-        menubar.Append(self._build_projects_menu(), "&Projects")
+        self._projects_menu = self._build_projects_menu()
+        menubar.Append(self._projects_menu, "&Projects")
+        # Not "Tools": every letter of it is a menu's or a chat button's.
+        menubar.Append(self._build_utilities_menu(), "&Utilities")
         # BlindPilot remote (Alt+B): the user-facing name of the Brynify
         # service. Not just "Remote": every letter of "Remote" belongs to a
         # menu or a chat button (test_chat_startup_focus pins buttons off
@@ -18138,12 +18196,18 @@ class MainFrame(wx.Frame):
             "Add the backend's own thinking to the activity. Off by default, "
             "so only its actions and its answer are shown",
         )
-        self._sounds_item = options_menu.AppendCheckItem(
+        self._text_view_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Pla&y sound cues",
-            "Play sounds when a message is sent, while it is working, when a response "
-            "arrives, and when a turn fails",
+            "Responses as a read-only te&xt field",
+            "Show the responses as a read-only edit field, one row per line, "
+            "so NVDA can review and select across them",
         )
+        silent_response_item = options_menu.Append(
+            wx.ID_ANY,
+            "Silen&t until the response mode",
+            "Turn both off: nothing appears or is spoken until the whole response is ready",
+        )
+        options_menu.AppendSeparator()
         detail_menu = wx.Menu()
         for value, (label, _) in TOOL_DETAIL.items():
             item = detail_menu.AppendRadioItem(wx.ID_ANY, label)
@@ -18153,76 +18217,62 @@ class MainFrame(wx.Frame):
                 self._set_tool_detail(chosen)
 
             self.Bind(wx.EVT_MENU, _gui_work(label, choose_detail), item)
-        options_menu.AppendSubMenu(detail_menu, "Tool &detail")
+        options_menu.AppendSubMenu(
+            detail_menu, "Tool &Detail", "Choose how much of each tool step is listed"
+        )
         options_menu.AppendSubMenu(
             self._build_narration_menu(),
             "&Narration",
             "Choose how much of a run is read out as it happens",
         )
-        options_menu.AppendSubMenu(
-            self._build_sound_cue_menu(),
-            "So&unds",
-            "Choose which of the four sounds are played",
-        )
-        options_menu.AppendSeparator()
-        self._text_view_item = options_menu.AppendCheckItem(
+        sounds_menu = self._build_sound_cue_menu()
+        self._sounds_item = sounds_menu.InsertCheckItem(
+            0,
             wx.ID_ANY,
-            "Responses as a read-only te&xt field",
-            "Show the responses as a read-only edit field, one row per line, "
-            "so NVDA can review and select across them",
+            "Pla&y Sound Cues",
+            "Play sounds when a message is sent, while it is working, when a response "
+            "arrives, and when a turn fails",
         )
-        options_menu.AppendSeparator()
-        silent_response_item = options_menu.Append(
-            wx.ID_ANY,
-            "Silen&t until the response mode",
-            "Turn both off: nothing appears or is spoken until the whole response is ready",
-        )
-        options_menu.AppendSeparator()
+        working_menu = wx.Menu()
         # Radio items rather than a checkbox: three states, and a screen reader
         # announces which one is selected when moving through them.
-        self._cue_loop_item = options_menu.AppendRadioItem(
+        self._cue_loop_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "Working sound: &continuous",
+            "&Continuous",
             "Repeat the working sound for the whole turn, the way earlier versions did",
         )
-        self._cue_periodic_item = options_menu.AppendRadioItem(
+        self._cue_periodic_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "Working sound: e&very few seconds",
+            "&Every Few Seconds",
             "Play the working sound occasionally, so a long turn still says it is alive",
         )
-        self._cue_off_item = options_menu.AppendRadioItem(
+        self._cue_off_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "Working sound: o&ff",
+            "&Off",
             "No working sound; the send and received sounds still play",
         )
-        cue_interval_item = options_menu.Append(
+        cue_interval_item = working_menu.Append(
             wx.ID_ANY,
-            "Working sound &interval...",
+            "Seconds &Between Sounds…",
             "How many seconds between working sounds in the every-few-seconds mode",
         )
-        options_menu.AppendSeparator()
+        sounds_menu.Insert(
+            1 + len(SOUND_CUES),
+            wx.ID_ANY,
+            "Wor&king Sound",
+            working_menu,
+            "Choose how often the working sound plays",
+        )
+        options_menu.AppendSubMenu(sounds_menu, "So&unds", "Choose which sounds are played")
         speech_item = options_menu.Append(
             wx.ID_ANY,
-            "Syst&em Speech...",
+            "Syst&em Speech…",
             "Independent voice for responses, separate from screen-reader speech",
         )
         self.Bind(
             wx.EVT_MENU,
             _gui_work("System speech", lambda _e: self._system_speech_active()),
             speech_item,
-        )
-        remote_hermes_item = options_menu.Append(
-            wx.ID_ANY,
-            "Re&mote Hermes...",
-            "Drive a Hermes running on another computer instead of the one installed here",
-        )
-        self._menu_item(
-            options_menu,
-            # Cmd+Shift+4 takes a screenshot on a Mac.
-            "Usa&ge and Spending…\t"
-            + ("Ctrl+Alt+4" if sys.platform == "darwin" else "Ctrl+Shift+4"),
-            "List every coding agent's usage limits and what API credits have cost",
-            self._show_usage_and_spending,
         )
         options_menu.AppendSeparator()
         preferences_item = options_menu.Append(
@@ -18245,24 +18295,18 @@ class MainFrame(wx.Frame):
         chat_menu = wx.Menu()
         self._chat_accounts_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Accounts...",
+            "&Accounts…",
             "Add, edit, test, or remove Chat provider accounts",
         )
         self._chat_profiles_item = chat_menu.Append(
             wx.ID_ANY,
-            "Conversation &profiles...",
+            "Conversation &Profiles…",
             "Manage Chat system prompts and generation defaults",
-        )
-        # R&ecent rather than &Recent: Refresh models below already has R.
-        self._chat_conversations_item = chat_menu.Append(
-            wx.ID_ANY,
-            "R&ecent conversations...",
-            "Open a past Chat conversation and carry on with it",
         )
         chat_menu.AppendSeparator()
         self._chat_refresh_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Refresh models",
+            "&Refresh Models",
             "Refresh the model list for the selected Chat account",
         )
         model_order_menu = wx.Menu()
@@ -18278,7 +18322,7 @@ class MainFrame(wx.Frame):
             self.Bind(wx.EVT_MENU, _gui_work("Chat model order", set_order), item)
         chat_menu.AppendSubMenu(
             model_order_menu,
-            "Model &order",
+            "Model &Order",
             "Choose how the Chat model list is sorted",
         )
         chat_history_menu = wx.Menu()
@@ -18289,24 +18333,23 @@ class MainFrame(wx.Frame):
         self._chat_history_list_item.Check(True)
         chat_menu.AppendSubMenu(
             chat_history_menu,
-            "&History view",
+            "&History View",
             "Choose how Chat conversation history is presented",
         )
         chat_menu.AppendSeparator()
         self._chat_diagnostics_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Diagnostics...",
+            "&Diagnostics…",
             "Review the Chat provider diagnostic log",
         )
         self._chat_usage_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Usage Report...",
+            "&Usage Report…",
             "Show this account's usage, limit and balance",
         )
         self._chat_menu_items = [
             self._chat_accounts_item,
             self._chat_profiles_item,
-            self._chat_conversations_item,
             self._chat_refresh_item,
             *self._chat_model_order_items.values(),
             self._chat_history_list_item,
@@ -18320,12 +18363,13 @@ class MainFrame(wx.Frame):
         # a second menu claiming it is a menu with no access key at all --
         # Windows opens the first and pressing it again does not move on. T is
         # free once Stop generation gives it up, which it does in chat_panel.
-        menubar.Append(chat_menu, "Cha&t")
+        # In Chat mode it takes the Model menu's place; see `_show_mode_menus`.
+        self._chat_menu = chat_menu
 
         help_menu = wx.Menu()
         update_item = help_menu.Append(
             wx.ID_ANY,
-            "Check for &Updates...",
+            "Check for &Updates…",
             "Check Forgejo for a newer BlindPilot release",
         )
         self._automatic_updates_item = help_menu.AppendCheckItem(
@@ -18367,6 +18411,7 @@ class MainFrame(wx.Frame):
         self._refresh_connect_item()
         self._refresh_hermes_sessions_item()
         self._refresh_mode_items()
+        self._refresh_agent_tools_menu()
         self.Bind(
             wx.EVT_MENU,
             _gui_work("Show live rows", lambda _e: self._toggle_live_rows()),
@@ -18417,11 +18462,6 @@ class MainFrame(wx.Frame):
         )
         self.Bind(
             wx.EVT_MENU,
-            _gui_work("Configure remote Hermes", lambda _e: self._configure_remote_hermes()),
-            remote_hermes_item,
-        )
-        self.Bind(
-            wx.EVT_MENU,
             _gui_work(
                 "Use silent until response",
                 lambda _e: self._use_silent_until_response_mode(),
@@ -18437,11 +18477,6 @@ class MainFrame(wx.Frame):
             wx.EVT_MENU,
             _gui_work("Show Chat profiles", lambda _e: self._show_chat_profiles()),
             self._chat_profiles_item,
-        )
-        self.Bind(
-            wx.EVT_MENU,
-            _gui_work("Show Chat conversations", lambda _e: self._show_chat_conversations()),
-            self._chat_conversations_item,
         )
         self.Bind(
             wx.EVT_MENU,
@@ -18497,7 +18532,7 @@ class MainFrame(wx.Frame):
         self._root_sizer = root_sizer
 
         picker_row = wx.BoxSizer(wx.HORIZONTAL)
-        mode_label = wx.StaticText(root, label="Mode:")
+        mode_label = wx.StaticText(root, label="Mo&de:")
         # wx.Choice, not a read-only wx.ComboBox: on GTK the combo is an entry
         # plus a button, two Tab stops, and Linda read the first as an unnamed
         # read-only edit.
@@ -18580,6 +18615,10 @@ class MainFrame(wx.Frame):
         id_express = wx.NewIdRef()
         id_jump_response = wx.NewIdRef()
         id_stop = wx.NewIdRef()
+        id_background = wx.NewIdRef()
+        id_machines = wx.NewIdRef()
+        id_recent = wx.NewIdRef()
+        id_muse_side = wx.NewIdRef()
         id_next_pane = wx.NewIdRef()
         id_prev_pane = wx.NewIdRef()
 
@@ -18607,6 +18646,24 @@ class MainFrame(wx.Frame):
         self._bind_shortcut(
             id_jump_response, "Ctrl+R, latest response", lambda: self._jump_to_latest_response()
         )
+        # Claude's own, and in the menu only for Claude: with another agent
+        # these say what they need rather than doing nothing.
+        self._bind_shortcut(
+            id_background, "Ctrl+B, send to background", lambda: self._send_to_background_active()
+        )
+        self._bind_shortcut(
+            id_machines,
+            "Ctrl+Shift+U, other machines",
+            lambda: self._panel_action("other_machines"),
+        )
+        self._bind_shortcut(
+            id_muse_side, "Ctrl+S, muse.ai side chat", lambda: self._museai_side_chat_active()
+        )
+        self._bind_shortcut(
+            id_recent,
+            "Ctrl+Shift+H, recent conversations",
+            lambda: self._recent_conversations_active(),
+        )
 
         accel_entries = [
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("L"), id_focus_prompt),
@@ -18619,6 +18676,10 @@ class MainFrame(wx.Frame):
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("F"), id_attach),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("0"), id_express),
+            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("B"), id_background),
+            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("S"), id_muse_side),
+            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("H"), id_recent),
+            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("U"), id_machines),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_ESCAPE, id_stop),
             wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_F6, id_next_pane),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_F6, id_prev_pane),
@@ -19035,8 +19096,10 @@ class MainFrame(wx.Frame):
         # Chat mode has no backend conversation to reopen, so the Hermes list
         # goes with it rather than sitting in File doing nothing.
         self._refresh_hermes_sessions_item()
+        self._show_mode_menus()
         self._root.Layout()
         self._refresh_museai_menu()
+        self._refresh_agent_tools_menu()
 
         cfg = _load_config()
         cfg["app_mode"] = mode
@@ -19353,6 +19416,7 @@ class MainFrame(wx.Frame):
         self._refresh_connect_item()
         self._refresh_hermes_sessions_item()
         self._refresh_museai_menu()
+        self._refresh_agent_tools_menu()
 
     def _follow_tab_backend(self) -> None:
         """Make the visible tab's backend the one the menu shows.
@@ -19825,8 +19889,23 @@ class MainFrame(wx.Frame):
 
     def _open_side_chat(self, cwd: str, message: str) -> None:
         """Open a /btw side chat as a new tab in the same directory."""
-        self._add_session(cwd, initial_prompt=message)
-        wx.CallAfter(announce, f"Side chat opened in {_short_label(cwd)}")
+        # Not muse.ai's main chat, which a new tab opens by itself.
+        self._add_session(cwd, initial_prompt=message, open_main_chat=False)
+        wx.CallAfter(
+            announce,
+            "New muse.ai side chat. Your first message starts it."
+            if self._backend == BACKEND_MUSEAI and not message
+            else f"Side chat opened in {_short_label(cwd)}",
+        )
+
+    def _museai_side_chat_active(self) -> None:
+        """A new muse.ai side chat in its own tab (Ctrl+S)."""
+        if self._app_mode != APP_MODE_AGENT:
+            return
+        if self._backend != BACKEND_MUSEAI:
+            announce("Ctrl+S opens a side chat in muse.ai sessions.")
+            return
+        self._side_chat_active()
 
     def _sync_tab_switcher(self) -> None:
         """Mirror the Simplebook's pages onto the visible tab strip.
@@ -19904,6 +19983,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, lambda _event: handler(), id=bind_id)
 
     def _build_projects_menu(self) -> wx.Menu:
+        """The folders agents work in, and what changed in this one."""
         menu = wx.Menu()
         self._agent_item(
             menu, "&Open Project…", "Choose a folder inside Projects", self._pick_project
@@ -19920,14 +20000,33 @@ class MainFrame(wx.Frame):
             "Resume the latest conversation in this folder",
             self._continue_last,
         )
+        menu.AppendSeparator()
+        self._agent_item(
+            menu,
+            "Changed &Files…\tCtrl+Shift+D",
+            "List the files that differ from the last commit, and read each change",
+            self._changed_files_active,
+        )
+        menu.AppendSeparator()
         self._menu_item(
             menu,
             "&Show Projects Folder",
             "Open your projects folder in the file manager",
             lambda: self._pick_project(reveal=True),
         )
-        menu.AppendSeparator()
-        self._agent_item(
+        self._menu_item(
+            menu,
+            "Set &Projects Folder…",
+            "Choose the folder that contains your projects",
+            self._set_projects_folder,
+        )
+        return menu
+
+    def _build_utilities_menu(self) -> wx.Menu:
+        """Voice, what the agents can use, and what they cost."""
+        menu = wx.Menu()
+        add = self._agent_item
+        add(
             menu,
             "&Assistant",
             "Open a separate tab for general questions",
@@ -19945,19 +20044,164 @@ class MainFrame(wx.Frame):
             "Talk to muse.ai through your microphone, or hang up",
             self._toggle_muse_call,
         )
+        menu.AppendSeparator()
         self._menu_item(
             menu,
-            "Project &Launcher…",
-            "Start Claude sessions from your phone",
-            lambda: project_launcher.show_settings(self),
+            "&What Agents Know…\tCtrl+Shift+I",
+            "Read and change the memories, tastes, instructions and skills your coding agents keep",
+            self._claude_files_active,
         )
-        self._agent_item(
+        add(
             menu,
-            "Claude &MCP Servers…",
+            "&Connected Tools…",
+            "List the MCP servers the known configs define for this session",
+            self._connected_tools_active,
+        )
+        add(
+            menu,
+            "Com&puter Use…",
+            "Let the model operate another app for this conversation, by its controls or by named clicks",
+            self._computer_use_browse_active,
+        )
+        add(
+            menu,
+            "&Background Tasks…",
+            "Read Claude task output or stop one Claude task or Codex background terminal",
+            self._stop_background_task_active,
+        )
+        # One place for what only the current agent has; `_refresh_agent_tools_menu`
+        # puts the right one in, and none for an agent without any.
+        self._agent_tools_items = {
+            backend: wx.MenuItem(menu, wx.ID_ANY, label, about, subMenu=build())
+            for backend, label, about, build in (
+                (
+                    BACKEND_CLAUDE,
+                    "Claude Code &Tools",
+                    "What only Claude Code sessions can do",
+                    self._build_claude_tools_menu,
+                ),
+                (
+                    BACKEND_CODEX,
+                    "Codex &Tools",
+                    "What only Codex sessions can do",
+                    self._build_codex_tools_menu,
+                ),
+            )
+        }
+        self._agent_tools_position = menu.GetMenuItemCount()
+        self._utilities_menu = menu
+        menu.AppendSeparator()
+        self._menu_item(
+            menu,
+            # Cmd+Shift+4 takes a screenshot on a Mac.
+            "Usage and &Spending…\t"
+            + ("Ctrl+Alt+4" if sys.platform == "darwin" else "Ctrl+Shift+4"),
+            "List every coding agent's usage limits and what API credits have cost",
+            self._show_usage_and_spending,
+        )
+        self._menu_item(
+            menu,
+            "Create &Desktop Shortcut",
+            "Put a BlindPilot shortcut on the desktop",
+            self._create_desktop_shortcut,
+        )
+        return menu
+
+    def _build_claude_tools_menu(self) -> wx.Menu:
+        menu = wx.Menu()
+        add = self._agent_item
+        add(
+            menu,
+            "&Send to Background\tCtrl+B",
+            "Ask Claude Code to run waiting commands and agents in the background",
+            self._send_to_background_active,
+        )
+        add(
+            menu,
+            "&Remote Control…",
+            "Reach this Claude Code session from claude.ai while it works, or turn that off",
+            lambda: self._panel_action("remote_control_menu"),
+        )
+        add(
+            menu,
+            "Other &Machines…\tCtrl+Shift+U",
+            "List and message your Claude Code sessions on other computers, through Claude",
+            lambda: self._panel_action("other_machines"),
+        )
+        add(
+            menu,
+            "API Cre&dits…",
+            "Charge this Claude Code tab to an Anthropic API key, with a spending limit",
+            lambda: self._panel_action("api_credits_menu"),
+        )
+        add(
+            menu,
+            "Claude MCP Ser&vers…",
             "Manage this session's Claude tools",
             lambda: claude_mcp.show(self),
         )
         return menu
+
+    def _build_codex_tools_menu(self) -> wx.Menu:
+        menu = wx.Menu()
+        for label, about, method in (
+            (
+                "Re&view Changes with Codex…",
+                "Have Codex review the uncommitted changes, a branch or a commit",
+                "open_codex_review",
+            ),
+            (
+                "Set Codex &Goal…",
+                "Give Codex an objective it keeps working on until it is done",
+                "open_codex_goal",
+            ),
+            ("&MCP Servers…", "Sign in to Codex's MCP servers, or turn one off", "open_codex_mcp"),
+            ("&Plugins…", "Browse, install or remove Codex plugins", "open_codex_plugins"),
+            ("&Apps…", "Use a connected app in a Codex message", "open_codex_apps"),
+            ("&Hooks…", "Trust or turn off the commands Codex runs itself", "open_codex_hooks"),
+            ("&Import…", "Bring Claude Code or Cursor setup into Codex", "open_codex_import"),
+            ("&Undo…", "Take back a message and everything after it", "open_codex_undo"),
+            ("Approve a &Denied Step…", "Allow one retry of a denied step", "open_codex_denials"),
+        ):
+            self._agent_item(menu, label, about, lambda chosen=method: self._panel_action(chosen))
+        return menu
+
+    def _refresh_agent_tools_menu(self) -> None:
+        """Show the tools of the visible agent, not another agent's."""
+        menu = getattr(self, "_utilities_menu", None)
+        if menu is None:
+            return
+        backend = self._backend if self._app_mode == APP_MODE_AGENT else ""
+        shown = list(menu.GetMenuItems())
+        for key, item in self._agent_tools_items.items():
+            if key != backend and item in shown:
+                menu.Remove(item)
+        wanted = self._agent_tools_items.get(backend)
+        if wanted is not None and wanted not in shown:
+            menu.Insert(self._agent_tools_position, wanted)
+
+    def _show_mode_menus(self) -> None:
+        """Model and Projects in Agent mode, Chat in its place in Chat mode.
+
+        A whole menu of greyed-out commands costs arrow presses and offers nothing.
+        """
+        bar = self.GetMenuBar()
+        shown = [bar.GetMenu(index) for index in range(bar.GetMenuCount())]
+        agent = self._app_mode == APP_MODE_AGENT
+        if agent == (self._model_menu in shown):
+            return
+        # Not MenuBar.Replace: on a Mac the new menu comes up without its title.
+        if agent:
+            index = shown.index(self._chat_menu)
+            bar.Remove(index)
+            bar.Insert(index, self._model_menu, "&Model")
+            bar.Insert(index + 1, self._projects_menu, "&Projects")
+        else:
+            index = shown.index(self._model_menu)
+            bar.Remove(shown.index(self._projects_menu))
+            bar.Remove(index)
+            # Cha&t: the Conversation menu already has Alt+C.
+            bar.Insert(index, self._chat_menu, "Cha&t")
 
     # ----- Brynify remote sessions -----
 
@@ -20008,6 +20252,19 @@ class MainFrame(wx.Frame):
             "&Open a BlindPilot remote conversation…",
             "Drive a conversation on another of your computers",
             lambda: self._brynify().open_remote_window(),
+        )
+        menu.AppendSeparator()
+        self._menu_item(
+            menu,
+            "&Project Launcher…",
+            "Start Claude sessions from your phone",
+            lambda: project_launcher.show_settings(self),
+        )
+        self._menu_item(
+            menu,
+            "Remote &Hermes…",
+            "Drive a Hermes running on another computer instead of the one installed here",
+            self._configure_remote_hermes,
         )
         return menu
 
@@ -20153,6 +20410,14 @@ class MainFrame(wx.Frame):
         self._agent_menu_items.append(self._permission_menu_item)
         add(
             menu,
+            "Chat Pe&rmissions…",
+            "What this session may do without asking: its mode, what you allowed for it, "
+            "and the rules in Claude Code's own settings",
+            lambda: self._panel_action("open_chat_permissions"),
+        )
+        menu.AppendSeparator()
+        add(
+            menu,
             "Session &Status…",
             "Show the backend, model, and account this conversation is using",
             self._status_active,
@@ -20165,15 +20430,9 @@ class MainFrame(wx.Frame):
         )
         add(
             menu,
-            "Changed &Files…\tCtrl+Shift+D",
-            "List the files that differ from the last commit, and read each change",
-            self._changed_files_active,
-        )
-        self._menu_item(
-            menu,
-            "What Agents &Know…\tCtrl+Shift+I",
-            "Read and change the memories, tastes, instructions and skills your coding agents keep",
-            self._claude_files_active,
+            "Pr&operties…\tAlt+Enter",
+            "This session's backend, folder, model, counts and progress, one line each",
+            lambda: self._panel_action("open_properties"),
         )
         menu.AppendSeparator()
         add(
@@ -20184,7 +20443,7 @@ class MainFrame(wx.Frame):
         )
         add(
             menu,
-            "Ma&nage Backends...",
+            "Ma&nage Backends…",
             "Install, update, or sign in to a backend",
             self._manage_backends,
         )
@@ -20221,6 +20480,13 @@ class MainFrame(wx.Frame):
 
     def _build_museai_menu(self) -> wx.Menu:
         menu = wx.Menu()
+        self._menu_item(
+            menu,
+            "&New Side Chat\tCtrl+S",
+            "Start a side chat with muse.ai in a new tab",
+            lambda: self._museai_side_chat_active(),
+        )
+        menu.AppendSeparator()
         for view in ("approvals", "schedules", "feed", "ideas", "goals"):
             self._menu_item(
                 menu,
@@ -20310,60 +20576,65 @@ class MainFrame(wx.Frame):
             self._new_tab_command,
             wx.ID_NEW,
         )
-        history_menu = wx.Menu()
-        add(
-            history_menu,
-            # Deliberately not Ctrl+H: on macOS that chord is the system's
-            # Hide BlindPilot, which the application menu wins.
-            # Ctrl+Shift+H is free.
-            "&Recent Conversations…	Ctrl+Shift+H",
+        self._menu_item(
+            menu,
+            # Ctrl+Shift+H, the older chord, is in the frame's accelerator table.
+            "&Recent Conversations…	Ctrl+O",
             "Reopen a past conversation and carry on with it",
-            self._open_history,
+            lambda: self._recent_conversations_active(),
         )
-        self._menu_item(
-            history_menu,
-            "&Export Conversations…",
-            "Export selected conversations without replacing existing files",
-            lambda: self._export_conversations(),
-        )
-        self._menu_item(
-            history_menu,
-            "&Back Up BlindPilot…",
-            "Save the Chat database and settings to one archive file",
-            lambda: self._backup_history_active(),
-        )
-        self._menu_item(
-            history_menu,
-            "Res&tore from Backup…",
-            "Install a backup; current history is kept aside first",
-            lambda: self._restore_history_active(),
-        )
-        self._menu_item(
-            history_menu,
-            "&Import Conversation…",
-            "Import a Basilisk (.bskc), VoLlama or BlindPilot interchange (.json) conversation",
-            lambda: self._import_history_active(),
-        )
-        self._menu_item(
-            history_menu,
-            "&Kept Transcripts…",
-            "List protected transcript copies, their storage use, and keeping preferences",
-            lambda: self._kept_history_active(),
-        )
-        menu.AppendSubMenu(history_menu, "&Recent Conversations")
         self._hermes_sessions_item = self._menu_item(
             menu,
-            "Hermes &Conversations…	Ctrl+G",
+            "&Hermes Conversations…	Ctrl+G",
             "List every conversation Hermes knows, including the ones running right now",
             self._open_hermes_sessions,
         )
         add(
             menu,
-            "&Side Chat in This Folder",
-            "Open a second conversation in the same folder, without disturbing this one",
-            self._side_chat_active,
+            "Find in &All Conversations…\tCtrl+Shift+S",
+            "Search the messages of every past conversation, and reopen one at the match",
+            self._find_in_all_conversations,
         )
+        archive = wx.Menu()
+        self._menu_item(
+            archive,
+            "&Export Conversations…",
+            "Export selected conversations without replacing existing files",
+            lambda: self._export_conversations(),
+        )
+        self._menu_item(
+            archive,
+            "&Import Conversation…",
+            "Import a Basilisk (.bskc), VoLlama or BlindPilot interchange (.json) conversation",
+            lambda: self._import_history_active(),
+        )
+        archive.AppendSeparator()
+        self._menu_item(
+            archive,
+            "&Back Up BlindPilot…",
+            "Save the Chat database and settings to one archive file",
+            lambda: self._backup_history_active(),
+        )
+        self._menu_item(
+            archive,
+            "&Restore from Backup…",
+            "Install a backup; current history is kept aside first",
+            lambda: self._restore_history_active(),
+        )
+        self._menu_item(
+            archive,
+            "&Kept Transcripts…",
+            "List protected transcript copies, their storage use, and keeping preferences",
+            lambda: self._kept_history_active(),
+        )
+        menu.AppendSubMenu(archive, "&Import, Export and Back Up")
         menu.AppendSeparator()
+        add(
+            menu,
+            "&Open Sessions…",
+            "List the sessions open in BlindPilot now",
+            self._open_sessions_active,
+        )
         next_chord, prev_chord = _tab_chord_notes()
         self._menu_item(
             menu,
@@ -20376,19 +20647,6 @@ class MainFrame(wx.Frame):
             f"Previo&us Session\t{prev_chord}",
             "Move to the previous conversation tab",
             lambda: self._cycle_tab(-1),
-        )
-        menu.AppendSeparator()
-        self._menu_item(
-            menu,
-            "Set &Projects Folder…",
-            "Choose the folder that contains your projects",
-            self._set_projects_folder,
-        )
-        self._menu_item(
-            menu,
-            "Create &Desktop Shortcut",
-            "Put a BlindPilot shortcut on the desktop",
-            self._create_desktop_shortcut,
         )
         menu.AppendSeparator()
         self._close_tab_item = self._menu_item(
@@ -20404,11 +20662,9 @@ class MainFrame(wx.Frame):
     def _build_conversation_menu(self) -> wx.Menu:
         """This conversation, and the message about to be added to it.
 
-        Attach, Slash Command and Jump to Latest Response were reachable by
-        chord alone. Two of them have a button beside the prompt as well, which
-        is how a sighted application is meant to work - the menu is the
-        complete list, the button is the shortcut to a frequent one, and the
-        menu item is where the chord is learnt.
+        The menu bar is the complete list of commands, and where a chord is
+        learnt; a button is only the quick way to a frequent one. Ten items is
+        the ceiling, so what belongs together sits one submenu down.
         """
         menu = wx.Menu()
         add = self._agent_item
@@ -20419,25 +20675,6 @@ class MainFrame(wx.Frame):
             self._stop_active,
             wx.ID_STOP,
         )
-        add(
-            menu,
-            "&Attach Files…\tCtrl+Shift+A",
-            "Attach files to the next message",
-            self._attach_active,
-        )
-        add(
-            menu,
-            "S&lash Command…\tCtrl+/",
-            "Pick one of this backend's slash commands from a list",
-            self._slash_active,
-        )
-        add(
-            menu,
-            "Saved &Prompts…	Ctrl+Shift+P",
-            "Insert, save and arrange messages you send often",
-            self._saved_prompts_active,
-        )
-        menu.AppendSeparator()
         self._compact_item = self._menu_item(
             menu,
             "Co&mpact Conversation	Ctrl+Shift+K",
@@ -20454,15 +20691,69 @@ class MainFrame(wx.Frame):
             "Forget this conversation and start a fresh one",
             self._new_conversation_active,
         )
-        menu.AppendSeparator()
-        browse = wx.Menu()
+        prompt = wx.Menu()
         add(
-            browse,
+            prompt,
+            "&Attach Files…\tCtrl+Shift+A",
+            "Attach files to the next message",
+            self._attach_active,
+        )
+        add(
+            prompt,
+            "S&lash Command…\tCtrl+/",
+            "Pick one of this backend's slash commands from a list",
+            self._slash_active,
+        )
+        add(
+            prompt,
+            "Saved &Prompts…	Ctrl+Shift+P",
+            "Insert, save and arrange messages you send often",
+            self._saved_prompts_active,
+        )
+        add(
+            prompt,
+            "Prompt &History…",
+            "Put one of the prompts you sent in this conversation back in the prompt, unsent",
+            lambda: self._panel_action("open_prompt_history"),
+        )
+        add(
+            prompt,
+            "&Mention a File…",
+            "Pick a file of this project and put its path in your message",
+            lambda: self._panel_action("mention_file"),
+        )
+        add(
+            prompt,
+            "&Queued Messages…",
+            "Review, remove or clear messages queued for this session",
+            self._queued_messages_active,
+        )
+        self._agent_menu_items.append(
+            menu.AppendSubMenu(prompt, "&Prompt", "What goes into your next message")
+        )
+        menu.AppendSeparator()
+        add(
+            menu,
             "&Find in Responses…	Ctrl+F",
             "Search the responses in this session",
             self._find_active,
             wx.ID_FIND,
         )
+        add(
+            menu,
+            "&Jump to Latest Response\tCtrl+R",
+            "Move to the newest response, then back through the ones before it",
+            self._jump_to_latest_response,
+        )
+        # Not an agent item: Chat mode speaks too, and losing a line to a
+        # keystroke is no less likely there.
+        self._menu_item(
+            menu,
+            "Repeat Last Announ&cement\tCtrl+Shift+R",
+            "Say again the last thing BlindPilot announced",
+            repeat_last_announcement,
+        )
+        browse = wx.Menu()
         self._menu_item(
             browse,
             "&Code Blocks…\tCtrl+Shift+B",
@@ -20474,48 +20765,6 @@ class MainFrame(wx.Frame):
             "&Links…\tCtrl+Shift+L",
             "Read, copy or open links in this conversation",
             lambda: self._browse_items_active("links"),
-        )
-        add(
-            browse,
-            "Task L&ist…\tCtrl+Shift+J",
-            "List the agent's task list: each step, and whether it is to do, in progress or done",
-            self._task_list_active,
-        )
-        add(
-            browse,
-            "&Queued Messages…",
-            "Review, remove or clear messages queued for this session",
-            self._queued_messages_active,
-        )
-        add(
-            browse,
-            "Back&ground Tasks…",
-            "Read Claude task output or stop one Claude task or Codex background terminal",
-            self._stop_background_task_active,
-        )
-        add(
-            browse,
-            "Send to Background\tCtrl+B",
-            "Ask Claude Code to run waiting commands and agents in the background",
-            self._send_to_background_active,
-        )
-        add(
-            browse,
-            "&Connected Tools…",
-            "List the MCP servers the known configs define for this session",
-            self._connected_tools_active,
-        )
-        add(
-            browse,
-            "&Open Sessions…",
-            "List the sessions open in BlindPilot now",
-            self._open_sessions_active,
-        )
-        add(
-            browse,
-            "Computer &Use…",
-            "Let the model operate another app for this conversation, by its controls or by named clicks",
-            self._computer_use_browse_active,
         )
         add(
             browse,
@@ -20531,98 +20780,12 @@ class MainFrame(wx.Frame):
         )
         add(
             browse,
-            "Find in &All Conversations…\tCtrl+Shift+S",
-            "Search the messages of every past conversation, and reopen one at the match",
-            self._find_in_all_conversations,
+            "Task L&ist…\tCtrl+Shift+J",
+            "List the agent's task list: each step, and whether it is to do, in progress or done",
+            self._task_list_active,
         )
-        # Every top-level menu is at its ten-item ceiling; this acts on a
-        # response, as the lists above do.
-        browse.AppendSeparator()
-        add(
-            browse,
-            "Send Response to An&other Session…\tCtrl+Shift+O",
-            "Hand a response to another session, once or back and forth as an agent conversation",
-            self._send_to_tab_active,
-        )
-        add(
-            browse,
-            "Pass On the Waiting &Reply…",
-            "Send on the reply an agent conversation is holding for your approval",
-            self._pass_on_waiting_reply,
-        )
-        add(
-            browse,
-            "&Properties…\tAlt+Enter",
-            "This session's backend, folder, model, counts and progress, one line each",
-            lambda: self._panel_action("open_properties"),
-        )
-        add(
-            browse,
-            "Chat &Permissions…",
-            "What this session may do without asking: its mode, what you allowed for it, "
-            "and the rules in Claude Code's own settings",
-            lambda: self._panel_action("open_chat_permissions"),
-        )
-        add(
-            browse,
-            "Copy Session Lin&k",
-            "Copy a link that reopens this conversation in BlindPilot",
-            lambda: self._panel_action("copy_session_link"),
-        )
-        add(
-            browse,
-            "&Remote Control…",
-            "Reach this Claude Code session from claude.ai while it works, or turn that off",
-            lambda: self._panel_action("remote_control_menu"),
-        )
-        add(
-            browse,
-            "API Cre&dits…",
-            "Charge this Claude Code tab to an Anthropic API key, with a spending limit",
-            lambda: self._panel_action("api_credits_menu"),
-        )
-        add(
-            browse,
-            "Other &Machines…\tCtrl+Shift+U",
-            "List and message your Claude Code sessions on other computers, through Claude",
-            lambda: self._panel_action("other_machines"),
-        )
-        add(
-            browse,
-            "Re&view Changes with Codex…",
-            "Have Codex review the uncommitted changes, a branch or a commit",
-            lambda: self._panel_action("open_codex_review"),
-        )
-        add(
-            browse,
-            "Se&t Codex Goal…",
-            "Give Codex an objective it keeps working on until it is done",
-            lambda: self._panel_action("open_codex_goal"),
-        )
-        add(
-            browse,
-            "Mention a File…",
-            "Pick a file of this project and put its path in your message",
-            lambda: self._panel_action("mention_file"),
-        )
-        add(
-            browse,
-            "Prompt &History…",
-            "Put one of the prompts you sent in this conversation back in the prompt, unsent",
-            lambda: self._panel_action("open_prompt_history"),
-        )
-        codex = wx.Menu()
-        for label, about, method in (
-            ("&MCP Servers…", "Sign in to Codex's MCP servers, or turn one off", "open_codex_mcp"),
-            ("&Plugins…", "Browse, install or remove Codex plugins", "open_codex_plugins"),
-            ("&Apps…", "Use a connected app in a Codex message", "open_codex_apps"),
-            ("&Hooks…", "Trust or turn off the commands Codex runs itself", "open_codex_hooks"),
-            ("&Import…", "Bring Claude Code or Cursor setup into Codex", "open_codex_import"),
-            ("&Undo…", "Take back a message and everything after it", "open_codex_undo"),
-            ("Approve a &Denied Step…", "Allow one retry of a denied step", "open_codex_denials"),
-        ):
-            add(codex, label, about, lambda chosen=method: self._panel_action(chosen))
-        browse.AppendSubMenu(codex, "Code&x Tools")
+        menu.AppendSubMenu(browse, "&Browse", "Lists of what this conversation holds")
+        menu.AppendSeparator()
         recovery = wx.Menu()
         for retry, label in ((False, "&Branch from Here…"), (True, "&Retry from Here…")):
             self._menu_item(
@@ -20631,7 +20794,6 @@ class MainFrame(wx.Frame):
                 "Copy this conversation up to the selected message; keep the original",
                 lambda again=retry: self._recover_active(again),
             )
-        browse.AppendSubMenu(recovery, "Conversation &Copies")
         add(
             recovery,
             "Re&wind Before Here…",
@@ -20644,26 +20806,44 @@ class MainFrame(wx.Frame):
             "Ask a separate, tools-disabled question about completed messages",
             lambda: self._ask_aside_active(),
         )
-        menu.AppendSubMenu(browse, "Find and &Browse")
         add(
-            menu,
-            "&Jump to Latest Response\tCtrl+R",
-            "Move to the newest response, then back through the ones before it",
-            self._jump_to_latest_response,
+            recovery,
+            "&Side Chat in This Folder",
+            "Open a second conversation in the same folder, without disturbing this one",
+            self._side_chat_active,
         )
-        # Not an agent item: Chat mode speaks too, and losing a line to a
-        # keystroke is no less likely there.
-        self._menu_item(
-            menu,
-            "Repeat Last Announ&cement\tCtrl+Shift+R",
-            "Say again the last thing BlindPilot announced",
-            repeat_last_announcement,
+        menu.AppendSubMenu(
+            recovery, "Branch and Re&wind", "Go back in this conversation, or start one beside it"
+        )
+        share = wx.Menu()
+        add(
+            share,
+            "Send Response to An&other Session…\tCtrl+Shift+O",
+            "Hand a response to another session, once or back and forth as an agent conversation",
+            self._send_to_tab_active,
         )
         add(
-            menu,
+            share,
+            "Pass On the Waiting &Reply…",
+            "Send on the reply an agent conversation is holding for your approval",
+            self._pass_on_waiting_reply,
+        )
+        add(
+            share,
+            "Copy Session Lin&k",
+            "Copy a link that reopens this conversation in BlindPilot",
+            lambda: self._panel_action("copy_session_link"),
+        )
+        add(
+            share,
             "E&xport Conversation…\tCtrl+E",
             "Save this conversation to a Markdown or text file",
             self._export_active,
+        )
+        self._agent_menu_items.append(
+            menu.AppendSubMenu(
+                share, "Sen&d and Export", "Take a response or the conversation somewhere else"
+            )
         )
         return menu
 
@@ -21182,9 +21362,8 @@ class MainFrame(wx.Frame):
         conversations: with another backend selected there is no Hermes in the
         picture at all, so the item is not "unavailable", it is irrelevant --
         and an irrelevant item still costs an arrow press to read past. The
-        File menu is at the ten-item ceiling upstream set for exactly that
-        reason, so the item is REMOVED rather than disabled, and File is nine
-        items long for everybody who does not use Hermes.
+        File menu is at its ten-item ceiling, so the item is REMOVED rather than
+        disabled, and File is nine items long for everybody without Hermes.
 
         Removing keeps the accelerator too: Ctrl+G is registered by this menu
         item, so with the item gone the chord does nothing rather than opening a
@@ -21255,7 +21434,7 @@ class MainFrame(wx.Frame):
             page.open_status_dialog()
 
     def _claude_files_active(self) -> None:
-        """What every backend keeps about you (Model menu, Ctrl+Shift+I).
+        """What every backend keeps about you (Utilities menu, Ctrl+Shift+I).
 
         A list of each backend's kinds with their counts, then the entries of
         the chosen one; Enter reads one, and Escape steps back a list. Claude
@@ -22022,8 +22201,15 @@ class MainFrame(wx.Frame):
             return page.cwd
         return self._projects_folder or os.getcwd()
 
+    def _recent_conversations_active(self) -> None:
+        """The visible mode's own list of past conversations (Ctrl+O, Ctrl+Shift+H)."""
+        if self._app_mode == APP_MODE_CHAT:
+            self._show_chat_conversations()
+        else:
+            self._open_history()
+
     def _open_history(self) -> None:
-        """Reopen a past conversation in a new tab (Ctrl+Shift+H)."""
+        """Reopen a past conversation in a new tab."""
         dlg = HistoryDialog(self, backend=self._backend, cwd=self._history_cwd())
         try:
             if dlg.ShowModal() != wx.ID_OK:
@@ -22528,7 +22714,7 @@ class MainFrame(wx.Frame):
             announce(
                 f"{self._relay_speaker(panel)} answered. The reply is waiting to be "
                 f"passed to {self._relay_speaker(other)}: Pass On the Waiting Reply, "
-                "in Conversation, Find and Browse, sends it."
+                "in Conversation, Send and Export, sends it."
             )
         elif not other.deliver(
             self._relay_preface(relay, other) + relay_message(self._relay_speaker(panel), answer)
@@ -22813,10 +22999,12 @@ class MainFrame(wx.Frame):
         is the one place its text was otherwise only reachable by the screen
         reader's own command.
         """
-        page = self.notebook.GetCurrentPage()
-        if self._app_mode != APP_MODE_AGENT or not isinstance(page, SessionPanel):
+        chat = self.chat_panel if self._app_mode == APP_MODE_CHAT else None
+        shown = self.notebook.GetCurrentPage()
+        if chat is None and not isinstance(shown, SessionPanel):
             announce(self.statusbar.GetStatusText() or "Status bar is empty")
             return
+        page = cast(SessionPanel, shown)
         focused = wx.Window.FindFocus()
 
         def within(window: Optional[wx.Window]) -> bool:
@@ -22827,13 +23015,14 @@ class MainFrame(wx.Frame):
                 node = node.GetParent()
             return False
 
+        reading = (chat.history_control(),) if chat else (page._responses_ctrl(), page.subagents)
         if within(self.tab_switcher):
             current = 0
-        elif within(page._responses_ctrl()) or within(page.subagents):
+        elif any(within(control) for control in reading):
             current = 1
-            if within(page._responses_ctrl()):
+            if not chat and within(page._responses_ctrl()):
                 page._seen_message = _newest_message(page._rows)
-        elif within(page.prompt):
+        elif within(chat.message_input if chat else page.prompt):
             current = 2
         else:
             current = 3 if step > 0 else 0
@@ -22843,15 +23032,21 @@ class MainFrame(wx.Frame):
             current = 3
         self._status_stop_from = None
         target = (current + step) % 4
-        if target == 1 and step < 0 and not page._row_count() and not page._subagents_shown():
+        if (
+            target == 1
+            and step < 0
+            and not chat
+            and not page._row_count()
+            and not page._subagents_shown()
+        ):
             # Nothing to read there: focus_first_control would go back to the prompt.
             target = 0
         if target == 0:
             self.tab_switcher.SetFocus()
         elif target == 1:
-            page.focus_first_control()
+            chat.history_control().SetFocus() if chat else page.focus_first_control()
         elif target == 2:
-            page.focus_prompt()
+            chat.message_input.SetFocus() if chat else page.focus_prompt()
         else:
             announce(f"Status: {self.statusbar.GetStatusText() or 'empty'}")
             self._status_stop_from = focused
@@ -22990,7 +23185,8 @@ class MainFrame(wx.Frame):
     def _panel_action(self, name: str) -> None:
         """Run one of the current agent tab's list commands by name."""
         page = self.notebook.GetCurrentPage()
-        if isinstance(page, SessionPanel):
+        # wxMSW keeps a removed submenu's chords, so one can still arrive in Chat mode.
+        if self._app_mode == APP_MODE_AGENT and isinstance(page, SessionPanel):
             getattr(page, name)()
 
     # ----- Cleanup -----
@@ -23244,7 +23440,8 @@ Ctrl+1 to Ctrl+9: go to that tab.
 Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Ctrl+Shift+L and Ctrl+Shift+B list its links and code blocks, Delete closes the tab, the Applications key has all of these. Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
 Ctrl+Shift+4 (Cmd+Option+4 on a Mac): Usage and Spending, every agent's limits and what API credits have cost.
 Ctrl+Shift+G: call Muse (muse.ai), or hang up.
-Ctrl+Shift+H: Recent Conversations (Ctrl+Shift+V filters sessions, Ctrl+F selects the search text). In its list, F2 renames, Delete hides and Ctrl+G sets its groups.
+Ctrl+S: new muse.ai side chat in its own tab, in a muse.ai session.
+Ctrl+O or Ctrl+Shift+H: Recent Conversations, in Agent or Chat mode. It opens on the list: Enter opens one, and Tab goes to Search. In the Agent list, F2 renames, Delete hides, Ctrl+G sets groups, Ctrl+Shift+V filters, and the Applications key has every action.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
 Ctrl+Shift+T: turn status. Ctrl+Shift+J: task list. Ctrl+Shift+D: changed files.
@@ -23258,11 +23455,11 @@ Alt+E edits whatever is selected; in the text, Ctrl+S saves.
 Ctrl+Shift+R: repeat the last announcement.
 Ctrl+Shift+B: browse code blocks. Ctrl+Shift+L: browse links, in Agent or Chat mode.
 Ctrl+Comma: Preferences. F1: this list.
-Projects: open, create or show projects, continue the last conversation, or open the Assistant.
-Project Launcher lets Claude on your phone start sessions in folders you choose.
-Projects, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
-Claude MCP Servers in Projects manages tools in a connected Claude session.
-Options, Tool detail hides tool results or entire tool steps. Find still searches them.
+Projects: open, create or show projects, continue the last conversation, or read the changed files.
+BlindPilot remote, Project Launcher lets Claude on your phone start sessions in folders you choose.
+Utilities, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
+Utilities, Claude Code Tools or Codex Tools has what only that agent can do. It is there while a session of that agent is in front.
+Options, Tool Detail hides tool results or entire tool steps. Find still searches them.
 
 Prompt
 Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send.
@@ -23271,7 +23468,7 @@ Ctrl+Shift+P: saved prompts. In its list, Enter inserts one and Delete removes i
 Ctrl+/: slash commands. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
 Ctrl+Period or Shift+Escape: stop the running task.
 Ctrl+B: ask Claude Code to move waiting commands and agents to the background.
-Conversation, Find and Browse, Background Tasks: read output or stop one task.
+Utilities, Background Tasks: read output or stop one task.
 Ctrl+Shift+K: compact the conversation. Ctrl+Shift+N: start a fresh one.
 Ctrl+E: export the conversation.
 Ctrl+Up or Alt+Up: into the newest response.
@@ -23281,7 +23478,7 @@ Up and Down: rows. Ctrl+Down: next response.
 H: next message. 2: reply or thought. 3: your message. 4: tool or system message.
 L: next list. I: next list item. Add Shift to any jump to go back.
 K: choose a link in this response.
-In Claude, Conversation, Find and Browse, Conversation Copies, Rewind Before Here can restore files, retry in a new tab, or both.
+In Claude, Conversation, Branch and Rewind, Rewind Before Here can restore files, retry in a new tab, or both.
 Enter: read the row in full. Shift+Enter: read the response as a formatted page.
 Applications key: the row's actions.
 Left and Right in a list: switch message groups. Enter reads the full message.

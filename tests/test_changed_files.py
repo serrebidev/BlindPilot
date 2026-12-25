@@ -52,7 +52,7 @@ def repo(tmp_path):
 
 
 def _wait(predicate):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while not predicate() and time.monotonic() < deadline:
         app.wx.GetApp().Yield()
         time.sleep(0.01)

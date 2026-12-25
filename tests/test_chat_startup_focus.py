@@ -59,9 +59,11 @@ def test_every_menu_has_an_access_key_nobody_else_has(monkeypatch, tmp_path):
         frame = _frame(monkeypatch, tmp_path, "chat")
         try:
             menubar = frame.GetMenuBar()
-            keys = _access_keys(menubar)
-            assert len(keys) == menubar.GetMenuCount(), "a menu with no access key at all"
-            assert len(set(keys)) == len(keys), f"two menus share an access key: {keys}"
+            for mode in ("chat", "agent"):
+                frame._set_app_mode(mode, announce_change=False)
+                keys = _access_keys(menubar)
+                assert len(keys) == menubar.GetMenuCount(), "a menu with no access key at all"
+                assert len(set(keys)) == len(keys), f"two menus share an access key: {keys}"
         finally:
             frame.Destroy()
 
@@ -97,7 +99,6 @@ def test_a_button_does_not_claim_a_letter_a_menu_has_taken(monkeypatch, tmp_path
                 panel.send_button,
                 panel.regenerate_button,
                 panel.stop_button,
-                panel.new_button,
             ]
             for button in buttons:
                 label = button.GetLabel()

@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.0 - 2026-12-24
+
+Menus, Recent Conversations and the main window were audited for clutter in both modes. The menus are grouped by task and change with the mode and the agent. Recent Conversations opens on the list, then Search, and its actions are one menu; when the list fills under focus, the first row is spoken with the count, because filling it says nothing by itself. Agent and Chat share one Tab order and one F6 cycle, and Attach and Slash became Add to Prompt.
+
+Ctrl+O opens Recent Conversations, with Ctrl+Shift+H kept. Ctrl+S opens a muse.ai side chat in a new tab. Side chats opened without a message went to muse.ai's main chat, because a new tab opens that by itself; they no longer do.
+
+Two search tests failed at random. wx only queues a closed window for deletion, so windows from dozens of tests were freed inside whichever test next ran the event loop, taking over two seconds of its three-second limit, and its late callback was then heard by the next test. Each test now frees its own windows and callbacks. The thread that keeps FreeBuff's consoles hidden also ran on into later tests, two window tests started the installed FreeBuff and left it running, and two Muse tests asked an installed Muse for its real data. All are contained.
+
 ## v0.80.2 - 2026-12-24
 
 Tab switching was audited in both modes with key messages sent to the real window. In Chat mode, Ctrl+Tab from outside the strip left focus on a bare panel and said nothing: the handler asked where focus was after syncing the strip, which moves focus into it. The Agent handler already asked first. One open tab is now announced, Shift+F6 passes an empty conversation, and the Mac's own Control key is accepted with Tab.

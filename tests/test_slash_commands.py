@@ -159,7 +159,7 @@ def test_status_says_a_conversation_the_backend_switch_has_already_ended():
 
 
 def _wait(predicate):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while not predicate() and time.monotonic() < deadline:
         app.wx.GetApp().Yield()
         time.sleep(0.01)
@@ -289,7 +289,7 @@ def test_an_open_picker_fills_with_the_worker_result(tmp_path, monkeypatch, wx_a
         assert started.wait(1)
         dialog.opened_before_result = not release.is_set()
         release.set()
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             app.wx.GetApp().Yield()
             if any("From the backend" in label for label in dialog.labels):

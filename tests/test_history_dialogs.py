@@ -1,4 +1,4 @@
-"""History protection dialogs hang off the Recent Conversations submenu."""
+"""History protection dialogs hang off File, Import, Export and Back Up."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ def frame(wx_app):
         "_new_session",
         "_open_history",
         "_open_hermes_sessions",
+        "_open_sessions_active",
         "_side_chat_active",
         "_set_projects_folder",
         "_create_desktop_shortcut",
@@ -55,12 +56,12 @@ def frame(wx_app):
         window.Destroy()
 
 
-def test_recent_conversations_submenu_holds_history_protection(frame):
+def test_the_import_and_back_up_submenu_holds_history_protection(frame):
     menu = app.MainFrame._build_file_menu(frame)
     submenu = next(
         item.GetSubMenu()
         for item in menu.GetMenuItems()
-        if item.GetItemLabelText().startswith("Recent Conversations")
+        if item.GetItemLabelText().startswith("Import, Export and Back Up")
     )
     labels = " | ".join(item.GetItemLabelText() for item in submenu.GetMenuItems())
     for wanted in (
@@ -70,4 +71,4 @@ def test_recent_conversations_submenu_holds_history_protection(frame):
         "Import Conversation",
         "Kept Transcripts",
     ):
-        assert wanted in labels, f"Recent Conversations has no {wanted!r}: {labels}"
+        assert wanted in labels, f"The submenu has no {wanted!r}: {labels}"

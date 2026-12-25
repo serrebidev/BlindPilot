@@ -132,18 +132,26 @@ Type `/status`, or use Model, Session Status, to hear which agent and model you'
 
 The window has three parts: the tabs, the answers, and the prompt. F6 and Shift+F6 move between them, and read the status bar on the way past.
 
+Tab goes in the same order in both modes: Mode, the tabs, the conversation, where you type, Send and the buttons that go with it, then the settings. In Agent mode the setting is Permission mode; in Chat mode they are Model, Account and Profile. Add to Prompt (Alt+A) has Attach Files, Slash Command, Saved Prompts, Prompt History, Mention a File and Queued Messages. Steer Task and Stop Task join the order while a task runs, and Chat's Remove Selected and Clear All while files are attached.
+
 Type in the prompt and press Enter to send. Shift+Enter starts a new line. Ctrl+Up takes you into the newest answer. Arrow through it, and press Tab to get back to the prompt.
 
 Everything is in the menu bar, so if you forget a key, it's there.
 
-- **File:** New Session (Ctrl+T), Recent Conversations (Ctrl+Shift+H), Hermes Conversations (Ctrl+G, only when Hermes is the agent), Side Chat in This Folder, Next and Previous Session, Set Projects Folder, Create Desktop Shortcut, Close Session (Ctrl+W), Quit (Ctrl+Q).
-- **Conversation:** Stop Task (Ctrl+.), Attach Files (Ctrl+Shift+A), Slash Command (Ctrl+/), Saved Prompts (Ctrl+Shift+P), Compact Conversation (Ctrl+Shift+K), Start New Conversation (Ctrl+Shift+N), Find in Responses (Ctrl+F), Task List (Ctrl+Shift+J), Commands (Ctrl+Shift+X), Decisions (Ctrl+Shift+Y), Find in All Conversations (Ctrl+Shift+S), Send Response to Another Session (Ctrl+Shift+O), Properties (Alt+Enter), Copy Session Link, Remote Control, Other Machines (Ctrl+Shift+U), Send to Background (Ctrl+B), Background Tasks, Computer Use, Jump to Latest Response (Ctrl+R), Repeat Last Announcement (Ctrl+Shift+R), Export Conversation (Ctrl+E).
-- **Projects:** Open Project, New Project, Continue Last Conversation, Show Projects Folder, Assistant, Voice Input, Call Muse (Ctrl+Shift+G), Project Launcher, Claude MCP Servers.
+- **File:** New Session (Ctrl+T), Recent Conversations (Ctrl+O), Hermes Conversations (Ctrl+G, only when Hermes is the agent), Find in All Conversations (Ctrl+Shift+S), Import, Export and Back Up, Open Sessions, Next and Previous Session, Close Session (Ctrl+W), Quit (Ctrl+Q).
+- **Conversation:** Stop Task (Ctrl+.), Compact Conversation (Ctrl+Shift+K), Start New Conversation (Ctrl+Shift+N), Find in Responses (Ctrl+F), Jump to Latest Response (Ctrl+R), Repeat Last Announcement (Ctrl+Shift+R), and four submenus:
+  - **Prompt:** Attach Files (Ctrl+Shift+A), Slash Command (Ctrl+/), Saved Prompts (Ctrl+Shift+P), Prompt History, Mention a File, Queued Messages.
+  - **Browse:** Code Blocks (Ctrl+Shift+B), Links (Ctrl+Shift+L), Commands (Ctrl+Shift+X), Decisions (Ctrl+Shift+Y), Task List (Ctrl+Shift+J).
+  - **Branch and Rewind:** Branch from Here, Retry from Here, Rewind Before Here, Ask Aside, Side Chat in This Folder.
+  - **Send and Export:** Send Response to Another Session (Ctrl+Shift+O), Pass On the Waiting Reply, Copy Session Link, Export Conversation (Ctrl+E).
+- **Projects:** Open Project, New Project, Continue Last Conversation, Changed Files (Ctrl+Shift+D), Show Projects Folder, Set Projects Folder. Agent mode only.
+- **Utilities:** Assistant, Voice Input, Call Muse (Ctrl+Shift+G), What Agents Know (Ctrl+Shift+I), Connected Tools, Computer Use, Background Tasks, Usage and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), Create Desktop Shortcut. Claude Code sessions also have Claude Code Tools here: Send to Background (Ctrl+B), Remote Control, Other Machines (Ctrl+Shift+U), API Credits, Claude MCP Servers. Codex sessions have Codex Tools instead.
+- **BlindPilot remote:** Sign in, Devices and sharing, Listen for requests, Open a BlindPilot remote conversation, Project Launcher, Remote Hermes.
 - **Voice Input on each system:** Windows uses its own speech engine. macOS uses Apple's on-device recognition and asks once for the microphone and speech recognition; its shortcut is Ctrl+Command+V, because Ctrl+Option belongs to VoiceOver. Linux uses Sherpa-onnx with a 57 MB English model that BlindPilot downloads once after you agree, records through pw-record, parec or arecord, and binds Ctrl+Alt+V through the desktop's global shortcuts portal; double taps are Windows and macOS only.
 - **Computer Use on each system:** Ctrl+Shift+F12 stops it from any app on Windows and macOS; on Linux the desktop portal asks you to confirm the same key. Pictures come from GDI on Windows, `screencapture` on macOS (needs Screen Recording permission), and grim, ImageMagick or the desktop's screenshot portal on Linux. macOS also needs Accessibility permission.
-- **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Session Status, Turn Status (Ctrl+Shift+T), Changed Files (Ctrl+Shift+D), What Agents Know (Ctrl+Shift+I), Backend Settings, Manage Backends, Connect a Provider.
-- **Options:** what gets spoken, sounds, narration, the working sound, Tool detail, Remote Hermes, Usage and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
-- **Chat:** accounts, profiles, models and logs for Chat mode. Only works when the Mode box is set to Chat.
+- **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Chat Permissions, Session Status, Turn Status (Ctrl+Shift+T), Properties (Alt+Enter), Backend Settings, Manage Backends, Connect a Provider. Agent mode only.
+- **Options:** what gets spoken, Tool Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
+- **Chat:** accounts, profiles, models, usage and logs. In Chat mode it takes the place of Model and Projects.
 - **Help:** Keyboard Shortcuts (F1), Check for Updates, Open Log Folder, Report a Bug, About.
 
 Report a Bug asks what happened, what you expected, and how to make it happen. It shows you exactly what else goes in the report (versions and settings, never anything from your conversations), then opens GitHub with it filled in or copies it for you.
@@ -156,13 +164,15 @@ Enter switches tabs. Shift+Enter reads the last reply, Ctrl+C copies it with its
 
 ### Recent Conversations
 
-Ctrl+Shift+H lists your old conversations. Sort them newest first, oldest first, by title, or by folder. Type in Filter to narrow the list. Under the list, Last exchange (Alt+T) shows your last message in the selected conversation and the answer to it, so you can tell apart two that started the same way. Enter opens one in a new tab.
+Ctrl+O (or Ctrl+Shift+H) lists your old conversations and starts on the first one. Sort them newest first, oldest first, by title, or by folder. To narrow the list, press Tab once for Search and type part of a title, folder, group or backend; Down goes to the results. Show chooses this folder or all folders. After Search, Last exchange (Alt+T) shows your last message in the selected conversation and the answer to it, so you can tell apart two that started the same way. Enter opens one in a new tab.
 
-Ctrl+Shift+V opens Filter Sessions. Use the arrows and Space to choose backends, conversation types, groups, Remote Control and visibility. A conversation needs one checked match in each list. Tab to Count to review the result. OK searches across backends within the chosen folder scope and remembers the categories. Reset returns to current conversations and excludes hidden ones. Ctrl+F selects the search text. Export shown (Alt+X) lets you select from the filtered results.
+Ctrl+Shift+V opens Filter Sessions. Use the arrows and Space to choose backends, conversation types, groups, Remote Control and visibility. A conversation needs one checked match in each list. Tab to Count to review the result. OK searches across backends within the chosen folder scope and remembers the categories. Reset returns to current conversations and excludes hidden ones. More Filters does the same as the key. Ctrl+F selects the search text.
 
-For a FreeBuff Desktop conversation, Open shows its transcript read only; a transcript over the reader's 20,000-message limit stops there. Import Desktop transcript starts a new conversation using your selected backend. Review the transcript, choose turns, edit the context, and enter a fresh instruction before approving what gets sent. If the transcript went past that limit, BlindPilot identifies the partial text and asks you to approve that partial context separately.
+Actions (Alt+A, or the Applications key in the list) has everything you can do to the selected conversation: Open, Rename, Groups, and Hide. It also has Export Shown, which lets you select from the filtered results, and Show Hidden Conversations.
 
-F2 renames a conversation. Leave the name blank to go back to the original. Delete hides one, and Show hidden conversations brings it back. Groups (Alt+G, or Ctrl+G in the list) puts the selected conversation in one or more groups, or a new one; Group (Alt+U) shows only one group's conversations, and each conversation's line says its groups. A group with nothing left in it disappears. Names, hidden conversations and groups are BlindPilot's own; the agents' files aren't touched.
+For a FreeBuff Desktop conversation, Open shows its transcript read only; a transcript over the reader's 20,000-message limit stops there. Import Desktop Transcript, in Actions, starts a new conversation using your selected backend. Review the transcript, choose turns, edit the context, and enter a fresh instruction before approving what gets sent. If the transcript went past that limit, BlindPilot identifies the partial text and asks you to approve that partial context separately.
+
+F2 renames a conversation. Leave the name blank to go back to the original. Delete hides one, and Show Hidden Conversations, in Actions, lists it again so Delete can bring it back. Groups (Ctrl+G in the list) puts the selected conversation in one or more groups, or a new one; More Filters shows only the groups you check, and each conversation's line says its groups. A group with nothing left in it disappears. Names, hidden conversations and groups are BlindPilot's own; the agents' files aren't touched.
 
 Ctrl+Shift+S searches the messages of every past conversation, from every backend, not just their titles. Each match says the conversation, its backend, how old it is, and the words around the match. Open Conversation (Enter) reopens it in a new tab with the matching response selected.
 
@@ -174,7 +184,7 @@ The folder box starts on the folder you opened last, and Up and Down go through 
 
 Ctrl+Shift+O hands the selected answer, or the newest, to another session: a Codex tab can review what Claude Code just wrote, or the other way round. You pick the session and can change the message before it goes; it starts with who wrote it. Tick Keep passing replies between the two tabs to make it an agent conversation: each session's next answer goes to the other by itself, up to the number of hand-offs you choose (6 to start with). Each hand-off is announced. It stops at the limit, when a reply is empty or repeats the last one, when an agent ends its reply with DONE, when a turn fails, or when you press Stop in any of its sessions. Permission prompts and questions still come to you.
 
-Tick Ask me before each hand-off to hold every reply instead: when an agent answers, you hear that its reply is waiting, and Pass On the Waiting Reply (Conversation, Find and Browse) shows it to you, lets you change it, and sends it on. The hand-off counts only once it goes.
+Tick Ask me before each hand-off to hold every reply instead: when an agent answers, you hear that its reply is waiting, and Pass On the Waiting Reply (Conversation, Send and Export) shows it to you, lets you change it, and sends it on. The hand-off counts only once it goes.
 
 Kind of conversation (Alt+D) fills in a role for each session: Builder and reviewer, Second opinion, Debate, or Plan and do. Change the roles or write your own in Role of this session (Alt+R) and Role of the receiving session (Alt+V). Third agent (Alt+G) brings in one more session, with a role of its own: replies then go round from this session to the receiving one, to the third, and back. Each agent is told once, before its first message, who else is in the conversation, that their messages aren't yours, its role, and to end with DONE when they all agree the work is finished.
 
@@ -184,13 +194,13 @@ Ctrl+Shift+J lists the agent's task list for a longer job: each step, and whethe
 
 ### Commands, Decisions and Properties
 
-Ctrl+Shift+X lists every command the agent ran in this conversation, newest first, each with done, failed or no result yet; Enter reads the command and its output. Ctrl+Shift+Y lists every question an agent asked you and every permission it asked for, with how you answered. Alt+Enter, Properties, lists this session one line at a time: its title, backend, folder, model, effort, permission mode and session ID, then how many messages, responses, tool steps, commands, code blocks, links and decisions it has, and how far along its task list is. All three are under Conversation, Find and Browse, and copy like the other lists. Commands come from the steps in the list, so they need live activity on in Preferences.
+Ctrl+Shift+X lists every command the agent ran in this conversation, newest first, each with done, failed or no result yet; Enter reads the command and its output. Ctrl+Shift+Y lists every question an agent asked you and every permission it asked for, with how you answered. Alt+Enter, Properties, lists this session one line at a time: its title, backend, folder, model, effort, permission mode and session ID, then how many messages, responses, tool steps, commands, code blocks, links and decisions it has, and how far along its task list is. The first two are under Conversation, Browse, and Properties is under Model. All three copy like the other lists. Commands come from the steps in the list, so they need live activity on in Preferences.
 
-Stop Background Task, under Conversation, Find and Browse in a Claude Code session, lists the agents and background commands Claude is running and stops only the one you choose. The turn and the other tasks keep running. In a Codex session it lists Codex's background terminals.
+Background Tasks, under Utilities, lists the agents and background commands Claude is running in a Claude Code session, and stops only the one you choose. The turn and the other tasks keep running. In a Codex session it lists Codex's background terminals.
 
 ### Codex goals, reviews and speed
 
-These work in Codex sessions. Type them in the prompt, or pick them from Slash Command (Ctrl+/). Set Codex Goal and Review Changes with Codex are also under Conversation, Find and Browse.
+These work in Codex sessions. Type them in the prompt, or pick them from Slash Command (Ctrl+/). Set Codex Goal and Review Changes with Codex are also under Utilities, Codex Tools.
 
 - **`/goal` and an objective** gives Codex something to keep working on, turn after turn, until it is done. Say how it can tell that it's done. You hear when the goal is complete, blocked, or stopped by a usage limit. `/goal` alone says where it stands and what it has used; `/goal pause`, `/goal resume`, `/goal edit` and `/goal clear` do what they say. Stop pauses the goal. A long goal uses a lot of your allowance.
 - **`/review`** asks what to review: uncommitted changes, changes against a base branch, one commit, or your own instructions. `/review` followed by instructions starts straight away.
@@ -202,14 +212,14 @@ These work in Codex sessions. Type them in the prompt, or pick them from Slash C
 
 ### Codex tools and settings
 
-- **`/mcp`**, **`/plugins`**, **`/apps`**, **`/hooks`**, and **`/import`** open the corresponding Codex lists. These are also under Conversation, Find and Browse, Codex Tools. From Apps, choose an app to insert its mention in the draft.
+- **`/mcp`**, **`/plugins`**, **`/apps`**, **`/hooks`**, and **`/import`** open the corresponding Codex lists. These are also under Utilities, Codex Tools. From Apps, choose an app to insert its mention in the draft.
 - **`/plan [task]`** uses Codex Plan mode. When Codex proposes a plan, BlindPilot asks whether to implement it or keep planning. **`/permissions profile [name]`** lists or selects named permission profiles. **`/approve`** lets you approve one retry of a step Codex's automatic review denied.
 - **`/undo`** takes back a selected message and all later messages. It leaves file changes in place. **`/archive`**, **`/unarchive`**, **`/delete`**, and **`/rename [name]`** manage Codex conversations. **`/app`** opens the conversation in the Codex app.
 - **`/cd <folder>`** changes the working folder. **`/pwd`** and **`/cwd`** say which folder is in use. **`/add-dir <folder>`** lets Codex also write in another folder from the next message, whenever its sandbox lets it write; bare **`/add-dir`** lists them. Start your message with **`!`** to run a shell command directly outside Codex's sandbox.
 - **`/warnings`** reads recent Codex notices for this tab. **`/debug-config`** shows which keys come from each config layer. **`/experimental`**, **`/memories`**, **`/skills`**, and **`/search`** manage Codex features, memories, skills, and web search. **`/usage daily`**, **`/usage weekly`**, and **`/usage cumulative`** report token use.
 - **`/feedback`** opens a form for sending feedback to OpenAI. **`/logout`** signs out. On Windows, **`/setup-default-sandbox`** checks the sandbox and offers to set it up.
 
-Chat Permissions, also under Conversation, Find and Browse, lists what this session may do without asking: its permission mode, the rules you granted it with Allow for this session (kept with the conversation, so they are still listed after you reopen it), and, for Claude Code, the rules in Claude Code's own settings files that apply to this folder, each named with the file it came from. BlindPilot only reads those files; change them in Claude Code, for example with /permissions.
+Chat Permissions, under Model, lists what this session may do without asking: its permission mode, the rules you granted it with Allow for this session (kept with the conversation, so they are still listed after you reopen it), and, for Claude Code, the rules in Claude Code's own settings files that apply to this folder, each named with the file it came from. BlindPilot only reads those files; change them in Claude Code, for example with /permissions.
 
 On Linux, Codex can drive Brave through [Playwright MCP](https://github.com/microsoft/playwright-mcp). With Node.js and Brave installed, run this as the user who runs BlindPilot:
 
@@ -221,7 +231,7 @@ Restart BlindPilot, open a Codex tab, and ask it to use Playwright. Playwright o
 
 ### Remote Control, other machines and session links
 
-Remote Control, in Conversation, Find and Browse, lets you reach a Claude Code session from claude.ai or the Claude app during a turn and, on a subscription, between turns. It asks first, because turning it on copies the conversation to claude.ai, where it stays, and anyone signed in to your Claude account can then type into it or answer its questions there. It starts with your next message, and the same claude.ai session is joined every turn, even after you reopen the conversation from Recent Conversations. Choose Remote Control again to copy its claude.ai address or turn it off.
+Remote Control, in Utilities, Claude Code Tools, lets you reach a Claude Code session from claude.ai or the Claude app during a turn and, on a subscription, between turns. It asks first, because turning it on copies the conversation to claude.ai, where it stays, and anyone signed in to your Claude account can then type into it or answer its questions there. It starts with your next message, and the same claude.ai session is joined every turn, even after you reopen the conversation from Recent Conversations. Choose Remote Control again to copy its claude.ai address or turn it off.
 
 Newly enabled subscription sessions stay online for up to three hours after each successful reply by default. For an older saved bridge, turn Remote Control off and on again to allow the extra time. A message from another Claude session appears with its sender’s name. You can change the hours (0 to 24) and the number of tabs kept open (1 to 20, initially 3) in Preferences. Changes apply after the next successful reply.
 
@@ -237,7 +247,7 @@ The BlindPilot remote menu drives this computer's conversations from your other 
 
 ### Saved Prompts
 
-Prompt History, under Conversation, Find and Browse, lets you search messages you sent in the current conversation. Select a prompt and press Enter to insert it at the cursor. Mention a File in the same menu inserts a path from the working folder. You can also type `/mention` or `@` by itself and press Enter to open the file picker. Both features work with every Agent backend.
+Prompt History, under Conversation, Prompt, lets you search messages you sent in the current conversation. Select a prompt and press Enter to insert it at the cursor. Mention a File in the same menu inserts a path from the working folder. You can also type `/mention` or `@` by itself and press Enter to open the file picker. Both features work with every Agent backend.
 
 Ctrl+Shift+P opens your saved prompts: messages you send a lot, each with a name. Arrow through them and the full text shows underneath. Enter puts the prompt where your cursor is in the prompt box, ready to change and send. Nothing is sent until you press Enter.
 
@@ -266,10 +276,11 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - Ctrl+L: go to the prompt. Ctrl+T: new session, or a new chat in Chat mode. Ctrl+W: close it.
 - F6 and Shift+F6: move between the tabs, the answers, and the prompt.
 - Ctrl+Tab and Ctrl+Shift+Tab, or Ctrl+Shift+] and Ctrl+Shift+[: next and previous tab. Ctrl+1 to Ctrl+9: jump to a tab.
-- Ctrl+Shift+H: reopen an old conversation. Ctrl+G: Hermes conversations, including ones still running.
+- Ctrl+S: in a muse.ai session, start a new side chat in its own tab.
+- Ctrl+O or Ctrl+Shift+H: reopen an old conversation. Ctrl+G: Hermes conversations, including ones still running.
 - Ctrl+Shift+K: shrink this conversation. Ctrl+Shift+N: start a fresh one.
 - Ctrl+F: search the answers. F3 and Shift+F3: next and previous match. Ctrl+R: jump to the latest answer.
-- Ctrl+Shift+B: browse all code blocks. Ctrl+Shift+L: browse links. Both work in Agent and Chat mode, under Conversation, Find and Browse. Filter searches full item text; Read Item reads it, and Copy preserves the code or address. Open Link opens a selected web link only when requested. In the Agent answers, the row's actions menu can limit either list to that response.
+- Ctrl+Shift+B: browse all code blocks. Ctrl+Shift+L: browse links. Both work in Agent and Chat mode, under Conversation, Browse. Filter searches full item text; Read Item reads it, and Copy preserves the code or address. Open Link opens a selected web link only when requested. In the Agent answers, the row's actions menu can limit either list to that response.
 - Ctrl+Shift+R: say the last announcement again, if a keypress cut it off.
 - Ctrl+E: save the conversation as Markdown, a web page, or plain text.
 - Ctrl+Shift+T: how long the current task has been running, what it did last, how many messages are waiting, and how far along its task list is. Ctrl+Shift+J: the task list itself.
@@ -285,11 +296,11 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - In the answers: Enter reads a row in full. Shift+Enter opens the whole answer as a web page, so you can jump by heading, list, table and link; Escape comes back. C copies the whole answer without your message, Shift+C one row, and Ctrl+Shift+C its last code block. Tab goes back to the prompt.
 - While helper agents are running, a Subagents running list appears above the answers. Enter on one follows what it's doing, live.
 
-On a Mac, Ctrl is Cmd. Two keys are different so macOS doesn't eat them: Recent Conversations is Cmd+Shift+H (Cmd+H hides the app), and Model and Effort is Cmd+Shift+E (Cmd+M minimizes). Use Cmd+Shift+] and Cmd+Shift+[ to change tabs, since Cmd+Tab belongs to macOS.
+On a Mac, Ctrl is Cmd. One key is different so macOS doesn't eat it: Model and Effort is Cmd+Shift+E (Cmd+M minimizes). Use Cmd+Shift+] and Cmd+Shift+[ to change tabs, since Cmd+Tab belongs to macOS.
 
 ## Usage and Spending
 
-Options, Usage and Spending lists the usage limits of every agent you have installed, whichever tab you are in. Each line names its agent, how much is used and when it resets. Reading them doesn't start a turn. F5 reads them again.
+Utilities, Usage and Spending lists the usage limits of every agent you have installed, whichever tab you are in. Each line names its agent, how much is used and when it resets. Reading them doesn't start a turn. F5 reads them again.
 
 It also shows what your tabs on API credits have cost. Set Starting Balance takes the credit you have now, in dollars, and from then on the list says about how much is left. Only spending in BlindPilot on this computer is counted; the Claude Console and the OpenAI dashboard show the bill.
 
@@ -305,7 +316,7 @@ Press Stop during the check to cancel. To turn switching off, clear **Switch to 
 - **opencode:** opencode 2 only, and one copy runs for all your tabs. Needs a provider connected first. If BlindPilot finds opencode 1, it says so and will not start it: upgrade with `opencode upgrade --major`, or with BlindPilot's own Install or Update, which replaces a managed opencode 1 copy with opencode 2. Before opencode 2 first upgrades a version 1 database, BlindPilot backs that database up beside itself as `opencode.db.pre-v2-backup` and then lets opencode 2 migrate it in place, keeping your sessions.
 - **Hermes:** keeps one connection open for the whole conversation. Its questions, approvals, and password requests come to you as dialogs.
 - **Muse Code:** Meta's coding agent. On Windows it runs natively; a Muse installed only inside WSL still works.
-- **muse.ai:** Meta's personal agent. It runs on Meta's computers, not yours, so it can't see your files; paste in what it needs. Picking it opens your main chat. New Conversation starts a side chat. Replies can take minutes, so BlindPilot waits up to an hour. Stop ends the wait, not the work; the answer still lands in your muse.ai chat. Model, muse.ai has Approvals, Schedules, Feed, Ideas, and Goals. Ctrl+Shift+G, or Projects, Call Muse, calls Muse through your microphone and speakers from any tab; the same key hangs up. The first call installs voice support for muse-cli, which needs Python 3.11 or newer. Muse's own voice is kept out of your microphone, but your screen reader's is not, so use headphones. Voice Input is off during a call, and closing BlindPilot hangs up.
+- **muse.ai:** Meta's personal agent. It runs on Meta's computers, not yours, so it can't see your files; paste in what it needs. Picking it opens your main chat. New Conversation starts a side chat in this tab, and Ctrl+S (Model, muse.ai, New Side Chat) starts one in a new tab. Replies can take minutes, so BlindPilot waits up to an hour. Stop ends the wait, not the work; the answer still lands in your muse.ai chat. Model, muse.ai has Approvals, Schedules, Feed, Ideas, and Goals. Ctrl+Shift+G, or Projects, Call Muse, calls Muse through your microphone and speakers from any tab; the same key hangs up. The first call installs voice support for muse-cli, which needs Python 3.11 or newer. Muse's own voice is kept out of your microphone, but your screen reader's is not, so use headphones. Voice Input is off during a call, and closing BlindPilot hangs up.
 - **Command Code:** messages sent while it's working are queued and sent in order when it finishes. `/queue list`, `/queue clear` and `/queue resume` manage them. Every one of its slash commands works. Model follows your Command Code CLI setting by default. Choose **Auto (choose for each task)** under Model, or type `/model auto`, to let BlindPilot switch models and providers for this tab, including free models; Model, Session Status reports the latest route. Before each turn and retry, Auto checks the CLI's current `--list-models` in the background and selects only priced, eligible entries. Stop cancels a model-list check in progress before the prompt starts. If the check fails, it uses the CLI default; list membership does not guarantee server acceptance. If an Auto turn hits a rate or credit limit before answering or running a tool, BlindPilot announces one retry on a model the live list and installed catalog confirm is free. During the recorded cooldown, Auto also chooses a confirmed free model for later tasks, including heavier ones, and says when it makes that tradeoff. If no free model can be confirmed or routing fails, Auto says it is using the Command Code default. If a limit cannot be retried because work already started or no free model is confirmed, BlindPilot says why. Manual model choices never switch automatically.
 - **Gemini CLI** and **Antigravity CLI:** sign in with Google. They don't shrink conversations.
 - **GitHub Copilot CLI:** sign in with `copilot login`, which shows a code to type at github.com/login/device; a GitHub CLI (gh) sign-in or a `GH_TOKEN` works too. Your GitHub account needs a Copilot plan that allows Copilot CLI (Copilot Free is enough); without one, Copilot refuses every message with "Access denied by policy settings", and BlindPilot says where to check. Messages sent while it works are queued. In Auto, Copilot's own assisted approval judges each risky step. Its past conversations are in Recent Conversations, and custom agents you add under What Agents Know are saved as `.agent.md` files it reads. It doesn't shrink conversations.
@@ -326,15 +337,15 @@ Chat mode has tabs like Agent mode. Ctrl+T opens a new chat in its own tab, Ctrl
 
 ### Conversation copies, separate questions, and export
 
-Conversation, Find and Browse, Conversation Copies offers Branch from Here, Retry from Here, Put Files Back Before Here, and Ask Aside. Put Files Back (Claude Code sessions) asks first, then returns every file Claude changed with its edit tools since the selected message to how it was; changes made by shell commands are not undone, and the conversation itself is unchanged. It works for turns BlindPilot ran from 0.59.0 on, which is when it started keeping Claude Code file checkpoints. Select a message first. Branch keeps the conversation up to that point; Retry puts the selected question back in a copy's prompt, ready to edit. Neither sends automatically, changes the original conversation, or puts workspace files back. Branch and Retry also appear on the message's context menu. In Agent mode, choose a completed turn; when several user rows share one response, choose its answer. Retry restores locally retained attachment references; Chat copies preserve stored attachment bytes.
+Conversation, Branch and Rewind offers Branch from Here, Retry from Here, Rewind Before Here, Ask Aside, and Side Chat in This Folder. Putting files back with Rewind (Claude Code sessions) asks first, then returns every file Claude changed with its edit tools since the selected message to how it was; changes made by shell commands are not undone, and the conversation itself is unchanged. It works for turns BlindPilot ran from 0.59.0 on, which is when it started keeping Claude Code file checkpoints. Select a message first. Branch keeps the conversation up to that point; Retry puts the selected question back in a copy's prompt, ready to edit. Neither sends automatically, changes the original conversation, or puts workspace files back. Branch and Retry also appear on the message's context menu. In Agent mode, choose a completed turn; when several user rows share one response, choose its answer. Retry restores locally retained attachment references; Chat copies preserve stored attachment bytes.
 
 Claude and Codex use native forks when saved history identifies the boundary. Otherwise the new tab says it is a context copy and sends the earlier text with your first new instruction. An agent copy is saved when you first Send. Chat copies are saved immediately in Recent Conversations. Save or send a Chat draft before copying so it is not replaced.
 
 Ask Aside opens a separate question about completed messages. Choose the Chat account and model that should receive the text copy, then Ask. It uses no tools, including those in account settings, and leaves the original history and draft alone. Stop and Close cancel only that question. Add a Chat account and refresh its models first if none are available.
 
-File, Recent Conversations, Export Conversations exports selected saved Agent and Chat conversations as Markdown, HTML or plain text. Filter and select conversations, choose a format, then choose a folder. Existing files are kept and duplicate names get numbers. Cancel keeps completed exports and removes unfinished files. Textual exports name attachments; their binary contents are not exported. If source history changes while the dialog is open, reopen it to refresh the list.
+File, Import, Export and Back Up, Export Conversations exports selected saved Agent and Chat conversations as Markdown, HTML or plain text. Filter and select conversations, choose a format, then choose a folder. Existing files are kept and duplicate names get numbers. Cancel keeps completed exports and removes unfinished files. Textual exports name attachments; their binary contents are not exported. If source history changes while the dialog is open, reopen it to refresh the list.
 
-Chat, Recent conversations reopens a saved chat. Delete removes the selected one, and Clear All removes every saved chat and its messages after asking; neither can be undone. A chat that is open in a tab carries on as a new conversation with your next message.
+In Chat mode, File, Recent Conversations (Ctrl+O) reopens a saved chat. It starts on the list, and Tab goes to Search. Delete removes the selected one, and Clear All removes every saved chat and its messages after asking; neither can be undone. A chat that is open in a tab carries on as a new conversation with your next message.
 
 Chat requests retry transient connection or service failures at most twice, with cancellable delays. Requests are not replayed after answer text, thinking, tool activity or an accepted batch. Partial failures remain visible so you can decide what to do next.
 
@@ -350,7 +361,7 @@ If you used AccessibleAI before, its chat history is copied over once.
 
 ## Hermes on another computer
 
-Turn on Options, Remote Hermes, and point it at the other machine. Test connection checks it before anything is sent.
+Turn on BlindPilot remote, Remote Hermes, and point it at the other machine. Test connection checks it before anything is sent.
 
 If Hermes is on the same machine and only listening locally, a session token is enough:
 

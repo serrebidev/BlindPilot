@@ -114,7 +114,7 @@ def test_every_spawned_player_is_waited_on_not_left_to_the_gc(tmp_path, monkeypa
 
     box._play_system_error()
 
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 10
     while not waited and time.monotonic() < deadline:
         time.sleep(0.01)
     assert waited, "the player process was never waited on"

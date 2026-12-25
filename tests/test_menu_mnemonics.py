@@ -20,14 +20,8 @@ def _mnemonic(label: str) -> str | None:
     return match.group(1).lower() if match else None
 
 
-# Find and Browse has 26 items and only 24 letters occur in their labels (none
-# has a j or a z), so two repeats there cannot be avoided.
-_TOO_LONG_FOR_THE_ALPHABET = {"Conversation > Find and Browse"}
-
-
 def _duplicates(menu: wx.Menu, path: str) -> list[str]:
     found: list[str] = []
-    check = path not in _TOO_LONG_FOR_THE_ALPHABET
     seen: dict[str, str] = {}
     for item in menu.GetMenuItems():
         if item.IsSeparator():
@@ -35,7 +29,7 @@ def _duplicates(menu: wx.Menu, path: str) -> list[str]:
         label = item.GetItemLabel().split("\t")[0]
         letter = _mnemonic(label)
         name = item.GetItemLabelText()
-        if letter is not None and check:
+        if letter is not None:
             if letter in seen:
                 found.append(f"{path}: {seen[letter]!r} and {name!r} share {letter!r}")
             else:

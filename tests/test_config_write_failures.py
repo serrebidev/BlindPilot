@@ -401,6 +401,8 @@ def _mode_frame():
             "_refresh_compact_item": lambda self: None,
             "_refresh_connect_item": lambda self: None,
             "_refresh_hermes_sessions_item": lambda self: None,
+            "_show_mode_menus": lambda self: None,
+            "_refresh_agent_tools_menu": lambda self: None,
             "_refresh_museai_menu": lambda self: None,
             "focus_for_mode": lambda self: None,
             "_sync_tab_switcher": lambda self: None,

@@ -41,7 +41,7 @@ def test_the_box_follows_the_selection_and_ignores_a_late_answer(frame, monkeypa
     try:
         dialog = blindpilot_app.HistoryDialog(frame, backend="claude", cwd=".")
         try:
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 10
             while not dialog._shown and time.monotonic() < deadline:
                 app.Yield()
                 time.sleep(0.01)

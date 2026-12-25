@@ -236,7 +236,11 @@ def test_history_picker_import_route_reaches_fresh_send_only_after_review(
 
         def pick(dialog):
             _wait(lambda: len(dialog._shown) == 1)
-            assert dialog.import_button.IsEnabled()
+            menu = dialog._build_actions_menu()
+            assert "Import Desktop Transcript…" in [
+                i.GetItemLabelText() for i in menu.GetMenuItems()
+            ]
+            menu.Destroy()
             assert requests == []
             dialog._import()
             return wx.ID_OK

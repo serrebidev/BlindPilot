@@ -234,22 +234,6 @@ class ChatPanel(wx.Panel):
         pad = panel.FromDIP(PAD)
         outer = wx.BoxSizer(wx.VERTICAL)
 
-        selectors = wx.FlexGridSizer(cols=4, vgap=pad, hgap=pad)
-        selectors.AddGrowableCol(1, 1)
-        selectors.AddGrowableCol(3, 1)
-
-        selectors.Add(wx.StaticText(panel, label="Profile:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.profile_choice = wx.Choice(panel)
-        self.profile_choice.SetName("Conversation profile")
-        selectors.Add(self.profile_choice, 1, wx.EXPAND)
-
-        selectors.Add(wx.StaticText(panel, label="Account:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.account_choice = wx.Choice(panel)
-        self.account_choice.SetName("Account")
-        selectors.Add(self.account_choice, 1, wx.EXPAND)
-
-        outer.Add(selectors, 0, wx.EXPAND | wx.ALL, pad)
-
         transcript_label = wx.StaticText(panel, label="History:")
         outer.Add(transcript_label, 0, wx.LEFT | wx.RIGHT, pad)
         self.history_list = wx.ListBox(panel, style=wx.LB_SINGLE)
@@ -274,20 +258,22 @@ class ChatPanel(wx.Panel):
         self.message_input.SetName("Message")
         outer.Add(self.message_input, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
-        model_row = wx.BoxSizer(wx.HORIZONTAL)
-        model_label = wx.StaticText(panel, label="Model:")
-        model_row.Add(model_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
-        # A model identifier is chosen from the provider's catalog.  Keeping
-        # this as a Choice prevents a misspelling or a retired model being
-        # sent as a request, and gives screen readers the native list model.
-        self.model_combo = wx.Choice(panel)
-        self.model_combo.SetName("Model")
-        model_row.Add(self.model_combo, 1, wx.EXPAND)
-        outer.Add(model_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
-        # The label moves too: on GTK a control is named by the label just
-        # before it, and left behind it named nothing.
-        model_label.MoveAfterInTabOrder(self.message_input)
-        self.model_combo.MoveAfterInTabOrder(model_label)
+        # Controls are made in Tab order, the same order as an Agent session:
+        # the conversation, the message, what to do with it, then the settings.
+        button_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.send_button = wx.Button(panel, label="&Send")
+        self.add_files_button = wx.Button(panel, label="&Add Files…")
+        # Not "S&top": the Chat menu has Alt+T, and a menu takes an access key
+        # from a button rather than sharing it. G is free.
+        self.stop_button = wx.Button(panel, label="Stop &Generation")
+        self.regenerate_button = wx.Button(panel, label="&Regenerate Response")
+        self.regenerate_button.Disable()
+        self.stop_button.Disable()
+        button_row.Add(self.send_button, 0, wx.RIGHT, pad)
+        button_row.Add(self.add_files_button, 0, wx.RIGHT, pad)
+        button_row.Add(self.stop_button, 0, wx.RIGHT, pad)
+        button_row.Add(self.regenerate_button, 0)
+        outer.Add(button_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         self.attachment_label = wx.StaticText(panel, label="Attachments:")
         outer.Add(self.attachment_label, 0, wx.LEFT | wx.RIGHT, pad)
@@ -296,46 +282,49 @@ class ChatPanel(wx.Panel):
             style=wx.LB_EXTENDED,
             size=wx.Size(-1, panel.FromDIP(ATTACHMENT_LIST_HEIGHT)),
         )
+        self.attachment_list.SetName("Attachments")
         outer.Add(self.attachment_list, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self.attachment_label.Hide()
         self.attachment_list.Hide()
 
         attachment_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.add_files_button = wx.Button(panel, label="&Add files...")
-        # Not "Re&move": the Model menu has Alt+M, so this button never
-        # received it. E is free.
-        self.remove_files_button = wx.Button(panel, label="Remov&e selected")
+        # Not "Re&move": in Chat, Alt+M goes to History. E is free.
+        self.remove_files_button = wx.Button(panel, label="Remov&e Selected")
         # Not "&Clear": the Conversation menu has always had Alt+C, so this
         # button never received it. L is free.
-        self.clear_files_button = wx.Button(panel, label="C&lear all")
-        self.remove_files_button.Disable()
-        self.clear_files_button.Disable()
-        attachment_row.Add(self.add_files_button, 0, wx.RIGHT, pad)
+        self.clear_files_button = wx.Button(panel, label="C&lear All")
         attachment_row.Add(self.remove_files_button, 0, wx.RIGHT, pad)
         attachment_row.Add(self.clear_files_button, 0)
         outer.Add(attachment_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        self.remove_files_button.Hide()
+        self.clear_files_button.Hide()
 
-        button_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.send_button = wx.Button(panel, label="&Send")
-        self.regenerate_button = wx.Button(panel, label="&Regenerate response")
-        # Not "S&top": the Chat menu has Alt+T, and a menu takes an access key
-        # from a button rather than sharing it. G is free.
-        self.stop_button = wx.Button(panel, label="Stop &generation")
-        self.new_button = wx.Button(panel, label="New con&versation")
-        self.regenerate_button.Disable()
-        self.stop_button.Disable()
-        button_row.Add(self.send_button, 0, wx.RIGHT, pad)
-        button_row.Add(self.regenerate_button, 0, wx.RIGHT, pad)
-        button_row.Add(self.stop_button, 0, wx.RIGHT, pad)
-        button_row.Add(self.new_button, 0)
-        outer.Add(button_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+        selectors = wx.FlexGridSizer(cols=6, vgap=pad, hgap=pad)
+        for column in (1, 3, 5):
+            selectors.AddGrowableCol(column, 1)
+
+        def selector(label: str, name: str) -> wx.Choice:
+            # The label first: on GTK a control is named by the label just before it.
+            text = wx.StaticText(panel, label=label)
+            choice = wx.Choice(panel)
+            choice.SetName(name)
+            selectors.Add(text, 0, wx.ALIGN_CENTER_VERTICAL)
+            selectors.Add(choice, 1, wx.EXPAND)
+            return choice
+
+        # A model identifier is chosen from the provider's catalog.  Keeping
+        # this as a Choice prevents a misspelling or a retired model being
+        # sent as a request, and gives screen readers the native list model.
+        self.model_combo = selector("Model:", "Model")
+        self.account_choice = selector("Account:", "Account")
+        self.profile_choice = selector("Profile:", "Conversation profile")
+        outer.Add(selectors, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         panel.SetSizer(outer)
 
         self.send_button.Bind(wx.EVT_BUTTON, self.on_send)
         self.regenerate_button.Bind(wx.EVT_BUTTON, self.on_regenerate)
         self.stop_button.Bind(wx.EVT_BUTTON, self.on_stop)
-        self.new_button.Bind(wx.EVT_BUTTON, self.on_new_conversation)
         self.add_files_button.Bind(wx.EVT_BUTTON, self.on_add_files)
         self.remove_files_button.Bind(wx.EVT_BUTTON, self.on_remove_files)
         self.clear_files_button.Bind(wx.EVT_BUTTON, self.on_clear_files)
@@ -943,6 +932,8 @@ class ChatPanel(wx.Panel):
         visibility_changed = self.attachment_list.IsShown() != has_attachments
         self.attachment_label.Show(has_attachments)
         self.attachment_list.Show(has_attachments)
+        self.remove_files_button.Show(has_attachments)
+        self.clear_files_button.Show(has_attachments)
         self.clear_files_button.Enable(has_attachments and not self.generating)
         self.remove_files_button.Enable(False)
         if visibility_changed:
@@ -1059,20 +1050,21 @@ class ChatPanel(wx.Panel):
         next_index = min(selections[0], len(self.pending_attachments) - len(selections) - 1)
         for index in reversed(selections):
             del self.pending_attachments[index]
+        if not self.pending_attachments:
+            # Before the refresh hides the control that has focus.
+            self.add_files_button.SetFocus()
         self._refresh_attachment_list()
         if self.pending_attachments:
             next_index = max(0, min(next_index, len(self.pending_attachments) - 1))
             self.attachment_list.SetSelection(next_index)
             self.on_attachment_selection(None)
             self.attachment_list.SetFocus()
-        else:
-            self.add_files_button.SetFocus()
         self.SetStatusText(f"{len(self.pending_attachments)} files attached.")
 
     def on_clear_files(self, event: wx.CommandEvent) -> None:
         self.pending_attachments.clear()
-        self._refresh_attachment_list()
         self.add_files_button.SetFocus()
+        self._refresh_attachment_list()
         self.SetStatusText("Attachments cleared.")
 
     def selected_account(self) -> Account | None:
@@ -2086,14 +2078,11 @@ class ChatPanel(wx.Panel):
             if key == ord("W"):
                 self.message_input.SetFocus()
             elif key == ord("M"):
-                (self.history_list if self.history_view == "list" else self.transcript).SetFocus()
+                self.history_control().SetFocus()
             elif self.pending_attachments:
                 self.attachment_list.SetFocus()
             else:
                 self._speak("No attachments.")
-            return
-        if key == wx.WXK_F6 and modifiers == wx.MOD_NONE:
-            self._cycle_focus()
             return
         if key == wx.WXK_ESCAPE and self.generating:
             self.on_stop(None)
@@ -2114,28 +2103,6 @@ class ChatPanel(wx.Panel):
                 return
         event.Skip()
 
-    def _cycle_focus(self) -> None:
-        controls: list[wx.Window] = [
-            self.profile_choice,
-            self.account_choice,
-            self.history_list if self.history_view == "list" else self.transcript,
-            self.message_input,
-            self.model_combo,
-            self.attachment_list,
-            self.add_files_button,
-            self.remove_files_button,
-            self.clear_files_button,
-            self.send_button,
-            self.regenerate_button,
-            self.stop_button,
-            self.new_button,
-        ]
-        controls = [control for control in controls if control.IsShown() and control.IsEnabled()]
-        if not controls:
-            return
-        current_index = -1
-        for index, control in enumerate(controls):
-            if control.HasFocus():
-                current_index = index
-                break
-        controls[(current_index + 1) % len(controls)].SetFocus()
+    def history_control(self) -> wx.Window:
+        """The History view that is shown."""
+        return self.history_list if self.history_view == "list" else self.transcript
