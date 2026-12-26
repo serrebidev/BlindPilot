@@ -62,7 +62,8 @@ class GenerationService:
                     )
                     yield StreamEvent(
                         "status",
-                        "This model does not take tools, so it answered without web search.",
+                        "Answered without web search. This model does not take tools.",
+                        metadata={"record": True},
                     )
                     continue
                 if started or attempt == 2:

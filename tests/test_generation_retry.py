@@ -37,6 +37,8 @@ def test_transient_status_retries_then_returns_answer(monkeypatch, status):
     result = list(output)
     assert len(calls) == 2 and waits == [1]
     assert result[0].kind == "status" and "retry" in result[0].text.lower()
+    # Retry notices stay transient: spoken and shown, never recorded.
+    assert not result[0].metadata.get("record")
     assert result[-1].text == "answer"
 
 

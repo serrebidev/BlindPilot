@@ -247,6 +247,11 @@ def test_a_model_without_tools_answers_without_web_search(monkeypatch):
     )
     assert sent == [web_tools.DEFINITIONS, []]
     assert "without web search" in events[0].text
+    # The notice is recorded, unlike a retry notice: it is written into
+    # History with the reply, so reading the answer back later still shows
+    # that web search was skipped.
+    assert events[0].text.startswith("Answered without web search")
+    assert events[0].metadata.get("record") is True
 
 
 def test_gemini_keeps_the_tools_and_executor(monkeypatch):
