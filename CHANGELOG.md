@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.5 - 2026-12-26
+
+When a model refuses web search tools, BlindPilot answers without web search and says so. That notice used to be spoken once and shown in the status bar, then gone: reading the answer back later, nothing showed that web search had been skipped. The notice now leads with "Answered without web search" and is written into History with the reply, so it reads back with the answer. Retry notices are unchanged: spoken once, never recorded.
+
 ## v0.81.4 - 2026-12-25
 
 FreeBuff, Claude Code, Codex, Command Code and opencode were each audited by running the current CLI through the real worker, mostly against a local stand-in for the model service. What was found, fixed and left alone is in `docs/code-audit/`, one file per backend.

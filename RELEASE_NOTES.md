@@ -1,3 +1,7 @@
+# BlindPilot 0.81.5
+
+**An answer given without web search now says so in History.** When a model will not take web search tools, BlindPilot answers from the model alone and tells you at the time. That notice used to vanish once it had been spoken; now the reply carries an "Answered without web search" line in History, so when you read the answer back later you can still tell nothing was looked up. This came from a request in the Serrebi projects group.
+
 # BlindPilot 0.81.4
 
 This release fixes problems found by testing FreeBuff, Claude Code, Codex, Command Code and opencode from start to finish.
