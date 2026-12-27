@@ -497,7 +497,7 @@ class ProfilesDialog(wx.Dialog):
         dialog = ProfileEditorDialog(self, self.db, profile)
         try:
             if dialog.ShowModal() == wx.ID_OK:
-                self.reload()
+                self.reload(dialog.profile.id)
         finally:
             dialog.Destroy()
 

@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.6 - 2026-12-26
+
+A FreeBuff answer could stop in the middle of a sentence. On Windows, FreeBuff cannot replace its chat file while another program has it open, and BlindPilot reopened that file on every change to FreeBuff's log. When the last save failed, the cut copy was taken as the final answer. The chat file is now opened only when it has changed, and a cut answer is completed from FreeBuff's log. Reopening an old conversation completes it the same way.
+
+A wider look through the code found more. Text in angle brackets, such as `git clone <url>` outside a code span, was dropped as HTML. Recent Conversations ignored `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. In Chat, closing Accounts put the default model back, and editing a profile moved the selection to the first one. A failed Muse or muse.ai update was reported as a success. One slow start of WSL hid the Hermes in it until a restart. Test voice followed by Close left unsaved speech settings in force. An error in one waiting request ended BlindPilot remote's listening.
+
 ## v0.81.5 - 2026-12-26
 
 When a model refuses web search tools, BlindPilot answers without web search and says so. That notice used to be spoken once and shown in the status bar, then gone: reading the answer back later, nothing showed that web search had been skipped. The notice now leads with "Answered without web search" and is written into History with the reply, so it reads back with the answer. Retry notices are unchanged: spoken once, never recorded.

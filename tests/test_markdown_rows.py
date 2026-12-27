@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from markdown_rows import Row, parse_response, reassemble  # noqa: E402
@@ -277,3 +279,19 @@ if __name__ == "__main__":
             traceback.print_exc()
     print(f"\n{passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("Run git clone <url> then cd <folder>.", "Run git clone <url> then cd <folder>."),
+        ("<your-token>\n\n", "<your-token>"),
+        ("A List<String> and a List<A>", "A List<String> and a List<A>"),
+        ("Press <kbd>Ctrl</kbd>+C<br>now<!-- x > y -->", "Press Ctrl+C now"),
+        ("<p>5 &lt; 6 &amp; 7</p>", "5 < 6 & 7"),
+        ("- <details>inside</details>", "inside."),
+        ("| a<br>b | c |\n|---|---|", "a b, c"),
+    ],
+)
+def test_html_tags_go_but_placeholders_and_words_stay(text: str, words: str) -> None:
+    assert [row.payload for row in parse_response(text, 1)[1:]] == [words]

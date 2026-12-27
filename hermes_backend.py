@@ -270,7 +270,6 @@ def wsl_hermes_path(timeout: int = 20) -> Optional[str]:
     global _WSL_HERMES, _WSL_CHECKED
     if _WSL_CHECKED:
         return _WSL_HERMES
-    _WSL_CHECKED = True
     launcher = wsl_exe()
     if not launcher:
         return None
@@ -284,7 +283,9 @@ def wsl_hermes_path(timeout: int = 20) -> Optional[str]:
             **_no_window_kwargs(),
         )
     except (OSError, subprocess.TimeoutExpired):
+        # Not an answer: WSL starting cold can take longer than this.
         return None
+    _WSL_CHECKED = True
     if proc.returncode != 0:
         return None
     path = (proc.stdout or "").strip().splitlines()

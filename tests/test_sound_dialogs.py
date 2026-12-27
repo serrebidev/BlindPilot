@@ -43,3 +43,30 @@ def test_sound_pack_dialog_starts_on_built_in(wx_app, monkeypatch, tmp_path):
     sound_dialogs.show_pack_dialog(None, object(), lambda _text: None)
 
     assert seen == ["Built-in"]
+
+
+def test_closing_after_a_voice_test_puts_the_saved_speech_settings_back(wx_app, monkeypatch):
+    """Test voice applied what was on screen, and Close left it in force."""
+    saved = {"enabled": False, "voice": "Voice A", "rate": 1, "volume": 40}
+    monkeypatch.setattr(sound_dialogs, "_config", lambda: {"system_speech": saved})
+    applied: list = []
+
+    class Speech(_Speech):
+        def apply(self, settings) -> None:
+            applied.append((settings.enabled, settings.rate))
+
+        def speak(self, _text, _cancel) -> None:
+            pass
+
+    def show(dialog) -> int:
+        dialog.enabled.SetValue(True)
+        dialog.rate.SetValue(9)
+        dialog._preview(None)
+        dialog._close(None)
+        return wx.ID_CANCEL
+
+    monkeypatch.setattr(wx.Dialog, "ShowModal", show)
+    monkeypatch.setattr(wx.Dialog, "EndModal", lambda _dialog, _code: None)
+    sound_dialogs.show_speech_dialog(None, Speech(), lambda _text: None)
+
+    assert applied == [(True, 9), (False, 1)]

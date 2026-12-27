@@ -1,3 +1,19 @@
+# BlindPilot 0.81.6
+
+**FreeBuff answers no longer stop in the middle of a sentence.** Sometimes the end of an answer was missing, although FreeBuff had written it. BlindPilot now gets the whole answer. Old conversations that were cut are complete when you open them again from Recent Conversations, if FreeBuff's log still has the text.
+
+**Text in angle brackets is read.** Words like `<url>` or `<name>` in an answer were left out. Now you hear them.
+
+**Chat.** The model you picked stays picked after you close Accounts. After you edit a profile, that profile stays selected.
+
+**Also fixed:**
+
+- When a Muse or muse.ai update fails, BlindPilot says so. Before, it said everything was up to date.
+- Recent Conversations finds Codex and Claude Code conversations when you have moved their folders with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
+- Hermes in WSL is found even when WSL is slow to start.
+- In System Speech, Test voice and then Close no longer keeps settings you did not save.
+- BlindPilot remote keeps listening after an error in one request.
+
 # BlindPilot 0.81.5
 
 **An answer given without web search now says so in History.** When a model will not take web search tools, BlindPilot answers from the model alone and tells you at the time. That notice used to vanish once it had been spoken; now the reply carries an "Answered without web search" line in History, so when you read the answer back later you can still tell nothing was looked up. This came from a request in the Serrebi projects group.

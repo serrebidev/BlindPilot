@@ -5612,6 +5612,33 @@ def _freebuff_log_messages(tail: str) -> list[str]:
     return messages
 
 
+def _freebuff_whole_answer(log: str, saved: str) -> str:
+    """The saved answer, with its last message completed from the turn's log.
+
+    FreeBuff's last save of a turn can fail, which leaves the chat holding the
+    answer as it stood partway through a sentence. Its log has the last message
+    whole, written when the agent ended.
+    """
+    last = ""
+    for line in log.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not str(entry.get("msg")).startswith("End agent "):
+            continue
+        data = entry.get("data")
+        # Agents the main one started log their endings here too.
+        if isinstance(data, dict) and data.get("agentId") == "main-agent":
+            last = str(data.get("fullResponse") or "").strip()
+    if not last or last in saved:
+        return saved
+    for start in (0, *(match.end() for match in re.finditer(r"\n\n", saved))):
+        if last.startswith(saved[start:]):
+            return saved[:start] + last
+    return f"{saved}\n\n{last}"
+
+
 def _freebuff_log_pending_drop(tail: str) -> bool:
     """Whether a log's last word on the session is a drop nobody answered.
 

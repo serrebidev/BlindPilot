@@ -165,11 +165,18 @@ class BrynifyHost:
             return
         still: list[_HeldWatch] = []
         for held in self._held:
-            view, error = self._backend.view(held.conversation)
-            if error is not None or view is None:
-                self._reply_error(held.request_id, error or "That conversation is not open here.")
+            try:
+                view, error = self._backend.view(held.conversation)
+                if error is not None or view is None:
+                    self._reply_error(
+                        held.request_id, error or "That conversation is not open here."
+                    )
+                    continue
+                reply = self._watch_reply(held.conversation, view.as_of(), held.frm)
+            except Exception as exc:
+                # As in _dispatch: one bad watch must not end the listening thread.
+                self._reply_error(held.request_id, f"This BlindPilot could not do that: {exc}")
                 continue
-            reply = self._watch_reply(held.conversation, view.as_of(), held.frm)
             if self._is_quiet(reply, held.frm) and time.monotonic() < held.deadline:
                 still.append(held)
                 continue

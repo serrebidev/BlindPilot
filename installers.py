@@ -60,6 +60,7 @@ from claude_session import _find_claude, _native_bin_dir
 from muse_backend import (
     muse_cli_path,
     muse_installed,
+    muse_version,
     reset_discovery as reset_muse_discovery,
 )
 from app_updater import version_tuple
@@ -617,6 +618,10 @@ def install_museai(log: Callable[[str], None], upgrade: bool = False) -> Optiona
     if binary is None:
         log(f"muse-cli was not found afterwards (exit code {rc}).")
         return None
+    if upgrade and rc != 0:
+        # The old copy is still there, so finding it proves nothing.
+        log(f"{label} update failed (exit code {rc}). The version you had is still installed.")
+        return None
     log(f"muse-cli is ready at {binary}. Sign in with muse-cli auth export.")
     _ensure_museai_cookie_reader(log)
     return binary
@@ -923,19 +928,23 @@ def _update_hermes(binary: str, log: Callable[[str], None]) -> bool:
 
 
 def _update_muse(binary: str, log: Callable[[str], None]) -> bool:
-    # Same shape as Hermes: the official script installer upgrades in place,
-    # and success is a working launcher afterwards.
+    # Same shape as Hermes: the official script installer upgrades in place, and
+    # a bad exit code is forgiven only when the version moved anyway.
     label = backend_label(BACKEND_MUSE)
     muse_argv = _muse_install_argv()
     if muse_argv is None:
         log(_muse_missing_prereq_message())
         return False
+    before = muse_version()
     log(f"Running the official {label} installer to update...")
     rc = portable_node._run_logged_process(muse_argv, log)
     if rc is None:
         return False
     if not muse_installed():
         log(f"{label} update finished, but `muse` was not found afterwards.")
+        return False
+    if rc != 0 and version_tuple(muse_version()) <= version_tuple(before):
+        log(f"{label} update failed (exit code {rc}). The version you had is still installed.")
         return False
     log(f"{label} is up to date.")
     return True

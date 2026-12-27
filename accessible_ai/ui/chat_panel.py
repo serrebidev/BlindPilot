@@ -1083,9 +1083,9 @@ class ChatPanel(wx.Panel):
         return self.profiles[profile_index]
 
     def reload_accounts(self) -> None:
-        previous_id = (
-            self.selected_account().id if self.accounts and self.selected_account() else None
-        )
+        previous = self.selected_account()
+        previous_id = previous.id if previous else None
+        chosen_model = self.model_combo.GetStringSelection()
         self.accounts = self.db.list_accounts()
         self.account_choice.Set([account.name for account in self.accounts])
         selection = wx.NOT_FOUND
@@ -1101,7 +1101,18 @@ class ChatPanel(wx.Panel):
             selection = self._default_index(self.accounts, 0)
         if selection != wx.NOT_FOUND:
             self.account_choice.SetSelection(selection)
-            self.load_cached_models()
+            account = self.accounts[selection]
+            # The model picked here outlives a look at the Accounts window. Only
+            # a new default, set there with no conversation open, replaces it.
+            keep = (
+                previous is not None
+                and account.id == previous_id
+                and (
+                    self.current_conversation_id is not None
+                    or account.default_model == previous.default_model
+                )
+            )
+            self.load_cached_models(chosen_model if keep else "")
         else:
             self.model_combo.Set([])
 

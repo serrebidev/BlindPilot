@@ -56,6 +56,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Sequence
@@ -71,6 +72,8 @@ from agent_backends import (
     BACKEND_MUSE,
     BACKEND_MUSEAI,
     BACKEND_OPENCODE,
+    _freebuff_log_tail,
+    _freebuff_whole_answer,
     normalize_backend,
 )
 from markdown_rows import strip_noise
@@ -502,7 +505,7 @@ def claude_project_slug(cwd: str) -> str:
 
 
 def _claude_project_dirs(cwd: Optional[str]) -> List[Path]:
-    root = _home() / ".claude" / "projects"
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or _home() / ".claude") / "projects"
     if cwd:
         exact = root / claude_project_slug(cwd)
         return [exact] if exact.is_dir() else []
@@ -603,10 +606,14 @@ _CLAUDE = _JsonlFormat(
 # ----- Codex -----
 
 
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or _home() / ".codex")
+
+
 def _codex_paths(_cwd: Optional[str]) -> List[Path]:
     # A folder per year, per month and per day, so the search goes all the
     # way down rather than one level.
-    return _globbed(_home() / ".codex" / "sessions", "**/*.jsonl")
+    return _globbed(_codex_home() / "sessions", "**/*.jsonl")
 
 
 def _codex_session(_path: Path, record: dict) -> Optional[tuple[str, str]]:
@@ -1133,7 +1140,7 @@ _CODEX_HISTORY_DB = "thread_history_1.sqlite"
 
 
 def _codex_db_entries(cwd: Optional[str]) -> List[HistoryEntry]:
-    path = _home() / ".codex" / _CODEX_STATE_DB
+    path = _codex_home() / _CODEX_STATE_DB
     connection = _hermes_connect(path) if path.is_file() else None
     if connection is None:
         return []
@@ -1167,7 +1174,7 @@ def _codex_db_entries(cwd: Optional[str]) -> List[HistoryEntry]:
 
 
 def _codex_db_turns(entry: HistoryEntry) -> List[HistoryTurn]:
-    path = _home() / ".codex" / _CODEX_HISTORY_DB
+    path = _codex_home() / _CODEX_HISTORY_DB
     connection = _hermes_connect(path) if path.is_file() else None
     if connection is None:
         return []
@@ -1501,10 +1508,38 @@ def _freebuff_any_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     return _freebuff_turns(entry)
 
 
+def _freebuff_message_time(message: dict) -> float:
+    """When a message was started, from the milliseconds in its id, or 0."""
+    match = re.match(r"[a-z]+-(\d{13})\b", str(message.get("id") or ""))
+    return int(match.group(1)) / 1000 if match else 0.0
+
+
+def _freebuff_turn_log(log: str, start: float, end: float) -> str:
+    """The log lines of one finished turn, or "" while it has not finished."""
+    lines = []
+    finished = False
+    for line in log.splitlines():
+        # The two kinds of line that matter, before paying to parse any.
+        if '"End agent ' not in line and "Main prompt finished" not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            stamp = str(entry["timestamp"]).replace("Z", "+00:00")
+            when = datetime.fromisoformat(stamp).timestamp()
+        except (ValueError, TypeError, KeyError):
+            continue
+        if start <= when < end:
+            lines.append(line)
+            finished = finished or str(entry.get("msg")).startswith("Main prompt finished")
+    return "\n".join(lines) if finished else ""
+
+
 def _freebuff_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     chat = Path(entry.path)
     turns: List[HistoryTurn] = []
-    for message in _freebuff_messages(chat):
+    log: Optional[str] = None
+    messages = _freebuff_messages(chat)
+    for index, message in enumerate(messages):
         variant = message.get("variant")
         if variant == "user":
             text = str(message.get("content") or "").strip()
@@ -1526,11 +1561,21 @@ def _freebuff_turns(entry: HistoryEntry) -> List[HistoryTurn]:
             content = str(block.get("content") or "").strip()
             if content:
                 answer.append(content)
-        if not answer:
+        said = "\n\n".join(answer)
+        started = _freebuff_message_time(message)
+        if started and not message.get("isComplete"):
+            # FreeBuff's last save of this turn failed or never came, so the
+            # chat stops partway through the answer. Its log has the rest.
+            if log is None:
+                log = _freebuff_log_tail(chat)
+            later = (_freebuff_message_time(m) for m in messages[index + 1 :])
+            end = next((when for when in later if when > started + 1), float("inf"))
+            said = _freebuff_whole_answer(_freebuff_turn_log(log, started, end), said)
+        if not said:
             continue
         if not turns:
             turns.append(HistoryTurn())
-        turns[-1].response = _append(turns[-1].response, "\n\n".join(answer))
+        turns[-1].response = _append(turns[-1].response, said)
     return turns
 
 

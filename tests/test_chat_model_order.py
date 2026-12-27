@@ -107,3 +107,35 @@ def test_a_tab_never_put_on_api_credits_can_open_the_model_list():
     options = app.ModelOptions(models=["opus"], efforts=[])
     tab = type("Tab", (), {})()
     assert app.SessionPanel._offered_models(tab, app.BACKEND_CLAUDE, options).models == ["opus"]
+
+
+def test_looking_at_accounts_keeps_the_model_picked_here(tmp_path):
+    """Closing the Accounts window used to put the account's default model back."""
+    app = _app()
+    db = Database(tmp_path / "chat.sqlite3")
+    account = Account(
+        name="Test", provider="openrouter", base_url="https://example", default_model="one"
+    )
+    db.save_account(account)
+    db.replace_model_cache(int(account.id), ["one", "two", "three"])
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, db, "name_ascending")
+        assert panel.model_combo.GetStringSelection() == "one"
+        panel.model_combo.SetStringSelection("two")
+        panel.reload_accounts()
+        assert panel.model_combo.GetStringSelection() == "two"
+
+        account.default_model = "three"
+        db.save_account(account)
+        panel.reload_accounts()
+        assert panel.model_combo.GetStringSelection() == "three"
+
+        panel.current_conversation_id = 1
+        account.default_model = "one"
+        db.save_account(account)
+        panel.reload_accounts()
+        assert panel.model_combo.GetStringSelection() == "three"
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()

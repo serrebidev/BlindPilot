@@ -34,9 +34,16 @@ from markdown_it import MarkdownIt
 # No other extension is enabled, so the fence handling stays predictable.
 _MD = MarkdownIt("commonmark").enable("table")
 
-# Anything between angle brackets in an html_block token. Only the words of a
-# <details> or <div> block are wanted, never the tags.
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+# Comments, and anything else between angle brackets in raw HTML. Only the words
+# of a <details> or <div> block are wanted, never its tags.
+_HTML_TAG_RE = re.compile(r"(?s)<!--.*?-->|</?([A-Za-z][\w-]*)[^>]*>")
+# The tags that only shape text. Any other name is something the answer says,
+# "clone <url>" or "a List<String>", and dropping it loses words.
+_HTML_MARKUP = frozenset(
+    "a abbr b big blockquote br center cite code dd del details div dl dt em font "
+    "h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q s samp small span "
+    "strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var".split()
+)
 
 # Container blocks we recurse INTO when they hold a fenced code block or a
 # list, so that nested code still becomes its own pristine code row and each
@@ -168,6 +175,19 @@ def _tidy_prose(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _html_words(markup: str) -> str:
+    """Raw HTML without its tags and comments; placeholders stay as written."""
+
+    def words(match: re.Match) -> str:
+        name = match.group(1) or ""
+        # A lone capital is a type, as in List<A>, not the tag.
+        if name and (name.lower() not in _HTML_MARKUP or (len(name) == 1 and name.isupper())):
+            return match.group(0)
+        return "\n" if name.lower() == "br" else ""
+
+    return _HTML_TAG_RE.sub(words, markup)
+
+
 def _inline_plain_text(inline_tok) -> str:
     """Plain text of an inline token: words only, no Markdown markup.
 
@@ -182,15 +202,26 @@ def _inline_plain_text(inline_tok) -> str:
             parts.append(child.content)
         elif child.type in ("softbreak", "hardbreak"):
             parts.append(" ")
+        elif child.type == "html_inline":
+            parts.append(_html_words(child.content).replace("\n", " "))
         elif child.type == "image":
             if child.content:
                 parts.append(child.content)  # alt text
     return "".join(parts)
 
 
+def _html_block_text(tok) -> str:
+    # Entities are decoded last, so an escaped "&lt;b&gt;" is not taken for a tag.
+    return _tidy_prose(html.unescape(_html_words(tok.content)))
+
+
 def _block_plain_text(inner: list) -> str:
     """Readable plain text for a block, joining its inline runs by line."""
-    runs = [_inline_plain_text(t) for t in inner if t.type == "inline"]
+    runs = [
+        _html_block_text(t) if t.type == "html_block" else _inline_plain_text(t)
+        for t in inner
+        if t.type in ("inline", "html_block")
+    ]
     return "\n".join(run for run in runs if run)
 
 
@@ -324,7 +355,7 @@ def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
         if tok.type == "html_block":
             # Self-closing, so the nesting walk below never saw it and the
             # words inside a <details> or <div> block were lost.
-            text = _tidy_prose(_HTML_TAG_RE.sub("", tok.content))
+            text = _html_block_text(tok)
             if text:
                 rows.append(_prose_row(text, response_number))
             i += 1

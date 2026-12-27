@@ -312,3 +312,28 @@ def test_signed_out_inbox_stops_listening(rig):
         time.sleep(0.02)
     assert not host.is_alive()
     assert any("expired" in s for s in statuses)
+
+
+def test_a_held_watch_that_fails_does_not_stop_the_listening(rig):
+    """The error ended the thread: nothing reached this computer until a restart."""
+    backend, client, host, _statuses = rig
+    watch = {"conversation": "c1", "from": {}, "wait": 0}
+    client.push({"id": "seed", "action": "blindpilot.watch", "data": watch})
+    _ok, seed, _error = _wait_reply(client, "seed")
+    frm = {"rev": seed["rev"], "messages": 2, "stream": 0}
+    client.push(
+        {"id": "held", "action": "blindpilot.watch", "data": {**watch, "from": frm, "wait": 20}}
+    )
+    time.sleep(0.4)
+    works = backend.view
+
+    def broken(_conversation):
+        raise RuntimeError("the tab closed")
+
+    backend.view = broken
+    ok, _data, error = _wait_reply(client, "held")
+    assert not ok and "the tab closed" in error
+    backend.view = works
+    client.push({"id": "again", "action": "blindpilot.watch", "data": watch})
+    assert _wait_reply(client, "again")[0]
+    assert host.is_alive()

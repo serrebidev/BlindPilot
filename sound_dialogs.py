@@ -338,6 +338,8 @@ def show_speech_dialog(
             self.EndModal(wx.ID_CLOSE)
 
         def _close(self, _event) -> None:
+            # Test voice put the settings on screen to use; they were not saved.
+            speech.apply(self._settings)
             self.EndModal(wx.ID_CLOSE)
 
     with SpeechDialog() as dialog:

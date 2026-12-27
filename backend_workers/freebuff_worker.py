@@ -501,8 +501,13 @@ class FreebuffWorker(_TurnWorker):
                 # looked at many times a second, so it is only read when
                 # FreeBuff has actually written to it.
                 stamp = ab._freebuff_chat_stamp(chat_path)
-                if stamp != chat_stamp:
-                    chat_stamp = stamp
+                chat_saved = stamp[:1] != chat_stamp[:1]
+                log_grew = stamp != chat_stamp
+                chat_stamp = stamp
+                # Only a new save is read. The log's last lines come just before
+                # FreeBuff replaces the chat file, and on Windows that fails while
+                # the file is open here, losing the end of the answer.
+                if chat_saved:
                     answer_id, _thinking, answer, agents = ab._freebuff_chat_snapshot(chat_path)
                     if answer_id and answer_id == baseline_answer_id:
                         # Still the answer this turn was resumed from; nothing
@@ -543,11 +548,12 @@ class FreebuffWorker(_TurnWorker):
                                 ab.subagent_status(status) or ab.SUBAGENT_RUNNING,
                                 "",
                             )
-                    run_status = ab._freebuff_run_status(chat_path, log_offset)
                     error_id, error = ab._freebuff_turn_error(chat_path)
                     if error and error_id != baseline_error_id:
                         service_error = error
                         break
+                if log_grew:
+                    run_status = ab._freebuff_run_status(chat_path, log_offset)
                 if run_status == "cancelled":
                     self._fail("FreeBuff reported that the response was interrupted")
                     return
@@ -647,6 +653,9 @@ class FreebuffWorker(_TurnWorker):
         if ran_locally:
             # Its lines are its own, not an answer the terminal wrapped.
             structured_answer = self._command_output(last_visible, lines_before)
+        elif chat_path is not None and run_status == "complete":
+            log = ab._freebuff_log_tail(chat_path, log_offset)
+            structured_answer = ab._freebuff_whole_answer(log, structured_answer)
         response = structured_answer or ab._unwrap_screen_text(screen_response)
         if response:
             # An answer taller than the terminal scrolls its own beginning off

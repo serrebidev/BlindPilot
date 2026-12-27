@@ -2414,3 +2414,21 @@ def test_hermes_command_list_keeps_only_commands():
     )
     assert rows == [("/model", "Switch model")]
     assert hermes_backend._slash_rows(None) == []
+
+
+def test_a_slow_wsl_start_is_not_remembered_as_no_hermes(monkeypatch):
+    """WSL starting cold can time out; the next look has to ask again."""
+    _reset_wsl_cache(monkeypatch)
+    monkeypatch.setattr(hermes_backend, "wsl_exe", lambda: "wsl.exe")
+    answers = [subprocess.TimeoutExpired("wsl.exe", 20), _completed("/home/u/.local/bin/hermes\n")]
+
+    def run(*_args, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(hermes_backend.subprocess, "run", run)
+    assert hermes_backend.wsl_hermes_path() is None
+    assert hermes_backend.wsl_hermes_path() == "/home/u/.local/bin/hermes"
+    assert hermes_backend.wsl_hermes_path() == "/home/u/.local/bin/hermes"

@@ -375,3 +375,32 @@ def test_a_message_inserted_ahead_of_a_response_also_clears_the_empty_row(tmp_pa
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_an_edited_profile_stays_selected(tmp_path, monkeypatch):
+    """The list went back to its first row, so the next Delete hit another profile."""
+    import accessible_ai.ui.profiles as profiles
+
+    app = _app()
+    db = _seeded(tmp_path)
+    dialog = ProfilesDialog(None, db)
+    try:
+        last = dialog.profiles[-1]
+        assert len(dialog.profiles) > 1
+
+        class Editor:
+            def __init__(self, _parent, _db, profile):
+                self.profile = profile
+
+            def ShowModal(self):
+                return wx.ID_OK
+
+            def Destroy(self):
+                pass
+
+        monkeypatch.setattr(profiles, "ProfileEditorDialog", Editor)
+        dialog._edit_dialog(last)
+        assert dialog.selected().id == last.id
+    finally:
+        dialog.Destroy()
+        app.ProcessPendingEvents()

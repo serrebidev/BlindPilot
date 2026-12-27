@@ -17,6 +17,7 @@ Three fresh-computer failures, one per layer:
 
 from __future__ import annotations
 
+import os
 import sys
 
 import blindpilot_app as app
@@ -217,3 +218,43 @@ def test_install_museai_sets_up_the_cookie_reader(monkeypatch):
     log: list[str] = []
     assert installers.install_museai(log.append) == "/home/u/.local/bin/muse-cli"
     assert ensured == [True]
+
+
+def test_a_failed_museai_update_is_not_called_a_success(monkeypatch):
+    """The copy already installed is found either way, so only the exit code tells."""
+    monkeypatch.setattr(museai_backend, "museai_install_argv", lambda upgrade=False: ["uv"])
+    monkeypatch.setattr(portable_node, "_run_logged_process", lambda *_a, **_k: 1)
+    monkeypatch.setattr(installers, "find_backend_cli", lambda _backend: "/bin/muse-cli")
+    monkeypatch.setattr(installers, "_ensure_museai_cookie_reader", lambda _log: None)
+
+    log: list[str] = []
+    assert installers.install_museai(log.append, upgrade=True) is None
+    assert any("update failed" in line for line in log)
+    assert installers.install_museai(log.append) == "/bin/muse-cli"
+
+
+def test_a_failed_muse_update_counts_only_when_the_version_moved(monkeypatch, tmp_path):
+    windows = sys.platform == "win32"
+    launcher = tmp_path / ("muse.cmd" if windows else "muse")
+
+    def install(version: str) -> None:
+        head = "@echo off" if windows else "#!/bin/sh"
+        launcher.write_text(f"{head}\necho muse {version}\n", encoding="utf-8")
+        launcher.chmod(0o755)
+
+    monkeypatch.setenv("MUSE_INSTALL_DIR", str(tmp_path))
+    # Short on purpose: a very long PATH can break every .cmd file on Windows.
+    system = os.path.join(os.environ.get("SystemRoot", ""), "System32") if windows else ""
+    monkeypatch.setenv("PATH", os.pathsep.join(filter(None, (str(tmp_path), system))))
+    monkeypatch.setattr(installers, "_muse_install_argv", lambda: ["installer"])
+
+    install("1.2.3")
+    monkeypatch.setattr(portable_node, "_run_logged_process", lambda *_a, **_k: 1)
+    assert installers._update_muse("muse", lambda _line: None) is False
+
+    def moves_and_complains(*_args, **_kwargs) -> int:
+        install("1.2.4")
+        return 1
+
+    monkeypatch.setattr(portable_node, "_run_logged_process", moves_and_complains)
+    assert installers._update_muse("muse", lambda _line: None) is True

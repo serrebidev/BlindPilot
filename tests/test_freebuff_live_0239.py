@@ -79,7 +79,9 @@ def _run(monkeypatch, tmp_path, prompt, after, log=(), messages=None):
             if text != "\r":
                 return
             frames.append("\x1b[2J\x1b[H" + "\r\n".join([*after, *COMPOSER]))
-            (chat / "log.jsonl").write_text("\n".join(json.dumps({"msg": m}) for m in log) + "\n")
+            (chat / "log.jsonl").write_text(
+                "\n".join(json.dumps(m if isinstance(m, dict) else {"msg": m}) for m in log) + "\n"
+            )
             if messages is not None:
                 (chat / "chat-messages.json").write_text(json.dumps(messages))
 
@@ -149,6 +151,55 @@ def test_the_services_own_error_is_what_is_heard(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "hello", [], log=["Main prompt finished"], messages=messages
     )
     assert ends == [("failed", f"FreeBuff: {said}")]
+
+
+def _ended(text, agent="main-agent"):
+    return {"msg": f"End agent {agent} step 1", "data": {"agentId": agent, "fullResponse": text}}
+
+
+@pytest.mark.parametrize("saved", ["Yes.\n\nReleased as `", "", None])
+def test_an_answer_whose_last_save_failed_is_completed_from_the_log(monkeypatch, tmp_path, saved):
+    whole = "Yes.\n\nReleased as `v1`.\n\n- One\n- Two"
+    blocks = [{"type": "text", "content": text} for text in ("I will release it.", saved) if text]
+    messages = [{"id": "a", "variant": "ai", "blocks": blocks}]
+    log = [_ended("I will release it."), _ended(whole), _ended("aside", "helper")]
+    ends, _heard, _typed = _run(
+        monkeypatch,
+        tmp_path,
+        "hello",
+        [],
+        log=[*log, "Main prompt finished"],
+        messages=messages if saved is not None else None,
+    )
+    assert ends == [("complete", whole if saved is None else f"I will release it.\n\n{whole}")]
+
+
+def test_a_growing_log_does_not_open_the_chat_file_again(monkeypatch, tmp_path):
+    """Opened then, it stops FreeBuff replacing it with the finished answer."""
+    messages = [{"id": "a", "variant": "ai", "blocks": [{"type": "text", "content": "Done."}]}]
+    reads = []
+    snapshot = ab._freebuff_chat_snapshot
+    status = ab._freebuff_run_status
+
+    def grow(chat, offset=0):
+        if len(checks) < 3:
+            checks.append(1)
+            with (chat / "log.jsonl").open("a") as handle:
+                handle.write(json.dumps({"msg": "Start agent"}) + "\n")
+            return ""
+        return status(chat, offset)
+
+    checks: list[int] = []
+    monkeypatch.setattr(ab, "_freebuff_run_status", grow)
+    monkeypatch.setattr(
+        ab, "_freebuff_chat_snapshot", lambda chat: reads.append(1) or snapshot(chat)
+    )
+    log = ["Start agent main step 1", "Main prompt finished"]
+    ends, _heard, _typed = _run(monkeypatch, tmp_path, "hello", [], log=log, messages=messages)
+    assert ends == [("complete", "Done.")]
+    assert len(checks) == 3
+    # The empty chat before the message, then the one save.
+    assert len(reads) <= 2
 
 
 # ----- what is read -----

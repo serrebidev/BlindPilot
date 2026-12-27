@@ -57,6 +57,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # installer ran here, 15 tests in this file answered with the machine's own
     # conversations. The override test below sets it back on purpose.
     monkeypatch.delenv("HERMES_HOME", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     return tmp_path
 
 
@@ -366,7 +368,74 @@ def test_freebuff_reasoning_is_not_part_of_the_answer(home: Path) -> None:
     ]
 
 
+def test_a_freebuff_answer_cut_by_a_failed_save_is_completed_from_its_log(home: Path) -> None:
+    def ai(ms: int, text: str, **extra) -> dict:
+        return {
+            "id": f"ai-{ms}-abc",
+            "variant": "ai",
+            "blocks": [{"type": "text", "content": text}],
+            **extra,
+        }
+
+    def ended(stamp: str, text: str, agent: str = "main-agent") -> dict:
+        return {
+            "timestamp": stamp,
+            "msg": f"End agent {agent}",
+            "data": {"agentId": agent, "fullResponse": text},
+        }
+
+    # 1798303716390 is 2026-12-26T16:48:36.390Z; the turns are a minute apart.
+    chat = _write_freebuff(
+        home,
+        "demo",
+        "chat-1",
+        [
+            {"id": "user-1798303716398", "variant": "user", "content": "One"},
+            ai(1798303716390, "Looking.\n\nThe fix is released as `"),
+            {"id": "user-1798303776398", "variant": "user", "content": "Two"},
+            ai(1798303776390, "Whole.", isComplete=True),
+            {"id": "user-1798303836398", "variant": "user", "content": "Three"},
+            ai(1798303836390, "Still wri"),
+        ],
+    )
+    _write_jsonl(
+        chat / "log.jsonl",
+        [
+            ended("2026-12-26T16:48:50.000Z", "The fix is released as `v1.2`."),
+            ended("2026-12-26T16:48:51.000Z", "A subagent's words.", agent="reviewer"),
+            {"timestamp": "2026-12-26T16:48:52.000Z", "msg": "Main prompt finished"},
+            ended("2026-12-26T16:49:50.000Z", "Not this one."),
+            {"timestamp": "2026-12-26T16:49:52.000Z", "msg": "Main prompt finished"},
+            ended("2026-12-26T16:50:50.000Z", "Still writing."),
+        ],
+    )
+
+    turns = load_turns(list_history("freebuff")[0])
+
+    assert [turn.response for turn in turns] == [
+        "Looking.\n\nThe fix is released as `v1.2`.",
+        "Whole.",
+        "Still wri",
+    ]
+
+
 # ----- Across backends -----
+
+
+@pytest.mark.parametrize(
+    "backend, variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")]
+)
+def test_history_follows_a_moved_config_folder(
+    home: Path, monkeypatch: pytest.MonkeyPatch, backend: str, variable: str
+) -> None:
+    if backend == "codex":
+        _write_codex(home, CODEX_CWD, "aaaa-1", [_codex_message("user", "Moved")])
+    else:
+        _write_jsonl(home / ".claude" / "projects" / "demo" / "a.jsonl", [_claude_user("Moved")])
+    (home / f".{backend}").rename(home / "elsewhere")
+    monkeypatch.setenv(variable, str(home / "elsewhere"))
+
+    assert [entry.title for entry in list_history(backend)] == ["Moved"]
 
 
 def test_every_backend_appears_newest_first(home: Path) -> None:

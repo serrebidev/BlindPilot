@@ -22,6 +22,8 @@ import session_history
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(session_history, "_home", lambda: tmp_path)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     return tmp_path
 
 
