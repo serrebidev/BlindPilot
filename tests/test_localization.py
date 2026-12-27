@@ -1,0 +1,32 @@
+import pytest
+
+import localization
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr(localization, "_catalog", {})
+    monkeypatch.setitem(
+        localization.CATALOGS,
+        "xx",
+        {"Ready": "Test ready", "Open {file}": "{file} open", "&File": "Test &file"},
+    )
+
+
+def test_uses_system_language_for_a_regional_locale(catalog):
+    assert localization.configure_language("xx_XX") == "xx"
+    assert localization.tr("Ready") == "Test ready"
+    assert localization.tr("Missing message") == "Missing message"
+
+
+def test_can_override_the_system_language_and_fall_back(catalog):
+    assert localization.configure_language("en_US", " XX-XX ") == "xx"
+    assert localization.configure_language("xx_XX", "en") == "en"
+    assert localization.tr("Ready") == "Ready"
+    assert localization.configure_language("zz_ZZ") == "en"
+
+
+def test_formats_named_fields_and_preserves_menu_shortcuts(catalog):
+    localization.configure_language("xx")
+    assert localization.tr("Open {file}", file="example.txt") == "example.txt open"
+    assert localization.menu_label("&File\tCtrl+F") == "Test &file\tCtrl+F"

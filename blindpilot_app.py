@@ -90,6 +90,7 @@ import diagnostics
 import earcons
 import install_path
 import installers
+from localization import configure_language, menu_label, tr
 import portable_node
 from earcons import (
     CUE_LOOP,
@@ -18384,19 +18385,19 @@ class MainFrame(wx.Frame):
         self._desktop_shortcut_serial = 0
         self._desktop_shortcut_running = False
         menubar = wx.MenuBar()
-        menubar.Append(self._build_file_menu(), "&File")
-        menubar.Append(self._build_conversation_menu(), "&Conversation")
+        menubar.Append(self._build_file_menu(), tr("&File"))
+        menubar.Append(self._build_conversation_menu(), tr("&Conversation"))
 
-        menubar.Append(self._build_model_menu(), "&Model")
+        menubar.Append(self._build_model_menu(), tr("&Model"))
         self._projects_menu = self._build_projects_menu()
-        menubar.Append(self._projects_menu, "&Projects")
+        menubar.Append(self._projects_menu, tr("&Projects"))
         # Not "Tools": every letter of it is a menu's or a chat button's.
-        menubar.Append(self._build_utilities_menu(), "&Utilities")
+        menubar.Append(self._build_utilities_menu(), tr("&Utilities"))
         # BlindPilot remote (Alt+B): the user-facing name of the Brynify
         # service. Not just "Remote": every letter of "Remote" belongs to a
         # menu or a chat button (test_chat_startup_focus pins buttons off
         # menu keys).
-        menubar.Append(self._build_remote_menu(), "&BlindPilot remote")
+        menubar.Append(self._build_remote_menu(), tr("&BlindPilot remote"))
 
         # ----- Options: how much of a run is narrated -----
         options_menu = wx.Menu()
@@ -18512,7 +18513,7 @@ class MainFrame(wx.Frame):
             CUE_PERIODIC: self._cue_periodic_item,
             CUE_OFF: self._cue_off_item,
         }[SETTINGS.progress_cue].Check(True)
-        menubar.Append(options_menu, "&Options")
+        menubar.Append(options_menu, tr("&Options"))
 
         chat_menu = wx.Menu()
         self._chat_accounts_item = chat_menu.Append(
@@ -18626,7 +18627,7 @@ class MainFrame(wx.Frame):
             "&About BlindPilot",
             "BlindPilot version, license, and original application credit",
         )
-        menubar.Append(help_menu, "&Help")
+        menubar.Append(help_menu, tr("&Help"))
 
         self.SetMenuBar(menubar)
         self._refresh_compact_item()
@@ -18815,7 +18816,7 @@ class MainFrame(wx.Frame):
         self._status_label: Optional[wx.StaticText] = (
             _readable_status_bar(self.statusbar) if sys.platform == "darwin" else None
         )
-        self._set_status_text("Ready")
+        self._set_status_text(tr("Ready"))
 
         # Shortcuts. Cmd+L focuses the active tab's prompt, Cmd+Shift+M cycles
         # its permission mode, and Cmd+1..9 jump straight to tab N; none of
@@ -20211,7 +20212,7 @@ class MainFrame(wx.Frame):
         and in the log, which is the whole point of measuring here rather than
         one handler at a time.
         """
-        item = menu.Append(item_id, label, help_text)
+        item = menu.Append(item_id, menu_label(label), tr(help_text))
         handler = _gui_work(label.replace("&", ""), action)
         self.Bind(wx.EVT_MENU, lambda _event: handler(), item)
         return item
@@ -20445,14 +20446,14 @@ class MainFrame(wx.Frame):
         if agent:
             index = shown.index(self._chat_menu)
             bar.Remove(index)
-            bar.Insert(index, self._model_menu, "&Model")
-            bar.Insert(index + 1, self._projects_menu, "&Projects")
+            bar.Insert(index, self._model_menu, tr("&Model"))
+            bar.Insert(index + 1, self._projects_menu, tr("&Projects"))
         else:
             index = shown.index(self._model_menu)
             bar.Remove(shown.index(self._projects_menu))
             bar.Remove(index)
             # Cha&t: the Conversation menu already has Alt+C.
-            bar.Insert(index, self._chat_menu, "Cha&t")
+            bar.Insert(index, self._chat_menu, tr("Cha&t"))
 
     # ----- Brynify remote sessions -----
 
@@ -23839,6 +23840,11 @@ def main() -> int:
         if platform.system() == "Darwin" and not _MAC_ANNOUNCE:
             return 4
         return 0
+    language_info = wx.Locale.GetLanguageInfo(wx.Locale.GetSystemLanguage())
+    configure_language(
+        language_info.CanonicalName if language_info else "",
+        os.environ.get("BLINDPILOT_LANGUAGE", ""),
+    )
     chat_gui_startup_smoke = "--startup-chat-gui-smoke" in sys.argv
     gui_startup_smoke = "--startup-gui-smoke" in sys.argv or chat_gui_startup_smoke
     # Before anything writes there: Node, the command-line tools and agents run from these.
