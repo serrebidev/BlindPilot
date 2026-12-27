@@ -581,3 +581,8 @@ def test_failed_memory_replacement_keeps_original(tmp_path, monkeypatch):
 
     assert memory.read_text(encoding="utf-8") == "original instructions"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["memory.md"]
+
+
+def test_a_memory_keeps_its_accents(tmp_path):
+    path = app.add_memory(tmp_path, "cafe", "Le café", "user", "x")
+    assert 'description: "Le café"' in path.read_text(encoding="utf-8")

@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import threading
 
+import pytest
+
 import agent_backends
 import copilot_backend
 import session_history
@@ -240,3 +242,16 @@ def test_the_worker_thread_starts(monkeypatch):
     worker.start()
     worker.join(timeout=5)
     assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_an_error_copilot_got_over_does_not_fail_the_turn(recovered):
+    worker, said = _worker()
+    worker._handle_frame(_event("session.error", errorType="query", message="Try again"))
+    if recovered:
+        worker._handle_frame(_event("assistant.message", messageId="m1", content="Done."))
+    worker._handle_frame({"type": "result", "exitCode": 0})
+    worker._finish(type("P", (), {"wait": lambda self, timeout: 0})())
+
+    assert bool(said["complete"]) is recovered
+    assert bool(said["failed"]) is not recovered

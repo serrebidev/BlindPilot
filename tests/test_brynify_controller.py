@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from brynify_controller import RemoteConversation, parse_conversations, parse_devices
@@ -136,3 +138,10 @@ def test_a_waiting_prompt_is_quiet_until_another_is_asked():
     assert not BrynifyHost._is_quiet(
         build_watch_reply(next_one, remote.next_from()), remote.next_from()
     )
+
+
+def test_long_reasoning_still_fits_the_servers_limit():
+    view = _view([_msg(1, "user", "hello")], reasoning="r" * 200_000, text="answer", running=True)
+    reply = build_watch_reply(view, WatchFrom(messages=1))
+    assert len(json.dumps(reply)) < 64 * 1024
+    assert reply["text"] == "answer"

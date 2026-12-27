@@ -109,3 +109,12 @@ def test_executor_refuses_when_stopped(monkeypatch):
 def test_tools_have_definitions():
     names = [tool["function"]["name"] for tool in TOOL_DEFINITIONS]
     assert names == ["list_controls", "press_control", "set_control_text", "click"]
+
+
+def test_a_window_that_stopped_responding_is_not_called_gone(monkeypatch):
+    import computer_use
+
+    session = _bind_session(monkeypatch)
+    monkeypatch.setattr(FakeWindow, "is_enabled", lambda self: False)
+    with pytest.raises(computer_use.ComputerUseError, match="not responding"):
+        session.list_controls()

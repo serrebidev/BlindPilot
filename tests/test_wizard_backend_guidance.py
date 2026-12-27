@@ -394,3 +394,54 @@ def test_a_plan_account_that_no_longer_exists_is_not_offered(monkeypatch):
     wizard = _Wizard(BACKEND_CODEX)
 
     assert app.SetupWizard._plan_account_for_codex(wizard) is None
+
+
+def _collect_sign_in(monkeypatch, wizard):
+    calls: list[tuple[bool, str]] = []
+    monkeypatch.setattr(app, "announce", lambda *a, **k: None)
+    monkeypatch.setattr(app, "backend_auth_ok", lambda _backend: True)
+    monkeypatch.setattr(app.threading, "Thread", _InlineThread)
+    monkeypatch.setattr(app.wx, "CallAfter", lambda fn, *a: fn(*a))
+    wizard._on_login_done = lambda ok, failure: calls.append((ok, failure))
+    return calls
+
+
+def test_a_stopped_hidden_sign_in_says_nothing_about_the_next_backend(monkeypatch, wx_app):
+    wizard = _Wizard(BACKEND_COMMANDCODE)
+    wizard._backend_path = "C:/npm/command-code.cmd"
+    calls = _collect_sign_in(monkeypatch, wizard)
+
+    class _Terminal:
+        def isalive(self):
+            # The user goes Back and picks another backend while this one waits.
+            wizard._stop_hidden_login()
+            wizard.backend = BACKEND_CODEX
+            return False
+
+    monkeypatch.setattr(app, "spawn_hidden_terminal", lambda _args, _cwd: _Terminal())
+    monkeypatch.setattr(app, "end_hidden_terminal", lambda _terminal: None)
+
+    app.SetupWizard._do_login(wizard)
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_stopped_sign_in_says_nothing_about_the_next_backend(monkeypatch, wx_app, stopped):
+    wizard = _Wizard(BACKEND_CODEX)
+    wizard._backend_path = "codex"
+    calls = _collect_sign_in(monkeypatch, wizard)
+
+    class _Login:
+        failure = ""
+
+        def run(self, *_args, **_kwargs):
+            if stopped:
+                wizard._login = None
+            return 0
+
+    wizard._login = _Login()
+
+    app.SetupWizard._run_login(wizard)
+
+    assert calls == ([] if stopped else [(True, "")])

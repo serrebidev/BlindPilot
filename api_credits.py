@@ -255,9 +255,16 @@ def _limit(provider: str, name: str, default: float) -> float:
     with _lock:
         value = _section(_read(), provider).get(name)
     try:
-        return max(0.0, float(value)) if value is not None else default
+        return _amount(float(value)) if value is not None else default
     except (TypeError, ValueError):
         return default
+
+
+def _amount(value: float) -> float:
+    """A sum of money. "nan" and "inf" are floats too, and as a limit stop nothing."""
+    if not (math.isfinite(value) and value >= 0):
+        raise ValueError("not an amount")
+    return float(value)
 
 
 def _store(provider: str, name: str, value: float) -> None:
@@ -272,7 +279,7 @@ def overall_limit(provider: str = "claude") -> float:
 
 
 def set_overall_limit(limit: float, provider: str = "claude") -> None:
-    _store(provider, "overall_limit", max(0.0, float(limit)))
+    _store(provider, "overall_limit", _amount(limit))
 
 
 def message_limit(provider: str = "claude") -> float:
@@ -280,7 +287,7 @@ def message_limit(provider: str = "claude") -> float:
 
 
 def set_message_limit(limit: float, provider: str = "claude") -> None:
-    _store(provider, "message_limit", max(0.0, float(limit)))
+    _store(provider, "message_limit", _amount(limit))
 
 
 def reset_total(provider: str = "claude") -> None:
@@ -293,8 +300,8 @@ def limit_reached(provider: str = "claude") -> bool:
 
 def set_balance(amount: float | None, provider: str = "claude") -> None:
     """The credit there is now, which every cost counted from here comes off."""
-    if amount is not None and not (math.isfinite(amount) and amount >= 0):
-        raise ValueError("not an amount")
+    if amount is not None:
+        _amount(amount)
     with _lock:
         data = _read(writing=True)
         section = _section(data, provider)
@@ -459,7 +466,8 @@ def subscription_charged_elsewhere(env: Mapping[str, str] | None = None, cwd: st
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         if source.get(name):
             return f"the {name} environment variable"
-    files = [Path.home() / ".claude" / "settings.json"]
+    config = source.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    files = [Path(config) / "settings.json"]
     if cwd:
         files += [
             Path(cwd) / ".claude" / "settings.json",

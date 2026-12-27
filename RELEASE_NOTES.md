@@ -1,3 +1,16 @@
+# BlindPilot 0.81.8
+
+This release fixes problems found by reading the rest of BlindPilot's code.
+
+- **Setup wizard:** if you stop a sign-in and choose another agent, the old sign-in no longer reports its result on the new one.
+- **GitHub Copilot:** a turn is no longer reported as failed after an error that Copilot recovered from.
+- **Claude Code:** some errors that had nothing to do with signing in told you to sign in. They now say what went wrong.
+- **Computer use:** when a window is not responding, BlindPilot says so. Before, it said the window had disappeared.
+- **API credits:** limits only accept real amounts. The warning about a key that would bill a subscription tab also works when you have moved Claude Code's folder.
+- **BlindPilot remote:** very long reasoning no longer makes a reply too big to send.
+- **Permission requests and memories:** accented letters are shown as letters, not codes.
+- **Hermes install on Windows:** folders that are links to another place are recognised.
+
 # BlindPilot 0.81.7
 
 **FreeBuff works in your home folder.** If a tab was in your home folder, FreeBuff never answered. After two minutes you heard "FreeBuff stopped short of a prompt and printed nothing for 120 seconds". FreeBuff was asking which project folder to use, on a screen BlindPilot did not recognise. BlindPilot now opens the tab's folder for you.

@@ -439,12 +439,14 @@ def build_watch_reply(
                 reply["runningTool"] = view.running_tool
             elif room("text", text):
                 reply["text"] = text
+                spend("text", text)
+                if not room("reasoning", reasoning):
+                    reasoning, _ = _cut(reasoning, REASONING_CAP)
                 reply["reasoning"] = reasoning
                 reply["streamName"] = view.stream_name
                 reply["running"] = view.running
                 reply["status"] = view.status
                 reply["runningTool"] = view.running_tool
-                spend("text", text)
                 spend("reasoning", reasoning)
             else:
                 # ``frm.stream`` counts UTF-8 bytes, so the tail is cut in

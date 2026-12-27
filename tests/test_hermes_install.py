@@ -13,7 +13,10 @@ installer's exit code, but by whether `hermes` can be found afterwards.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+import pytest
 
 import blindpilot_app as app
 import installers
@@ -455,3 +458,13 @@ def test_update_backend_still_fails_a_hermes_update_that_left_the_old_version():
         assert installers.update_backend(BACKEND_HERMES, log.append) is False
 
     assert any("may not have completed" in line for line in log)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Junctions are a Windows thing")
+def test_a_real_junction_is_seen_as_a_reparse_point(tmp_path):
+    import _winapi
+
+    (tmp_path / "real").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "link"))
+    assert installers._windows_file_attributes(tmp_path / "link") & 0x400
+    assert not installers._windows_file_attributes(tmp_path / "real") & 0x400

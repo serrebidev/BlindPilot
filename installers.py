@@ -169,7 +169,8 @@ def _uv_local_python_dir() -> Path:
 def _windows_file_attributes(directory: Path) -> Optional[int]:
     """The Windows ``st_file_attributes`` of a folder, or None when it cannot be asked."""
     try:
-        return getattr(os.stat(directory), "st_file_attributes", 0)
+        # Not stat: it follows a junction and reports the folder behind it.
+        return getattr(os.lstat(directory), "st_file_attributes", 0)
     except OSError:
         return None
 

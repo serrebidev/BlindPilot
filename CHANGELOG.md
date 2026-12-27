@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.8 - 2026-12-26
+
+The rest of the code was read for bugs. In the setup wizard, a sign-in you stopped still reported its result on whichever agent was selected next. A Copilot turn was reported as failed after an error Copilot had recovered from. Claude Code errors whose request ID contained 401 were taken for a sign-in problem. Computer use said a window had disappeared when it was not responding.
+
+API credits limits accepted amounts that could never be reached, and the check for a key that bills a subscription tab ignored `CLAUDE_CONFIG_DIR`. Long reasoning could make a BlindPilot remote reply too big for the server. Folders that are Windows junctions were not recognised when installing Hermes. Permission requests and saved memories showed accented letters as codes.
+
 ## v0.81.7 - 2026-12-26
 
 FreeBuff never answered in a tab whose folder is the home folder, or one above it. There FreeBuff first asks for a project folder, on a screen whose Open button takes only a mouse click. BlindPilot did not know that screen, waited two minutes and gave up. It now clicks Open for the folder the tab already has, and if FreeBuff still will not open it, says so within ten seconds.

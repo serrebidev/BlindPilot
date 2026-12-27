@@ -278,3 +278,24 @@ def test_a_starting_balance_comes_down_and_outlives_a_reset():
         api_credits.set_balance(float("nan"))
     api_credits.set_balance(None)
     assert api_credits.balance_line() == ""
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), -1])
+def test_an_amount_that_could_never_stop_sending_is_refused(amount):
+    for save in (
+        api_credits.set_overall_limit,
+        api_credits.set_message_limit,
+        api_credits.set_balance,
+    ):
+        with pytest.raises(ValueError):
+            save(amount)
+    assert api_credits.message_limit() == api_credits.DEFAULT_MESSAGE_LIMIT
+
+
+def test_a_moved_claude_folder_is_checked_for_a_billing_key(tmp_path):
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"apiKeyHelper": "get-key.sh"}), encoding="utf-8"
+    )
+    assert "apiKeyHelper" in api_credits.subscription_charged_elsewhere(
+        {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    )

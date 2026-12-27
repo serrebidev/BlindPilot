@@ -723,3 +723,10 @@ def test_credit_error_after_partial_work_reaches_recovery():
     assert finished and not raised and not failures
     assert completed == ["the answer"]
     assert workers[0].partial_error == note
+
+
+def test_only_a_real_401_reads_as_signed_out():
+    from claude_worker import _looks_like_auth_error
+
+    assert _looks_like_auth_error("API Error: 401 {...}")
+    assert not _looks_like_auth_error("API Error: 500, request req_0114012Xy")

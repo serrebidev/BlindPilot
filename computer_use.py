@@ -126,10 +126,11 @@ class ComputerUseSession:
             if _is_blindpilot(window):
                 raise ComputerUseError("BlindPilot itself cannot be operated.") from None
             try:
-                if not window.is_enabled():
-                    raise ComputerUseError("The target window is not responding.") from None
+                enabled = window.is_enabled()
             except Exception:
                 raise ComputerUseError("The target window disappeared.") from None
+            if not enabled:
+                raise ComputerUseError("The target window is not responding.")
             return window
 
     def list_controls(self) -> list[ControlRef]:

@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.7"
+APP_VERSION = "0.81.8"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2320,7 +2320,7 @@ def add_memory(folder: Path, name: str, description: str, kind: str, body: str) 
     description = " ".join(description.split())
     folder.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"---\nname: {slug}\ndescription: {json.dumps(description)}\n"
+        f"---\nname: {slug}\ndescription: {json.dumps(description, ensure_ascii=False)}\n"
         f"metadata:\n  type: {kind}\n---\n\n{body.strip()}\n",
         encoding="utf-8",
     )
@@ -5367,7 +5367,7 @@ def _permission_text(tool: str, payload: dict) -> str:
     for key, value in payload.items():
         if key == "_reason":
             continue
-        shown = value if isinstance(value, str) else json.dumps(value, indent=2)
+        shown = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
         lines.append(f"{key}:\n{shown}" if "\n" in shown else f"{key}: {shown}")
     return "\n".join(lines)
 
@@ -17106,6 +17106,8 @@ class SetupWizard(wx.Dialog):
         # looks identical to one for going wrong. Asking the CLI whether it is
         # signed in settles it either way.
         ok = rc == 0 or backend_auth_ok(self.backend)
+        if self._login is not login:
+            return  # Stopped: the wizard may be on another backend by now.
         wx.CallAfter(self._on_login_done, ok, login.failure)
 
     def _run_hidden_login(self, binary: str) -> None:
@@ -17133,7 +17135,11 @@ class SetupWizard(wx.Dialog):
         deadline = time.monotonic() + _HIDDEN_LOGIN_TIMEOUT
         while _terminal_running(terminal) and time.monotonic() < deadline:
             time.sleep(0.25)
-        if _terminal_running(terminal):
+        still_open = _terminal_running(terminal)
+        ok = not still_open and backend_auth_ok(self.backend)
+        if self._hidden_login is not terminal:
+            return  # Stopped: the wizard may be on another backend by now.
+        if still_open:
             # Still open on the browser. It is left running rather than killed:
             # a sign-in that finishes late still finishes, and the window has
             # already said the wizard stopped waiting. Leaving the wizard, or
@@ -17142,7 +17148,6 @@ class SetupWizard(wx.Dialog):
             return
         self._hidden_login = None
         end_hidden_terminal(terminal)
-        ok = backend_auth_ok(self.backend)
         wx.CallAfter(self._on_login_done, ok, "")
 
     def _launch_login_terminal(self, args: List[str]) -> None:

@@ -21,6 +21,7 @@ from __future__ import annotations
 import functools
 import logging
 import queue
+import re
 import threading
 import time
 from pathlib import Path
@@ -142,7 +143,6 @@ AUTH_ERROR_MARKERS = (
     "run `claude /login`",
     "invalid api key",
     "unauthorized",
-    "401",
     "no credentials",
     "missing credentials",
     "authentication required",
@@ -181,7 +181,9 @@ def _looks_like_auth_error(text: str) -> bool:
     if not text:
         return False
     lowered = text.lower()
-    return any(marker in lowered for marker in AUTH_ERROR_MARKERS)
+    return any(marker in lowered for marker in AUTH_ERROR_MARKERS) or bool(
+        re.search(r"\b401\b", text)  # Alone: request IDs hold these digits too.
+    )
 
 
 # The tool Claude Code stops a turn to ask a multiple-choice question with.

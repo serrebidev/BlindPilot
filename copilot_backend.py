@@ -474,6 +474,8 @@ class CopilotWorker(_TurnWorker):
     def _add_text(self, message_id: str, text: str) -> None:
         if not text:
             return
+        # Still answering after an error means Copilot got over it.
+        self._errors.clear()
         if message_id != self._message_id:
             # A new message after a tool step starts a paragraph of its own.
             self._message_id = message_id
