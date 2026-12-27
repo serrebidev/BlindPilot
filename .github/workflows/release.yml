@@ -1,256 +1,31 @@
 name: Build and release BlindPilot
-
-# Manual only: the Forgejo-to-GitHub sync disables GitHub workflows with
-# automatic triggers.
-# Push the tag, then run:
-#   gh workflow run release.yml --repo serrebidev/BlindPilot --ref vX.Y.Z
 on:
   workflow_dispatch:
-
-# Applies to every job below. The build installs requirements-build.txt and
-# runs PyInstaller - a great deal of third-party code on a runner - and it
-# has no reason to be able to write to the repository. The one job that
-# does is given it on its own.
 permissions:
   contents: read
-
 jobs:
-  build:
-    name: Build ${{ matrix.label }}
+  diagnose:
+    runs-on: windows-latest
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: Windows x64
-            runner: windows-2025
-            asset: BlindPilot-Windows-x64.zip
-            kind: windows
-          - label: macOS Apple Silicon
-            runner: xcode-27
-            asset: BlindPilot-macOS-arm64.zip
-            kind: macos
-          - label: Linux x64
-            runner: ubuntu-24.04
-            asset: BlindPilot-Linux-x64.tar.gz
-            kind: linux
-    # GitHub runners build every release; the job below publishes it on Forgejo.
-    if: github.server_url == 'https://github.com'
-    runs-on: ${{ matrix.runner }}
-    # PyInstaller and Inno Setup make this the slow one; a green build is
-    # about fifteen minutes. The default is six hours, which is what a
-    # deadlocked test or a subprocess that never exits would cost.
-    timeout-minutes: 60
-
+        part: [one, a, b, c]
+    env:
+      PYTHONUNBUFFERED: "1"
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Check the tag matches APP_VERSION
-        # v0.64.0 shipped calling itself 0.63.0, so every copy that installed
-        # it went on offering itself the same update.
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          version="$(sed -n 's/^APP_VERSION = "\([^"]*\)"$/\1/p' blindpilot_app.py)"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME, but APP_VERSION is $version"
-            exit 1
-          fi
-
-      - name: Set up Python
-        # Linux uses Ubuntu's own Python 3.12 (as in ci.yml).
-        if: runner.os != 'Linux'
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.12"
           cache: pip
-
-      - name: Install wxPython's runtime and a virtual display
-        if: runner.os == 'Linux'
-        shell: bash
+      - shell: bash
+        run: python -m pip install --only-binary=wxPython -r requirements-build.txt
+      - shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-wxgtk4.0 xvfb libsdl2-2.0-0
-          python3 -m venv --system-site-packages .venv
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        shell: bash
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install --only-binary=wxPython -r requirements-build.txt
-
-      - name: Run regression tests
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a python -m pytest -q -W error
+          H="-W error -o faulthandler_timeout=45 -o faulthandler_exit_on_timeout=true"
+          if [ "${{ matrix.part }}" = one ]; then
+            for i in 1 2 3 4 5 6 7 8 9 10; do python -m pytest -v $H tests/test_cross_session_dialogs.py || echo "RUN $i FAILED"; done
           else
-            python -m pytest -q -W error
+            python -m pytest -v $H
           fi
-
-      - name: Run static checks
-        # bash on every runner: pwsh, the Windows default, reports only the
-        # last command's exit code, so a ruff check failure would pass.
-        shell: bash
-        run: |
-          python -m ruff check .
-          python -m ruff format --check .
-
-      - name: Generate application icons
-        # The icon is rendered by a pure-stdlib tool into packaging/, over the
-        # committed copies, so what ships always matches the tool even when
-        # the copies are stale. BlindPilot.spec and the Inno installer consume
-        # it from there.
-        run: python tools/make_icon.py
-
-      - name: Record build metadata
-        # After the tests and static checks, so the generated module is
-        # never linted or tested as source, and before PyInstaller, which
-        # collects it into every platform's package through blindpilot_app.
-        # The commit is the checked-out HEAD: for a release that is the tag.
-        shell: bash
-        run: python tools/write_build_info.py
-
-      - name: Build 32-bit SAPI helper
-        if: matrix.kind == 'windows'
-        shell: pwsh
-        run: ./tools/sapi32/build.ps1
-
-      - name: Build Prism speech library
-        if: matrix.kind == 'windows'
-        shell: pwsh
-        run: ./tools/prism/build-win.ps1
-
-      - name: Build Prism speech library (macOS)
-        if: matrix.kind == 'macos'
-        run: ./tools/prism/build-unix.sh
-
-      - name: Build Prism speech library (Linux)
-        if: matrix.kind == 'linux'
-        run: ./tools/prism/build-unix.sh
-
-      - name: Build Windows application
-        if: matrix.kind == 'windows'
-        shell: pwsh
-        run: |
-          # What gets collected (websocket's runtime submodules,
-          # accessible_output2's output drivers) and the data files (the window
-          # icon and the EarCons sounds) live in BlindPilot.spec, alongside the
-          # version and bundle metadata the macOS build uses. One spec, both
-          # platforms.
-          python -m PyInstaller --noconfirm --clean BlindPilot.spec
-          $startupSmoke = Start-Process -FilePath .\dist\BlindPilot\BlindPilot.exe -ArgumentList "--startup-smoke" -PassThru -Wait
-          if ($startupSmoke.ExitCode -ne 0) { throw "Packaged startup smoke test failed: $($startupSmoke.ExitCode)" }
-          $guiSmoke = Start-Process -FilePath .\dist\BlindPilot\BlindPilot.exe -ArgumentList "--startup-gui-smoke" -PassThru -Wait
-          if ($guiSmoke.ExitCode -ne 0) { throw "Packaged GUI startup smoke test failed: $($guiSmoke.ExitCode)" }
-          $chatGuiSmoke = Start-Process -FilePath .\dist\BlindPilot\BlindPilot.exe -ArgumentList "--startup-chat-gui-smoke" -PassThru -Wait
-          if ($chatGuiSmoke.ExitCode -ne 0) { throw "Packaged Chat GUI startup smoke test failed: $($chatGuiSmoke.ExitCode)" }
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Compress-Archive -Path dist\BlindPilot -DestinationPath "artifacts\${{ matrix.asset }}" -CompressionLevel Optimal
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "artifacts\${{ matrix.asset }}").Hash.ToLowerInvariant()
-          Set-Content -Encoding ascii -NoNewline -LiteralPath "artifacts\${{ matrix.asset }}.sha256" -Value "$hash  ${{ matrix.asset }}"
-          choco install innosetup --no-progress -y
-          $appVersion = (Select-String -LiteralPath blindpilot_app.py -Pattern '^APP_VERSION = "([^"]+)"$').Matches[0].Groups[1].Value
-          $sourceDir = (Resolve-Path -LiteralPath dist\BlindPilot).Path
-          $outputDir = (Resolve-Path -LiteralPath artifacts).Path
-          $iscc = @(
-            "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
-          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $iscc) { throw "Inno Setup compiler was not found after installation" }
-          & $iscc "/DMyAppVersion=$appVersion" "/DMySourceDir=$sourceDir" "/DMyOutputDir=$outputDir" installer\BlindPilot.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup exited with code $LASTEXITCODE" }
-          $setupAsset = "BlindPilot-Setup-x64.exe"
-          $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "artifacts\$setupAsset").Hash.ToLowerInvariant()
-          Set-Content -Encoding ascii -NoNewline -LiteralPath "artifacts\$setupAsset.sha256" -Value "$setupHash  $setupAsset"
-
-      - name: Build macOS application
-        if: matrix.kind == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m PyInstaller --noconfirm --clean BlindPilot.spec
-          codesign --force --deep --sign - dist/BlindPilot.app
-          dist/BlindPilot.app/Contents/MacOS/BlindPilot --startup-smoke
-          dist/BlindPilot.app/Contents/MacOS/BlindPilot --startup-gui-smoke
-          mkdir -p artifacts
-          ditto -c -k --sequesterRsrc --keepParent dist/BlindPilot.app "artifacts/${{ matrix.asset }}"
-          cd artifacts
-          shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
-
-      - name: Build Linux application
-        if: matrix.kind == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # A tarball, not a zip: it keeps the executable bits. GTK 3 and
-          # AT-SPI come from the user's distribution (ADR 0004).
-          python -m PyInstaller --noconfirm --clean BlindPilot.spec
-          xvfb-run -a dist/BlindPilot/BlindPilot --startup-smoke
-          xvfb-run -a dist/BlindPilot/BlindPilot --startup-gui-smoke
-          mkdir -p artifacts
-          tar -czf "artifacts/${{ matrix.asset }}" -C dist BlindPilot
-          cd artifacts
-          sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
-
-      - name: Upload release files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ${{ matrix.asset }}
-          path: artifacts/*
-          if-no-files-found: error
-
-  release:
-    name: Publish Forgejo release
-    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-24.04
-    # This job installs nothing: it downloads the artifacts the build made,
-    # checks their sums, and publishes them with the Forgejo token.
-    permissions:
-      contents: read
-    timeout-minutes: 20
-    steps:
-      - name: Check out release notes
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Download build outputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Verify release checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd artifacts
-          sha256sum --check ./*.sha256
-
-      - name: Create the Forgejo release
-        env:
-          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          api="https://git.serrebiradio.com/api/v1/repos/serrebi/BlindPilot"
-          h="Authorization: token $FORGEJO_TOKEN"
-          tag="${GITHUB_REF_NAME}"
-          release="$(curl -sf -H "$h" "$api/releases/tags/$tag" || true)"
-          if [ -z "$release" ]; then
-            body="$(jq -n --arg tag "$tag" --arg name "BlindPilot ${tag#v}" --rawfile notes RELEASE_NOTES.md \
-              '{tag_name: $tag, name: $name, body: $notes, draft: true, prerelease: false}')"
-            release="$(curl -sf -X POST -H "$h" -H 'Content-Type: application/json' -d "$body" "$api/releases")"
-          fi
-          id="$(jq -r .id <<<"$release")"
-          for file in artifacts/*; do
-            name="$(basename "$file")"
-            old="$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .id' <<<"$release")"
-            [ -z "$old" ] || curl -sf -X DELETE -H "$h" "$api/releases/$id/assets/$old"
-            curl -sf -o /dev/null -H "$h" -F "attachment=@$file" "$api/releases/$id/assets?name=$name"
-          done
-          curl -sf -o /dev/null -X PATCH -H "$h" -H 'Content-Type: application/json' -d '{"draft": false}' "$api/releases/$id"
-          latest="$(curl -sf "$api/releases/latest" | jq -r .tag_name)"
-          [ "$latest" = "$tag" ] || { echo "::error::/releases/latest is $latest"; exit 1; }
