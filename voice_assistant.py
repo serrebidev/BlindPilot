@@ -7,6 +7,8 @@ from pathlib import Path
 
 import wx
 
+from localization import tr
+
 import museai_call
 from agent_backends import BACKEND_CLAUDE, BACKEND_CODEX, BACKENDS, backend_label
 from dialog_tasks import TaskSlot
@@ -167,7 +169,7 @@ class _Controller:
             ask = "Start a new conversation?" if fresh else f"Send this message?\n\n{text}"
             answer = wx.MessageBox(
                 f"{name}, {backend_label(backend)}, {mode}.\n{ask}",
-                "Confirm voice input",
+                tr("Confirm voice input"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self.frame,
             )
@@ -227,7 +229,7 @@ def show_settings(frame):
 
     voice = _controller(frame)
     voice.stop()
-    with wx.Dialog(frame, title="Voice Input") as dialog:
+    with wx.Dialog(frame, title=tr("Voice Input")) as dialog:
         layout = wx.BoxSizer(wx.VERTICAL)
         pad = dialog.FromDIP(8)
 
@@ -265,18 +267,20 @@ def show_settings(frame):
         add(wx.StaticText(dialog, label=hint))
         add(
             wx.StaticText(
-                dialog, label="Assistant &idle minutes before a new conversation (0 disables)"
+                dialog, label=tr("Assistant &idle minutes before a new conversation (0 disables)")
             )
         )
         minutes = add(wx.SpinCtrl(dialog, min=0, max=1440, initial=voice.minutes))
-        minutes.SetName("Assistant idle minutes before a new conversation, zero disables")
-        speak = add(wx.CheckBox(dialog, label="&Read voice replies with System Speech"))
-        speak.SetName("Read voice replies with System Speech")
+        minutes.SetName(tr("Assistant idle minutes before a new conversation, zero disables"))
+        speak = add(wx.CheckBox(dialog, label=tr("&Read voice replies with System Speech")))
+        speak.SetName(tr("Read voice replies with System Speech"))
         speak.SetValue(voice.speak)
         auto = add(
             wx.CheckBox(
                 dialog,
-                label="I use a &headset. Send without asking in Claude or Codex Plan mode this run",
+                label=tr(
+                    "I use a &headset. Send without asking in Claude or Codex Plan mode this run"
+                ),
             )
         )
         auto.SetName(auto.GetLabelText())
@@ -321,10 +325,11 @@ def show_settings(frame):
     # Ask before the shortcut is set up: a portal message arriving with this
     # question cut it off for Orca.
     agreed = wx.MessageBox(
-        f"Voice input on Linux needs an English speech model ({voice_input.SPEECH_MODEL_SIZE}) "
-        "from the sherpa-onnx project on GitHub. It is downloaded once and runs on this "
-        "computer. Download it now?",
-        "Voice Input",
+        tr(
+            "Voice input on Linux needs an English speech model ({SPEECH_MODEL_SIZE}) from the sherpa-onnx project on GitHub. It is downloaded once and runs on this computer. Download it now?",
+            SPEECH_MODEL_SIZE=voice_input.SPEECH_MODEL_SIZE,
+        ),
+        tr("Voice Input"),
         wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
         frame,
     )

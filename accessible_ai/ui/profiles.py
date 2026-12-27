@@ -4,6 +4,8 @@ import sqlite3
 
 import wx
 
+from localization import tr
+
 from accessible_ai.models import (
     Account,
     OPENROUTER_SERVER_TOOLS,
@@ -61,7 +63,7 @@ class ProfileEditorDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, db: Database, profile: Profile | None = None):
         super().__init__(
             parent,
-            title="Conversation Profile",
+            title=tr("Conversation Profile"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(EDITOR_SIZE))
@@ -76,110 +78,120 @@ class ProfileEditorDialog(wx.Dialog):
         grid = wx.FlexGridSizer(cols=2, vgap=pad, hgap=pad_dialog)
         grid.AddGrowableCol(1, 1)
 
-        grid.Add(wx.StaticText(panel, label="Profile name:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Profile name:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.name = wx.TextCtrl(panel)
-        self.name.SetName("Profile name")
+        self.name.SetName(tr("Profile name"))
         grid.Add(self.name, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Default account:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Default account:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.account = wx.Choice(
             panel, choices=["Use current account"] + [a.name for a in self.accounts]
         )
-        self.account.SetName("Default account")
+        self.account.SetName(tr("Default account"))
         grid.Add(self.account, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Default model:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Default model:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.model = wx.ComboBox(panel, style=wx.CB_DROPDOWN)
-        self.model.SetName("Default model")
+        self.model.SetName(tr("Default model"))
         grid.Add(self.model, 1, wx.EXPAND)
 
         grid.Add(
-            wx.StaticText(panel, label="Temperature, blank for provider default:"),
+            wx.StaticText(panel, label=tr("Temperature, blank for provider default:")),
             0,
             wx.ALIGN_CENTER_VERTICAL,
         )
         self.temperature = wx.TextCtrl(panel)
-        self.temperature.SetName("Temperature")
+        self.temperature.SetName(tr("Temperature"))
         grid.Add(self.temperature, 1, wx.EXPAND)
 
         grid.Add(
-            wx.StaticText(panel, label="Maximum output tokens, blank for provider default:"),
+            wx.StaticText(panel, label=tr("Maximum output tokens, blank for provider default:")),
             0,
             wx.ALIGN_CENTER_VERTICAL,
         )
         self.max_tokens = wx.TextCtrl(panel)
-        self.max_tokens.SetName("Maximum output tokens")
+        self.max_tokens.SetName(tr("Maximum output tokens"))
         grid.Add(self.max_tokens, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Streaming preference:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.streaming = wx.Choice(
-            panel, choices=["Use account setting", "Stream responses", "Do not stream"]
+        grid.Add(
+            wx.StaticText(panel, label=tr("Streaming preference:")), 0, wx.ALIGN_CENTER_VERTICAL
         )
-        self.streaming.SetName("Streaming preference")
+        self.streaming = wx.Choice(
+            panel, choices=[tr("Use account setting"), tr("Stream responses"), tr("Do not stream")]
+        )
+        self.streaming.SetName(tr("Streaming preference"))
         grid.Add(self.streaming, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Thinking effort:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Thinking effort:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.reasoning_effort = wx.Choice(
             panel, choices=[REASONING_EFFORT_LABELS[value] for value in _REASONING_VALUES]
         )
-        self.reasoning_effort.SetName("Thinking effort")
+        self.reasoning_effort.SetName(tr("Thinking effort"))
         self.reasoning_effort.SetToolTip(
-            "How long a reasoning model thinks before it answers. Models that do not think "
-            "ignore this. On a ChatGPT plan account, a level the model does not offer falls "
-            "back to the model's default, and you are told."
+            tr(
+                "How long a reasoning model thinks before it answers. Models that do not think "
+                "ignore this. On a ChatGPT plan account, a level the model does not offer falls "
+                "back to the model's default, and you are told."
+            )
         )
         grid.Add(self.reasoning_effort, 1, wx.EXPAND)
 
         grid.Add(
-            wx.StaticText(panel, label="Thinking token budget, blank for effort-based:"),
+            wx.StaticText(panel, label=tr("Thinking token budget, blank for effort-based:")),
             0,
             wx.ALIGN_CENTER_VERTICAL,
         )
         self.reasoning_tokens = wx.TextCtrl(panel)
-        self.reasoning_tokens.SetName("Thinking token budget")
+        self.reasoning_tokens.SetName(tr("Thinking token budget"))
         grid.Add(self.reasoning_tokens, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Send the thinking back:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.show_reasoning = wx.CheckBox(panel, label="Read the thinking as it arrives")
-        self.show_reasoning.SetName("Send the thinking back")
+        grid.Add(
+            wx.StaticText(panel, label=tr("Send the thinking back:")), 0, wx.ALIGN_CENTER_VERTICAL
+        )
+        self.show_reasoning = wx.CheckBox(panel, label=tr("Read the thinking as it arrives"))
+        self.show_reasoning.SetName(tr("Send the thinking back"))
         self.show_reasoning.SetToolTip(
-            "Off still lets the model think. It just does not send the thinking back, which "
-            "keeps the response shorter and cheaper to read."
+            tr(
+                "Off still lets the model think. It just does not send the thinking back, which "
+                "keeps the response shorter and cheaper to read."
+            )
         )
         grid.Add(self.show_reasoning, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Answer length:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Answer length:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.verbosity = wx.Choice(
             panel, choices=[VERBOSITY_LABELS[value] for value in _VERBOSITY_VALUES]
         )
-        self.verbosity.SetName("Answer length")
+        self.verbosity.SetName(tr("Answer length"))
         self.verbosity.SetToolTip(
-            "How long the answers are. Used by ChatGPT plan accounts; other providers ignore it."
+            tr(
+                "How long the answers are. Used by ChatGPT plan accounts; other providers ignore it."
+            )
         )
         grid.Add(self.verbosity, 1, wx.EXPAND)
 
         grid.Add(
-            wx.StaticText(panel, label="Web search results per search:"),
+            wx.StaticText(panel, label=tr("Web search results per search:")),
             0,
             wx.ALIGN_CENTER_VERTICAL,
         )
         self.search_max_results = wx.TextCtrl(panel)
-        self.search_max_results.SetName("Web search results per search")
+        self.search_max_results.SetName(tr("Web search results per search"))
         grid.Add(self.search_max_results, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Web search depth:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Web search depth:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.search_context = wx.Choice(
             panel, choices=[SEARCH_CONTEXT_LABELS[value] for value in _SEARCH_CONTEXT_VALUES]
         )
-        self.search_context.SetName("Web search depth")
-        self.search_context.SetToolTip("How much of each page found is given to the model.")
+        self.search_context.SetName(tr("Web search depth"))
+        self.search_context.SetToolTip(tr("How much of each page found is given to the model."))
         grid.Add(self.search_context, 1, wx.EXPAND)
 
-        grid.Add(wx.StaticText(panel, label="Web tools:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(wx.StaticText(panel, label=tr("Web tools:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.web_tools = wx.CheckBox(
-            panel, label="Let the model search the web, read pages and check the time"
+            panel, label=tr("Let the model search the web, read pages and check the time")
         )
-        self.web_tools.SetName("Web tools")
+        self.web_tools.SetName(tr("Web tools"))
         self.web_tools.SetToolTip(
             "BlindPilot runs these itself for accounts without tools of their own: a DuckDuckGo "
             "search, reading one public page, and this computer's clock. They only read, so "
@@ -188,15 +200,17 @@ class ProfileEditorDialog(wx.Dialog):
         grid.Add(self.web_tools, 1, wx.EXPAND)
 
         grid.Add(
-            wx.StaticText(panel, label="Read attached PDFs with:"), 0, wx.ALIGN_CENTER_VERTICAL
+            wx.StaticText(panel, label=tr("Read attached PDFs with:")), 0, wx.ALIGN_CENTER_VERTICAL
         )
         self.pdf_engine = wx.Choice(
             panel, choices=[PDF_ENGINE_LABELS[value] for value in _PDF_ENGINE_VALUES]
         )
-        self.pdf_engine.SetName("Read attached PDFs with")
+        self.pdf_engine.SetName(tr("Read attached PDFs with"))
         self.pdf_engine.SetToolTip(
-            "Turns an attached PDF into text OpenRouter can hand to any model, rather than "
-            "only the models that read one themselves."
+            tr(
+                "Turns an attached PDF into text OpenRouter can hand to any model, rather than "
+                "only the models that read one themselves."
+            )
         )
         grid.Add(self.pdf_engine, 1, wx.EXPAND)
 
@@ -205,7 +219,9 @@ class ProfileEditorDialog(wx.Dialog):
         outer.Add(
             wx.StaticText(
                 panel,
-                label="OpenRouter server tools the model may call (ChatGPT plan accounts always have their own):",
+                label=tr(
+                    "OpenRouter server tools the model may call (ChatGPT plan accounts always have their own):"
+                ),
             ),
             0,
             wx.LEFT | wx.RIGHT,
@@ -218,17 +234,21 @@ class ProfileEditorDialog(wx.Dialog):
             ],
             size=wx.Size(-1, panel.FromDIP(SERVER_TOOLS_HEIGHT)),
         )
-        self.server_tools.SetName("Server tools")
+        self.server_tools.SetName(tr("Server tools"))
         self.server_tools.SetToolTip(
-            "The provider runs each of these itself and gives the model the result. Nothing here "
-            "runs on this computer, and nothing stops to ask permission. OpenRouter accounts "
-            "offer all of them. A ChatGPT plan account ignores this list: it always has web search, at the "
-            "web search depth above, plus reading web pages and the date and time; other providers ignore them."
+            tr(
+                "The provider runs each of these itself and gives the model the result. Nothing here "
+                "runs on this computer, and nothing stops to ask permission. OpenRouter accounts "
+                "offer all of them. A ChatGPT plan account ignores this list: it always has web search, at the "
+                "web search depth above, plus reading web pages and the date and time; other providers ignore them."
+            )
         )
         outer.Add(self.server_tools, 0, wx.EXPAND | wx.ALL, pad_dialog)
-        outer.Add(wx.StaticText(panel, label="System prompt:"), 0, wx.LEFT | wx.RIGHT, pad_dialog)
+        outer.Add(
+            wx.StaticText(panel, label=tr("System prompt:")), 0, wx.LEFT | wx.RIGHT, pad_dialog
+        )
         self.system_prompt = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_RICH2)
-        self.system_prompt.SetName("System prompt")
+        self.system_prompt.SetName(tr("System prompt"))
         outer.Add(self.system_prompt, 1, wx.EXPAND | wx.ALL, pad_dialog)
 
         buttons = wx.StdDialogButtonSizer()
@@ -315,7 +335,10 @@ class ProfileEditorDialog(wx.Dialog):
         name = self.name.GetValue().strip()
         if not name:
             wx.MessageBox(
-                "Profile name is required.", "Conversation Profile", wx.OK | wx.ICON_ERROR, self
+                tr("Profile name is required."),
+                tr("Conversation Profile"),
+                wx.OK | wx.ICON_ERROR,
+                self,
             )
             self.name.SetFocus()
             return
@@ -337,8 +360,8 @@ class ProfileEditorDialog(wx.Dialog):
             )
         except ValueError as exc:
             wx.MessageBox(
-                f"Invalid generation setting: {exc}",
-                "Conversation Profile",
+                tr("Invalid generation setting: {exc}", exc=exc),
+                tr("Conversation Profile"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -375,8 +398,8 @@ class ProfileEditorDialog(wx.Dialog):
             self.db.save_profile(self.profile)
         except sqlite3.IntegrityError:
             wx.MessageBox(
-                "A profile with that name already exists.",
-                "Conversation Profile",
+                tr("A profile with that name already exists."),
+                tr("Conversation Profile"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -389,7 +412,7 @@ class ProfilesDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, db: Database):
         super().__init__(
             parent,
-            title="Conversation Profiles",
+            title=tr("Conversation Profiles"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(LIST_DIALOG_SIZE))
@@ -401,33 +424,33 @@ class ProfilesDialog(wx.Dialog):
         pad_dialog = panel.FromDIP(PAD_DIALOG)
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(
-            wx.StaticText(panel, label="Conversation profiles:"),
+            wx.StaticText(panel, label=tr("Conversation profiles:")),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
             pad_dialog,
         )
         self.listbox = wx.ListBox(panel)
-        self.listbox.SetName("Conversation profiles")
+        self.listbox.SetName(tr("Conversation profiles"))
         outer.Add(self.listbox, 1, wx.EXPAND | wx.ALL, pad_dialog)
 
         # Under the list for the same reason as in Accounts: which profile is
         # the one, rather than a setting belonging to any of them.
-        self.default_check = wx.CheckBox(panel, label="Use as de&fault profile")
-        self.default_check.SetName("Use as default profile")
-        self.default_check.SetToolTip("Chat mode starts on this profile")
+        self.default_check = wx.CheckBox(panel, label=tr("Use as de&fault profile"))
+        self.default_check.SetName(tr("Use as default profile"))
+        self.default_check.SetToolTip(tr("Chat mode starts on this profile"))
         outer.Add(self.default_check, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
 
         # One row. The actions sit on the left; Close goes through the
         # standard button sizer so it lands where the platform puts it.
         row = wx.BoxSizer(wx.HORIZONTAL)
-        add = wx.Button(panel, label="&Add")
-        edit = wx.Button(panel, label="&Edit")
-        duplicate = wx.Button(panel, label="D&uplicate")
-        delete = wx.Button(panel, label="&Delete")
+        add = wx.Button(panel, label=tr("&Add"))
+        edit = wx.Button(panel, label=tr("&Edit"))
+        duplicate = wx.Button(panel, label=tr("D&uplicate"))
+        delete = wx.Button(panel, label=tr("&Delete"))
         for button in [add, edit, duplicate, delete]:
             row.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         row.AddStretchSpacer()
-        close = wx.Button(panel, wx.ID_CLOSE, "Close")
+        close = wx.Button(panel, wx.ID_CLOSE, tr("Close"))
         buttons = wx.StdDialogButtonSizer()
         buttons.AddButton(close)
         buttons.Realize()
@@ -530,8 +553,8 @@ class ProfilesDialog(wx.Dialog):
         if not profile or profile.id is None:
             return
         answer = wx.MessageBox(
-            f"Delete profile '{profile.name}'?",
-            "Delete Profile",
+            tr("Delete profile '{name}'?", name=profile.name),
+            tr("Delete Profile"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
         )

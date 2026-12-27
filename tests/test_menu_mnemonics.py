@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
 import wx
 
 import blindpilot_app
+import localization
 
 
 def _mnemonic(label: str) -> str | None:
@@ -39,7 +41,10 @@ def _duplicates(menu: wx.Menu, path: str) -> list[str]:
     return found
 
 
-def test_no_menu_repeats_a_mnemonic(monkeypatch, tmp_path):
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_no_menu_repeats_a_mnemonic(monkeypatch, tmp_path, language):
+    monkeypatch.setattr(localization, "_catalog", {})
+    localization.configure_language(language)
     owns_app = wx.GetApp() is None
     app = wx.GetApp() or wx.App(False)
     saved: dict[str, object] = {"setup_complete": True, "app_mode": "agent"}
@@ -47,10 +52,12 @@ def test_no_menu_repeats_a_mnemonic(monkeypatch, tmp_path):
     monkeypatch.setattr(blindpilot_app, "_save_config", lambda cfg: saved.update(cfg) or True)
     frame = blindpilot_app.MainFrame(initial_cwd=str(tmp_path))
     try:
-        bar = frame.GetMenuBar()
         problems: list[str] = []
-        for index in range(bar.GetMenuCount()):
-            problems += _duplicates(bar.GetMenu(index), bar.GetMenuLabelText(index))
+        for mode in ("agent", "chat"):
+            frame._set_app_mode(mode, announce_change=False)
+            bar = frame.GetMenuBar()
+            for index in range(bar.GetMenuCount()):
+                problems += _duplicates(bar.GetMenu(index), bar.GetMenuLabelText(index))
         assert problems == [], "\n".join(problems)
     finally:
         frame.Destroy()

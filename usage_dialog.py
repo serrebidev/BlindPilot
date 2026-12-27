@@ -13,6 +13,8 @@ from typing import Callable
 
 import wx
 
+from localization import tr
+
 import agent_backends as backends
 import api_credits
 
@@ -61,7 +63,7 @@ class UsageDialog(wx.Dialog):
     ) -> None:
         super().__init__(
             parent,
-            title="Usage Limits and Spending",
+            title=tr("Usage Limits and Spending"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._announce = announce
@@ -71,22 +73,22 @@ class UsageDialog(wx.Dialog):
         self._quiet: list[str] = []
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        self.status = wx.StaticText(self, label="Reading usage…")
+        self.status = wx.StaticText(self, label=tr("Reading usage…"))
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        sizer.Add(wx.StaticText(self, label="&Usage:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        sizer.Add(wx.StaticText(self, label=tr("&Usage:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.list = wx.ListBox(self)
-        self.list.SetName("Usage")
+        self.list.SetName(tr("Usage"))
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 300)))
         self.list.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        refresh = wx.Button(self, label="&Refresh")
+        refresh = wx.Button(self, label=tr("&Refresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _e: self.refresh())
-        balance = wx.Button(self, label="Set Starting &Balance…")
+        balance = wx.Button(self, label=tr("Set Starting &Balance…"))
         balance.Bind(wx.EVT_BUTTON, lambda _e: self._set_balance())
         for button in (refresh, balance):
             buttons.Add(button, 0, wx.RIGHT, pad)
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, "Close"), 0)
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")), 0)
         sizer.Add(buttons, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self.SetSizerAndFit(sizer)
         self.SetEscapeId(wx.ID_CANCEL)
@@ -100,11 +102,11 @@ class UsageDialog(wx.Dialog):
         self._reading += 1
         self._quiet = []
         self._waiting = len(backends.BACKEND_IDS)
-        self.status.SetLabel("Reading usage…")
+        self.status.SetLabel(tr("Reading usage…"))
         self.list.Set(spending_lines())
         if self.list.GetCount():
             self.list.SetSelection(0)
-        self._announce("Reading usage")
+        self._announce(tr("Reading usage"))
         for backend in backends.BACKEND_IDS:
             threading.Thread(target=self._read, args=(self._reading, backend), daemon=True).start()
 
@@ -144,7 +146,7 @@ class UsageDialog(wx.Dialog):
     def _set_balance(self) -> None:
         names = list(COMPANIES.values())
         with wx.SingleChoiceDialog(
-            self, "Whose API credit did you buy or get?", "Set Starting Balance", names
+            self, tr("Whose API credit did you buy or get?"), tr("Set Starting Balance"), names
         ) as pick:
             if pick.ShowModal() != wx.ID_OK:
                 return
@@ -152,10 +154,11 @@ class UsageDialog(wx.Dialog):
         provider = next(key for key, name in COMPANIES.items() if name == company)
         with wx.TextEntryDialog(
             self,
-            f"{company} API credit you have now, in dollars. BlindPilot takes off what its own "
-            "tabs spend from here on; spending anywhere else is not counted. Leave it empty to "
-            "stop tracking.",
-            "Set Starting Balance",
+            tr(
+                "{company} API credit you have now, in dollars. BlindPilot takes off what its own tabs spend from here on; spending anywhere else is not counted. Leave it empty to stop tracking.",
+                company=company,
+            ),
+            tr("Set Starting Balance"),
         ) as entry:
             if entry.ShowModal() != wx.ID_OK:
                 return
@@ -178,6 +181,6 @@ class UsageDialog(wx.Dialog):
         if event.GetKeyCode() == ord("C") and event.CmdDown():
             line = self.list.GetStringSelection()
             if line:
-                self._announce("Copied" if self._copy(line) else "Error: Could not copy")
+                self._announce(tr("Copied") if self._copy(line) else tr("Error: Could not copy"))
             return
         event.Skip()

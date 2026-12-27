@@ -17,6 +17,8 @@ import sys
 
 import wx
 
+from localization import tr
+
 from questions import Question, QuestionOption
 
 # Dialog margin, matching blindpilot_app.PAD_DIALOG (kept local so this
@@ -68,7 +70,11 @@ class QuestionDialog(wx.Dialog):
         plural = "s" if len(questions) > 1 else ""
         super().__init__(
             parent,
-            title=f"{backend_display_name} question{plural}",
+            title=tr(
+                "{backend_display_name} question{plural}",
+                backend_display_name=backend_display_name,
+                plural=plural,
+            ),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._announce = announce
@@ -156,7 +162,8 @@ class QuestionDialog(wx.Dialog):
             self._pickers.append(picker)
 
             label = wx.StaticText(
-                self._scroll, label="&Your answer:" if picker is None else "&Your own answer:"
+                self._scroll,
+                label=tr("&Your answer:") if picker is None else tr("&Your own answer:"),
             )
             # Codex can mark a question whose answer is a secret. Masking it is
             # the whole of what that means here: the transcript already keeps
@@ -179,7 +186,7 @@ class QuestionDialog(wx.Dialog):
                     self._on_answer_key(event, box)
 
                 entry.Bind(wx.EVT_KEY_DOWN, _answer_key)
-            entry.SetName(f"Your answer to {question.question}")
+            entry.SetName(tr("Your answer to {question}", question=question.question))
             label.Show(picker is None)
             entry.Show(picker is None)
             questions_sizer.Add(label, 0, wx.LEFT | wx.RIGHT, indent)
@@ -193,7 +200,7 @@ class QuestionDialog(wx.Dialog):
             preview: Optional[wx.TextCtrl] = None
             if any(option.preview for option in question.options):
                 questions_sizer.Add(
-                    wx.StaticText(self._scroll, label="Pre&view:"),
+                    wx.StaticText(self._scroll, label=tr("Pre&view:")),
                     0,
                     wx.LEFT | wx.RIGHT,
                     indent,
@@ -201,7 +208,7 @@ class QuestionDialog(wx.Dialog):
                 preview = wx.TextCtrl(
                     self._scroll, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP
                 )
-                preview.SetName(f"Preview for {question.question}")
+                preview.SetName(tr("Preview for {question}", question=question.question))
                 preview.SetMinSize(self.FromDIP(wx.Size(520, 110)))
                 questions_sizer.Add(preview, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, indent)
             self._previews.append(preview)
@@ -211,10 +218,10 @@ class QuestionDialog(wx.Dialog):
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         ok = self.FindWindowById(wx.ID_OK)
         if isinstance(ok, wx.Button):
-            ok.SetLabel("&Send answer" + plural)
+            ok.SetLabel(tr("&Send answers") if plural else tr("&Send answer"))
         cancel = self.FindWindowById(wx.ID_CANCEL)
         if isinstance(cancel, wx.Button):
-            cancel.SetLabel("&Do not answer")
+            cancel.SetLabel(tr("&Do not answer"))
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizer(sizer)
@@ -330,8 +337,10 @@ class QuestionDialog(wx.Dialog):
                 # Focus stays on the choice control; the announcement names
                 # the question and says how to reach its custom-answer field.
                 self._announce(
-                    f"Your own answer for {self._questions[index].question}. "
-                    "Tab to the Your own answer field to type it."
+                    tr(
+                        "Your own answer for {question}. Tab to the Your own answer field to type it.",
+                        question=self._questions[index].question,
+                    )
                 )
                 break
 
@@ -349,11 +358,13 @@ class QuestionDialog(wx.Dialog):
         """
         for index, question in enumerate(self._questions):
             if self._wants_custom(index) and not self._texts[index].GetValue().strip():
-                self._announce("Error: type your own answer, or pick one of the choices")
+                self._announce(tr("Error: type your own answer, or pick one of the choices"))
                 self._texts[index].SetFocus()
                 return False
             if not self._chosen(index):
-                self._announce(f"Error: {question.question} has no answer yet")
+                self._announce(
+                    tr("Error: {question} has no answer yet", question=question.question)
+                )
                 self._picker_or_text(index).SetFocus()
                 return False
         return True

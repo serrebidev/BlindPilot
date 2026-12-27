@@ -4,6 +4,8 @@ from threading import Event
 
 import wx
 
+from localization import tr
+
 from accessible_ai.models import Account, GenerationSettings
 from accessible_ai.services.generation_service import GenerationService
 from accessible_ai.services.model_service import ModelService
@@ -34,7 +36,7 @@ def aside_settings(history: list[dict], question: str, model: str) -> Generation
 class AskAsideDialog(wx.Dialog):
     def __init__(self, parent, history: list[dict], speak):
         super().__init__(
-            parent, title="Ask Aside", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Ask Aside"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self.SetSize(self.FromDIP(wx.Size(700, 550)))
         self.history = history
@@ -50,8 +52,10 @@ class AskAsideDialog(wx.Dialog):
         outer = wx.BoxSizer(wx.VERTICAL)
         note = wx.StaticText(
             self,
-            label="This question uses the Chat account you choose. It sends a text copy, "
-            "cannot use tools, and does not change the original conversation.",
+            label=tr(
+                "This question uses the Chat account you choose. It sends a text copy, "
+                "cannot use tools, and does not change the original conversation."
+            ),
         )
         note.Wrap(self.FromDIP(650))
         outer.Add(note, 0, wx.ALL | wx.EXPAND, pad)
@@ -64,20 +68,20 @@ class AskAsideDialog(wx.Dialog):
                 self.account = control
             else:
                 self.model = control
-        outer.Add(wx.StaticText(self, label="&Question:"), 0, wx.LEFT | wx.RIGHT, pad)
+        outer.Add(wx.StaticText(self, label=tr("&Question:")), 0, wx.LEFT | wx.RIGHT, pad)
         self.question = wx.TextCtrl(self, style=wx.TE_MULTILINE)
-        self.question.SetName("Aside question")
+        self.question.SetName(tr("Aside question"))
         outer.Add(self.question, 1, wx.EXPAND | wx.ALL, pad)
-        outer.Add(wx.StaticText(self, label="A&nswer:"), 0, wx.LEFT | wx.RIGHT, pad)
+        outer.Add(wx.StaticText(self, label=tr("A&nswer:")), 0, wx.LEFT | wx.RIGHT, pad)
         self.answer = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-        self.answer.SetName("Aside answer")
+        self.answer.SetName(tr("Aside answer"))
         outer.Add(self.answer, 2, wx.EXPAND | wx.ALL, pad)
-        self.status = wx.StaticText(self, label="Loading Chat accounts…")
+        self.status = wx.StaticText(self, label=tr("Loading Chat accounts…"))
         outer.Add(self.status, 0, wx.ALL, pad)
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.ask = wx.Button(self, label="A&sk")
-        self.stop = wx.Button(self, label="&Stop")
-        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        self.ask = wx.Button(self, label=tr("A&sk"))
+        self.stop = wx.Button(self, label=tr("&Stop"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
         for button in (self.ask, self.stop, close):
             row.Add(button, 0, wx.RIGHT, pad)
         outer.Add(row, 0, wx.ALL, pad)

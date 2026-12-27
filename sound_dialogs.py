@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from localization import tr
 import zipfile
 from pathlib import Path
 from threading import Event
@@ -49,15 +51,15 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
 
     class PackDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Sound Pack", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Sound Pack"), style=wx.DEFAULT_DIALOG_STYLE)
             base = packs_dir()
             base.mkdir(parents=True, exist_ok=True)
             self._packs = sorted({Path(p.name).name for p in base.glob("*") if p.is_dir()} | set())
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            outer.Add(wx.StaticText(self, label="Sound &pack:"), 0, wx.ALL, pad)
+            outer.Add(wx.StaticText(self, label=tr("Sound &pack:")), 0, wx.ALL, pad)
             self.choice = wx.Choice(self, choices=["Built-in"] + self._packs)
-            self.choice.SetName("Sound pack")
+            self.choice.SetName(tr("Sound pack"))
             outer.Add(self.choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             current = str(_config().get("sound_pack") or "")
             # Built-in when nothing else is chosen: unselected, the box read as
@@ -66,9 +68,9 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
                 1 + self._packs.index(current) if current in self._packs else 0
             )
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.use = wx.Button(self, label="&Use this pack")
-            self.import_button = wx.Button(self, label="&Import pack…")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.use = wx.Button(self, label=tr("&Use this pack"))
+            self.import_button = wx.Button(self, label=tr("&Import pack…"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             for button in (self.use, self.import_button):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -87,13 +89,19 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             if name == "Built-in":
                 earcons.set_pack(None)
                 saved = _save({"sound_pack": ""})
-                self.status.SetLabel("Built-in sounds.")
-                speak("Built-in sounds in use." if saved else "Built-in sounds (not saved).")
+                self.status.SetLabel(tr("Built-in sounds."))
+                speak(
+                    tr("Built-in sounds in use.") if saved else tr("Built-in sounds (not saved).")
+                )
             else:
                 earcons.set_pack(str(packs_dir() / name))
                 saved = _save({"sound_pack": name})
                 self.status.SetLabel(f"Sound pack {name}.")
-                speak(f"Sound pack {name}." if saved else f"Sound pack {name} (not saved).")
+                speak(
+                    f"Sound pack {name}."
+                    if saved
+                    else tr("Sound pack {name} (not saved).", name=name)
+                )
 
         def _use(self, _event) -> None:
             self._apply(self.choice.GetString(self.choice.GetSelection()))
@@ -101,7 +109,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
         def _import(self, _event) -> None:
             dialog = wx.FileDialog(
                 self,
-                "Import sound pack",
+                tr("Import sound pack"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard="Sound packs (*.zip)|*.zip",
@@ -121,8 +129,10 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             note = ""
             if result.unknown:
                 note = " Not installed: " + ", ".join(result.unknown) + "."
-            self.status.SetLabel(f"Pack {result.folder.name} imported.{note}")
-            speak(f"Pack {result.folder.name} imported.{note}")
+            self.status.SetLabel(
+                tr("Pack {name} imported.{note}", name=result.folder.name, note=note)
+            )
+            speak(tr("Pack {name} imported.{note}", name=result.folder.name, note=note))
             earcons.set_pack(str(result.folder))
             _save({"sound_pack": result.folder.name})
             # Listed and chosen, or Use this pack would go back to the old one.
@@ -141,14 +151,16 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
     class CuesDialog(wx.Dialog):
         def __init__(self):
             super().__init__(
-                parent, title="Custom Cue Sounds", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                parent,
+                title=tr("Custom Cue Sounds"),
+                style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
             self._rows = []
             overrides = _config().get("sound_overrides") or {}
             outer.Add(
-                wx.StaticText(self, label="Each cue can use its own file instead of the pack."),
+                wx.StaticText(self, label=tr("Each cue can use its own file instead of the pack.")),
                 0,
                 wx.ALL,
                 pad,
@@ -157,21 +169,21 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 row = wx.BoxSizer(wx.HORIZONTAL)
                 row.Add(wx.StaticText(self, label=f"{label}:"), 0, wx.RIGHT, pad)
                 field = wx.TextCtrl(self)
-                field.SetName(f"{label} sound file")
+                field.SetName(tr("{label} sound file", label=label))
                 field.SetValue(str(overrides.get(cue) or ""))
                 row.Add(field, 1, wx.RIGHT, pad)
                 # No Alt letters: every cue row has one, and Close is Alt+C.
-                choose = wx.Button(self, label="Choose…")
+                choose = wx.Button(self, label=tr("Choose…"))
                 choose.Bind(wx.EVT_BUTTON, lambda _e, f=field: self._choose(f))
                 row.Add(choose, 0, wx.RIGHT, pad)
-                clear = wx.Button(self, label="Clear")
+                clear = wx.Button(self, label=tr("Clear"))
                 clear.Bind(wx.EVT_BUTTON, lambda _e, f=field: f.SetValue(""))
                 row.Add(clear, 0, 0, 0)
                 self._rows.append((cue, field))
                 outer.Add(row, 0, wx.EXPAND | wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.save = wx.Button(self, label="&Save")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.save = wx.Button(self, label=tr("&Save"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             row.Add(self.save, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -186,7 +198,7 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
             wanted = ";".join(f"*{suffix}" for suffix in cue_suffixes())
             dialog = wx.FileDialog(
                 self,
-                "Choose a sound file",
+                tr("Choose a sound file"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard=f"Audio files ({wanted})|{wanted}",
@@ -212,7 +224,7 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                     saved[cue] = value
                 earcons.set_override(cue, value or None)
             ok = _save({"sound_overrides": saved})
-            speak("Custom cue sounds saved." if ok else "Custom cue sounds (not saved).")
+            speak(tr("Custom cue sounds saved.") if ok else tr("Custom cue sounds (not saved)."))
             self.EndModal(wx.ID_CLOSE)
 
         def _close(self, _event) -> None:
@@ -230,7 +242,7 @@ def show_speech_dialog(
 
     class SpeechDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="System Speech", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("System Speech"), style=wx.DEFAULT_DIALOG_STYLE)
             saved = _config().get("system_speech") or {}
             self._settings = SpeechSettings(
                 enabled=bool(saved.get("enabled", False)),
@@ -242,42 +254,49 @@ def show_speech_dialog(
             self._session_id = session_id
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            self.enabled = wx.CheckBox(self, label="Speak responses with an independent voice")
-            self.enabled.SetName("Speak responses with an independent voice")
+            self.enabled = wx.CheckBox(self, label=tr("Speak responses with an independent voice"))
+            self.enabled.SetName(tr("Speak responses with an independent voice"))
             self.enabled.SetValue(bool(self._settings.enabled and self._settings.speak_responses))
             outer.Add(self.enabled, 0, wx.ALL, pad)
-            outer.Add(wx.StaticText(self, label="&Voice:"), 0, wx.LEFT | wx.RIGHT, pad)
+            outer.Add(wx.StaticText(self, label=tr("&Voice:")), 0, wx.LEFT | wx.RIGHT, pad)
             self.voice = wx.Choice(self, choices=speech.voices() or ["(none available)"])
-            self.voice.SetName("System speech voice")
+            self.voice.SetName(tr("System speech voice"))
             if self._settings.voice in speech.voices():
                 self.voice.SetSelection(list(speech.voices()).index(self._settings.voice))
             outer.Add(self.voice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             self.rate = wx.Slider(self, value=int(self._settings.rate), minValue=-10, maxValue=10)
-            self.rate.SetName("Speech rate")
-            outer.Add(wx.StaticText(self, label="Rate (slow to fast):"), 0, wx.LEFT | wx.RIGHT, pad)
+            self.rate.SetName(tr("Speech rate"))
+            outer.Add(
+                wx.StaticText(self, label=tr("Rate (slow to fast):")), 0, wx.LEFT | wx.RIGHT, pad
+            )
             outer.Add(self.rate, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             self.volume = wx.Slider(
                 self, value=int(self._settings.volume), minValue=0, maxValue=100
             )
-            self.volume.SetName("Speech volume")
+            self.volume.SetName(tr("Speech volume"))
             outer.Add(wx.StaticText(self, label="Volume:"), 0, wx.LEFT | wx.RIGHT, pad)
             outer.Add(self.volume, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             if session_id:
                 outer.Add(
-                    wx.StaticText(self, label="This conversation:"), 0, wx.LEFT | wx.RIGHT, pad
+                    wx.StaticText(self, label=tr("This conversation:")), 0, wx.LEFT | wx.RIGHT, pad
                 )
                 overrides = _config().get("speech_overrides") or {}
                 current = str(overrides.get(session_id) or "inherit")
                 self.override = wx.Choice(
-                    self, choices=["Follow the global setting", "Speak here", "Never speak here"]
+                    self,
+                    choices=[
+                        tr("Follow the global setting"),
+                        tr("Speak here"),
+                        tr("Never speak here"),
+                    ],
                 )
-                self.override.SetName("This conversation's speech choice")
+                self.override.SetName(tr("This conversation's speech choice"))
                 self.override.SetSelection({"inherit": 0, "on": 1, "off": 2}.get(current, 0))
                 outer.Add(self.override, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            preview = wx.Button(self, label="&Test voice")
-            save = wx.Button(self, label="&Save")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            preview = wx.Button(self, label=tr("&Test voice"))
+            save = wx.Button(self, label=tr("&Save"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             for button in (preview, save):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -314,7 +333,7 @@ def show_speech_dialog(
             import threading
 
             threading.Thread(target=work, daemon=True).start()
-            speak("Previewing the voice.")
+            speak(tr("Previewing the voice."))
 
         def _save(self, _event) -> None:
             settings = self._current_settings()
@@ -334,7 +353,9 @@ def show_speech_dialog(
                 overrides = dict(_config().get("speech_overrides") or {})
                 overrides[self._session_id] = ("inherit", "on", "off")[self.override.GetSelection()]
                 _save({"speech_overrides": overrides})
-            speak("System speech settings saved." if saved else "System speech (not saved).")
+            speak(
+                tr("System speech settings saved.") if saved else tr("System speech (not saved).")
+            )
             self.EndModal(wx.ID_CLOSE)
 
         def _close(self, _event) -> None:

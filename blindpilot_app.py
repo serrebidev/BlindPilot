@@ -3023,8 +3023,10 @@ def _record_setup_complete(cfg: dict) -> bool:
     if _save_config(cfg):
         return True
     announce(
-        "Settings could not be saved. Setup will run again next launch. Check "
-        "that the settings folder is writable and has space."
+        tr(
+            "Settings could not be saved. Setup will run again next launch. Check "
+            "that the settings folder is writable and has space."
+        )
     )
     return False
 
@@ -3033,15 +3035,19 @@ def _note_damaged_config(path, kept: bool) -> None:
     """Say that the settings could not be read, and whether a copy was kept."""
     if kept:
         announce(
-            f"Your settings file could not be read. It was kept as {path.name}, "
-            "and BlindPilot has started from the defaults."
+            tr(
+                "Your settings file could not be read. It was kept as {name}, and BlindPilot has started from the defaults.",
+                name=path.name,
+            )
         )
         return
     # Nothing mirrors this: at startup there is no status bar to mirror to, and
     # the late callers do not add one. F6 repeats the last announcement.
     announce(
-        "Your settings file could not be read and could not be kept. BlindPilot has "
-        "started from the defaults, and the next save will replace it."
+        tr(
+            "Your settings file could not be read and could not be kept. BlindPilot has "
+            "started from the defaults, and the next save will replace it."
+        )
     )
 
 
@@ -3577,7 +3583,7 @@ class SettingsFilesDialog(wx.Dialog):
     def __init__(self, parent: Optional[wx.Window], cwd: Optional[str]):
         super().__init__(
             parent,
-            title="Backend Settings",
+            title=tr("Backend Settings"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._entries = list(settings_files(cwd))
@@ -3585,12 +3591,14 @@ class SettingsFilesDialog(wx.Dialog):
         outer = wx.BoxSizer(wx.VERTICAL)
         self._intro = WrappedText(
             self,
-            "The files each coding agent reads its settings from. "
-            "BlindPilot opens them in your editor; it never changes them.",
+            tr(
+                "The files each coding agent reads its settings from. "
+                "BlindPilot opens them in your editor; it never changes them."
+            ),
         )
         self._intro.Wrap(self.FromDIP(720))
         outer.Add(self._intro, 0, wx.ALL, pad)
-        outer.Add(wx.StaticText(self, label="Settings &files:"), 0, wx.LEFT | wx.RIGHT, pad)
+        outer.Add(wx.StaticText(self, label=tr("Settings &files:")), 0, wx.LEFT | wx.RIGHT, pad)
         self.list_box = wx.ListBox(
             self,
             choices=[_settings_label(entry) for entry in self._entries],
@@ -3604,9 +3612,9 @@ class SettingsFilesDialog(wx.Dialog):
         outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        open_button = wx.Button(self, wx.ID_ANY, "&Open")
+        open_button = wx.Button(self, wx.ID_ANY, tr("&Open"))
         buttons.Add(open_button, 0, wx.RIGHT, self.FromDIP(PAD))
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, "&Close"), 0)
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0)
         outer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
         self.SetSizerAndFit(outer)
 
@@ -3627,7 +3635,7 @@ class SettingsFilesDialog(wx.Dialog):
     def _open_selected(self) -> None:
         index = self.list_box.GetSelection()
         if index == wx.NOT_FOUND or index >= len(self._entries):
-            announce("Choose a settings file first")
+            announce(tr("Choose a settings file first"))
             return
         said = _reach_settings_file(self._entries[index])
         announce(said)
@@ -3790,7 +3798,7 @@ class BugReportDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, facts: str):
         super().__init__(
-            parent, title="Report a Bug", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Report a Bug"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self._facts = facts
         pad = self.FromDIP(PAD_DIALOG)
@@ -3824,7 +3832,7 @@ class BugReportDialog(wx.Dialog):
 
             button.Bind(wx.EVT_BUTTON, on_button)
             buttons.Add(button, 0, wx.RIGHT, self.FromDIP(PAD))
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, "Close"))
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")))
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetSizerAndFit(sizer)
         self.summary.SetFocus()
@@ -3841,15 +3849,15 @@ class BugReportDialog(wx.Dialog):
     def _copy(self) -> bool:
         text = f"{self.summary.GetValue().strip()}\n\n{self._body()}"
         if not _copy_to_clipboard(text):
-            announce("Error: Could not access clipboard")
+            announce(tr("Error: Could not access clipboard"))
             return False
-        announce("Report copied")
+        announce(tr("Report copied"))
         return True
 
     def _open_github(self) -> None:
         title = self.summary.GetValue().strip()
         if not title:
-            announce("Type a summary first")
+            announce(tr("Type a summary first"))
             self.summary.SetFocus()
             return
         self._copy()
@@ -3935,13 +3943,13 @@ class ReadView(wx.Dialog):
             buttons = wx.BoxSizer(wx.HORIZONTAL)
             if on_save:
                 # Read only until Edit; on_save writes the text back.
-                self.edit_button = wx.Button(self, label="&Edit")
+                self.edit_button = wx.Button(self, label=tr("&Edit"))
                 self.edit_button.Bind(wx.EVT_BUTTON, lambda _event: self._toggle_edit())
                 buttons.Add(self.edit_button, 0, wx.RIGHT, self.FromDIP(8))
-            outside = wx.Button(self, label="Edit in &Your Editor")
+            outside = wx.Button(self, label=tr("Edit in &Your Editor"))
             outside.Bind(wx.EVT_BUTTON, lambda _event: self._edit(edit_path))
             buttons.Add(outside)
-            close = wx.Button(self, wx.ID_CANCEL, "Close")
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             close.Bind(wx.EVT_BUTTON, lambda _event: self._close())
             buttons.Add(close, 0, wx.LEFT, self.FromDIP(8))
             sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, self.FromDIP(PAD_DIALOG))
@@ -3960,7 +3968,7 @@ class ReadView(wx.Dialog):
 
     def _edit(self, path: str) -> None:
         if not _open_path(path):
-            announce(f"Could not open {path}")
+            announce(tr("Could not open {path}", path=path))
 
     def _toggle_edit(self) -> None:
         """Edit turns the text editable and becomes Save; Save writes it."""
@@ -3969,9 +3977,9 @@ class ReadView(wx.Dialog):
             return
         self._editing = True
         self.viewer.SetEditable(True)
-        self.edit_button.SetLabel("&Save")
+        self.edit_button.SetLabel(tr("&Save"))
         self.viewer.SetFocus()
-        announce("Editing. Ctrl+S saves.")
+        announce(tr("Editing. Ctrl+S saves."))
 
     def _save(self) -> bool:
         assert self._on_save is not None
@@ -3979,17 +3987,19 @@ class ReadView(wx.Dialog):
         try:
             self._on_save(text)
         except (OSError, IndexError, ValueError) as exc:
-            wx.MessageBox(f"Could not save: {exc}", "Save", wx.OK | wx.ICON_ERROR, self)
+            wx.MessageBox(
+                tr("Could not save: {exc}", exc=exc), tr("Save"), wx.OK | wx.ICON_ERROR, self
+            )
             return False
         self._saved = text
-        announce("Saved")
+        announce(tr("Saved"))
         return True
 
     def _close(self) -> None:
         """Close, asking first when an edit has not been saved."""
         if self._editing and self.viewer.GetValue() != self._saved:
             answer = wx.MessageBox(
-                "Save your changes?", "Save", wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION, self
+                tr("Save your changes?"), tr("Save"), wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION, self
             )
             if answer == wx.CANCEL or (answer == wx.YES and not self._save()):
                 return
@@ -4035,7 +4045,7 @@ class MuseAiDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(wx.StaticText(self, label=f"&{view.title()}:"), 0, wx.ALL, pad)
         self.list = wx.ListBox(self)
-        self.list.SetName(f"muse.ai {view}")
+        self.list.SetName(tr("muse.ai {view}", view=view))
         self.list.SetMinSize(self.FromDIP(wx.Size(620, 340)))
         self.list.Bind(wx.EVT_LISTBOX, lambda _e: self._selection_changed())
         self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._read())
@@ -4043,7 +4053,7 @@ class MuseAiDialog(wx.Dialog):
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.ALL, pad)
         buttons = wx.WrapSizer(wx.HORIZONTAL)
-        self.read = wx.Button(self, label="&Read")
+        self.read = wx.Button(self, label=tr("&Read"))
         self.read.Bind(wx.EVT_BUTTON, lambda _e: self._read())
         self.read.SetDefault()
         buttons.Add(self.read, 0, wx.RIGHT, pad)
@@ -4051,7 +4061,7 @@ class MuseAiDialog(wx.Dialog):
             self.dismiss
         ) = None
         if view != "approvals":
-            self.discuss = wx.Button(self, label="&Discuss in chat")
+            self.discuss = wx.Button(self, label=tr("&Discuss in chat"))
             self.discuss.Bind(wx.EVT_BUTTON, lambda _e: self._discuss())
             buttons.Add(self.discuss, 0, wx.RIGHT, pad)
         if view in ("feed", "ideas", "schedules", "suggestions"):
@@ -4060,32 +4070,34 @@ class MuseAiDialog(wx.Dialog):
             self.run.Bind(wx.EVT_BUTTON, lambda _e: self._run())
             buttons.Add(self.run, 0, wx.RIGHT, pad)
         if view == "feed":
-            self.links = wx.Button(self, label="Open &link…")
+            self.links = wx.Button(self, label=tr("Open &link…"))
             self.links.Bind(wx.EVT_BUTTON, lambda _e: self._open_link())
             buttons.Add(self.links, 0, wx.RIGHT, pad)
         if view == "schedules":
-            self.history = wx.Button(self, label="Run &history")
+            self.history = wx.Button(self, label=tr("Run &history"))
             self.history.Bind(wx.EVT_BUTTON, lambda _e: self._history())
             buttons.Add(self.history, 0, wx.RIGHT, pad)
         if view == "goals":
-            self.manage = wx.Button(self, label="&Manage goal…")
+            self.manage = wx.Button(self, label=tr("&Manage goal…"))
             self.manage.Bind(wx.EVT_BUTTON, lambda _e: self._manage_goal())
-            self.suggestions = wx.Button(self, label="&Suggestions…")
+            self.suggestions = wx.Button(self, label=tr("&Suggestions…"))
             self.suggestions.Bind(wx.EVT_BUTTON, lambda _e: self._suggestions())
             buttons.Add(self.manage, 0, wx.RIGHT, pad)
             buttons.Add(self.suggestions, 0, wx.RIGHT, pad)
         if view == "suggestions":
-            self.dismiss = wx.Button(self, label="D&ismiss suggestion")
+            self.dismiss = wx.Button(self, label=tr("D&ismiss suggestion"))
             self.dismiss.Bind(wx.EVT_BUTTON, lambda _e: self._dismiss())
             buttons.Add(self.dismiss, 0, wx.RIGHT, pad)
-        self.decide = wx.Button(self, label="&Decide approval…") if view == "approvals" else None
+        self.decide = (
+            wx.Button(self, label=tr("&Decide approval…")) if view == "approvals" else None
+        )
         if self.decide:
             self.decide.Bind(wx.EVT_BUTTON, lambda _e: self._decide())
             buttons.Add(self.decide, 0, wx.RIGHT, pad)
-        self.refresh_button = wx.Button(self, label="Re&fresh")
+        self.refresh_button = wx.Button(self, label=tr("Re&fresh"))
         self.refresh_button.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
         buttons.Add(self.refresh_button, 0, wx.RIGHT, pad)
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, "Close"))
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")))
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetSizerAndFit(sizer)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
@@ -4256,7 +4268,7 @@ class MuseAiDialog(wx.Dialog):
         url = urls[0]
         if len(urls) > 1:
             with wx.SingleChoiceDialog(
-                self, "Choose a link to open:", "Article links", urls
+                self, tr("Choose a link to open:"), tr("Article links"), urls
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
                     return
@@ -4324,7 +4336,7 @@ class MuseAiDialog(wx.Dialog):
         if choices:
             with wx.SingleChoiceDialog(
                 self,
-                "What would you like to run?",
+                tr("What would you like to run?"),
                 museai_item_title(self.view, item),
                 ["Whole idea", "Choose parts…"],
             ) as dialog:
@@ -4336,7 +4348,7 @@ class MuseAiDialog(wx.Dialog):
                     str((part.get("content") or {}).get("title") or part["id"]) for part in choices
                 ]
                 with wx.MultiChoiceDialog(
-                    self, "Choose parts to run:", "Run selected parts", labels
+                    self, tr("Choose parts to run:"), tr("Run selected parts"), labels
                 ) as dialog:
                     dialog.SetSelections(
                         [i for i, part in enumerate(choices) if part.get("isSelected") is not False]
@@ -4353,7 +4365,7 @@ class MuseAiDialog(wx.Dialog):
     def _run_finished(self, result: object, item: dict) -> None:
         from museai_backend import museai_action_session, museai_item_title
 
-        announce("muse.ai accepted the action.")
+        announce(tr("muse.ai accepted the action."))
         session = museai_action_session(cast(dict, result))
         if session:
             self.chat_request = ("follow", session, museai_item_title(self.view, item))
@@ -4405,7 +4417,7 @@ class MuseAiDialog(wx.Dialog):
 
         def dismissed(_value: object) -> None:
             self._refresh()
-            announce("Suggestion dismissed.")
+            announce(tr("Suggestion dismissed."))
 
         self._start_action(
             "Dismissing suggestion…",
@@ -4431,7 +4443,9 @@ class MuseAiDialog(wx.Dialog):
             "Retire",
             "Delete goal",
         ]
-        with wx.SingleChoiceDialog(self, "Choose an action:", "Manage goal", options) as dialog:
+        with wx.SingleChoiceDialog(
+            self, tr("Choose an action:"), tr("Manage goal"), options
+        ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
                 return
             choice = dialog.GetSelection()
@@ -4446,7 +4460,7 @@ class MuseAiDialog(wx.Dialog):
             choice == 5
             and wx.MessageBox(
                 f"Delete the goal {item.get('title', '')}?",
-                "Delete goal",
+                tr("Delete goal"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -4470,15 +4484,15 @@ class MuseAiDialog(wx.Dialog):
 
         item = cast(dict, value)
         with wx.TextEntryDialog(
-            self, "Goal title:", "Edit goal", str(item.get("title", ""))
+            self, tr("Goal title:"), tr("Edit goal"), str(item.get("title", ""))
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
                 return
             title = dialog.GetValue()
         with wx.TextEntryDialog(
             self,
-            "Goal description:",
-            "Edit goal",
+            tr("Goal description:"),
+            tr("Edit goal"),
             str(item.get("description", "")),
             style=wx.OK | wx.CANCEL | wx.TE_MULTILINE,
         ) as dialog:
@@ -4493,7 +4507,7 @@ class MuseAiDialog(wx.Dialog):
 
     def _goal_updated(self, _value: object) -> None:
         self._refresh()
-        announce("Goal updated.")
+        announce(tr("Goal updated."))
 
     def _read(self) -> None:
         from museai_backend import museai_read_item, museai_item_text, museai_item_title
@@ -4534,7 +4548,7 @@ class MuseAiDialog(wx.Dialog):
             False,
             later=True,
         )
-        dialog.FindWindow(PermissionDialog.ALLOW).SetLabel("&Allow once")
+        dialog.FindWindow(PermissionDialog.ALLOW).SetLabel(tr("&Allow once"))
         dialog.FindWindow(PermissionDialog.ALLOW).Enable("allow_once" in allowed)
         dialog.FindWindow(PermissionDialog.DENY).Enable("deny" in allowed)
         try:
@@ -4546,11 +4560,11 @@ class MuseAiDialog(wx.Dialog):
             return
         decision = "allow_once" if choice == PermissionDialog.ALLOW else "deny"
         if decision not in allowed:
-            announce("This approval needs a different choice in the muse.ai app.")
+            announce(tr("This approval needs a different choice in the muse.ai app."))
             return
 
         def decided(_value: object) -> None:
-            announce("Allowed once" if decision == "allow_once" else "Denied")
+            announce(tr("Allowed once") if decision == "allow_once" else tr("Denied"))
             self._refresh()
 
         self._start_action(
@@ -4610,7 +4624,7 @@ class AgentFileList(wx.Dialog):
             buttons.Add(button, 0, wx.RIGHT, self.FromDIP(8))
             if id_ == wx.ID_OPEN:
                 button.SetDefault()
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, "Back"))
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Back")))
 
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -4641,7 +4655,7 @@ class AddMemoryDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, folders: list[Path]):
         super().__init__(
-            parent, title="Add Memory", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Add Memory"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         grid = wx.FlexGridSizer(cols=2, vgap=self.FromDIP(6), hgap=self.FromDIP(8))
         grid.AddGrowableCol(1)
@@ -4688,7 +4702,9 @@ class AddAgentDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, backend: str):
         super().__init__(
-            parent, title=f"Add {backend} Agent", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent,
+            title=tr("Add {backend} Agent", backend=backend),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         grid = wx.FlexGridSizer(cols=2, vgap=self.FromDIP(6), hgap=self.FromDIP(8))
         grid.AddGrowableCol(1)
@@ -4735,13 +4751,13 @@ class AddNoteDialog(wx.Dialog):
         if places:
             self.place.SetSelection(0)
         self.text = wx.TextCtrl(self, style=wx.TE_MULTILINE)
-        self.text.SetName("Text")
+        self.text.SetName(tr("Text"))
         self.text.SetMinSize(self.FromDIP(wx.Size(480, 140)))
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(wx.StaticText(self, label=place), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         sizer.Add(self.place, 0, wx.EXPAND | wx.ALL, pad)
-        sizer.Add(wx.StaticText(self, label="&Text:"), 0, wx.LEFT | wx.RIGHT, pad)
+        sizer.Add(wx.StaticText(self, label=tr("&Text:")), 0, wx.LEFT | wx.RIGHT, pad)
         sizer.Add(self.text, 1, wx.EXPAND | wx.ALL, pad)
         sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -4886,7 +4902,7 @@ class AboutModelsDialog(wx.Dialog):
         on_refresh=None,
     ):
         super().__init__(
-            parent, title="About models", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("About models"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self._backend_id = backend_id
         self._backend_name = backend_name
@@ -4899,11 +4915,15 @@ class AboutModelsDialog(wx.Dialog):
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
         intro = wx.StaticText(
-            self, label=f"Models {backend_name} offers. Arrow to one to hear about it."
+            self,
+            label=tr(
+                "Models {backend_name} offers. Arrow to one to hear about it.",
+                backend_name=backend_name,
+            ),
         )
         sizer.Add(intro, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.list = wx.ListBox(self)
-        self.list.SetName("About models")
+        self.list.SetName(tr("About models"))
         self.list.SetHelpText(
             "Use selected model chooses the highlighted model. Refresh model "
             "list asks the backend again and sends nothing."
@@ -4911,14 +4931,14 @@ class AboutModelsDialog(wx.Dialog):
         self.list.SetMinSize(self.FromDIP(wx.Size(620, 300)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        self.use_button = wx.Button(self, label="&Use selected model")
+        self.use_button = wx.Button(self, label=tr("&Use selected model"))
         self.use_button.Bind(wx.EVT_BUTTON, self._on_use_click)
         buttons.Add(self.use_button, 0, wx.RIGHT, pad)
         if on_refresh is not None:
-            refresh = wx.Button(self, label="Ref&resh model list")
+            refresh = wx.Button(self, label=tr("Ref&resh model list"))
             refresh.Bind(wx.EVT_BUTTON, self._on_refresh_click)
             buttons.Add(refresh, 0, wx.RIGHT, pad)
-        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
         buttons.Add(close, 0, wx.RIGHT, pad)
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -4971,14 +4991,14 @@ class AboutModelsDialog(wx.Dialog):
         return ""
 
     def _on_refresh_click(self, _event) -> None:
-        announce("Refreshing the model list.")
+        announce(tr("Refreshing the model list."))
         if self._on_refresh is not None:
             self._on_refresh(self)
 
     def _on_use_click(self, _event) -> None:
         model = self._chosen_model()
         if not model:
-            announce("Select a model first.")
+            announce(tr("Select a model first."))
             return
         self.selected_model = model
         if self._on_use is not None:
@@ -5024,7 +5044,7 @@ class ModelDialog(wx.Dialog):
         api_credits_on: bool = False,
         on_refresh=None,
     ):
-        super().__init__(parent, title="Model")
+        super().__init__(parent, title=tr("Model"))
         self._options = options
         self._backend_name = backend_name
         self._backend_id = backend_id
@@ -5075,7 +5095,9 @@ class ModelDialog(wx.Dialog):
             choices=[self._model_keep, *self._model_by_choice],
             style=wx.CB_DROPDOWN,
         )
-        self.model_box.SetName(f"Model for {tab_name}" if tab_name else "Model")
+        self.model_box.SetName(
+            tr("Model for {tab_name}", tab_name=tab_name) if tab_name else tr("Model")
+        )
         initial_model = (
             AUTO_MODEL_CHOICE
             if selected_model == AUTO_MODEL and allow_auto_model
@@ -5101,7 +5123,9 @@ class ModelDialog(wx.Dialog):
         effort_label = wx.StaticText(self, label=effort_caption)
         # wx.Choice, not a read-only wx.ComboBox: one Tab stop on GTK too.
         self.effort_box = wx.Choice(self, choices=self._effort_choices(self._underlying_model()))
-        self.effort_box.SetName(f"Effort for {tab_name}" if tab_name else "Effort")
+        self.effort_box.SetName(
+            tr("Effort for {tab_name}", tab_name=tab_name) if tab_name else tr("Effort")
+        )
         self._select_effort(selected_effort)
 
         # rows=0: the agent rows are only there for Claude, and a grid with
@@ -5124,13 +5148,15 @@ class ModelDialog(wx.Dialog):
         sizer.Add(grid, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
         effort_note = wx.StaticText(
             self,
-            label="Changing the model keeps your effort level. If the new model "
-            "does not take that level, the backend's default applies. "
-            "About models says what each model is for and what it takes.",
+            label=tr(
+                "Changing the model keeps your effort level. If the new model "
+                "does not take that level, the backend's default applies. "
+                "About models says what each model is for and what it takes."
+            ),
         )
         effort_note.Wrap(self.FromDIP(520))
         sizer.Add(effort_note, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        about_button = wx.Button(self, label="&About models…")
+        about_button = wx.Button(self, label=tr("&About models…"))
         about_button.Bind(wx.EVT_BUTTON, lambda _e: self._open_about())
         sizer.Add(about_button, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         if buttons is not None:
@@ -5266,22 +5292,22 @@ class ModelDialog(wx.Dialog):
             known.append(claude_session.Agent(selected))
         self._agents: list[Optional[claude_session.Agent]] = [None, *known]
         # Before the list: GTK names a list after the label made just before it.
-        agent_label = wx.StaticText(self, label="Run as &agent:")
+        agent_label = wx.StaticText(self, label=tr("Run as &agent:"))
         self.agent_box = wx.Choice(
             self, choices=[AGENT_NONE_LABEL, *(agent.label() for agent in known)]
         )
-        self.agent_box.SetName("Run as agent")
+        self.agent_box.SetName(tr("Run as agent"))
         chosen = [agent.name if agent else "" for agent in self._agents].index(selected)
         self.agent_box.SetSelection(chosen)
         self.agent_about = wx.TextCtrl(
             self, style=wx.TE_MULTILINE | wx.TE_READONLY, size=self.FromDIP(wx.Size(420, 90))
         )
-        self.agent_about.SetName("Agent description")
+        self.agent_about.SetName(tr("Agent description"))
         self.agent_box.Bind(wx.EVT_CHOICE, lambda _event: self._show_agent_about())
         self._show_agent_about()
         grid.Add(agent_label, 0, wx.ALIGN_CENTER_VERTICAL)
         grid.Add(self.agent_box, 1, wx.EXPAND)
-        grid.Add(wx.StaticText(self, label="Agent descri&ption:"), 0, wx.ALIGN_TOP)
+        grid.Add(wx.StaticText(self, label=tr("Agent descri&ption:")), 0, wx.ALIGN_TOP)
         grid.Add(self.agent_about, 1, wx.EXPAND)
 
     def _show_agent_about(self) -> None:
@@ -5351,15 +5377,15 @@ class SubagentDialog(wx.Dialog):
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.agent_id = agent_id
-        self.status_label = wx.StaticText(self, label=f"Status: {entry.status}")
-        activity_label = wx.StaticText(self, label="Activity:")
+        self.status_label = wx.StaticText(self, label=tr("Status: {status}", status=entry.status))
+        activity_label = wx.StaticText(self, label=tr("Activity:"))
         self.log = wx.TextCtrl(
             self,
             value="\n".join(entry.lines),
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
         )
-        self.log.SetName("Subagent activity")
-        close = wx.Button(self, wx.ID_CLOSE, "Close")
+        self.log.SetName(tr("Subagent activity"))
+        close = wx.Button(self, wx.ID_CLOSE, tr("Close"))
         close.Bind(wx.EVT_BUTTON, lambda _e: self.EndModal(wx.ID_CLOSE))
         self.SetEscapeId(wx.ID_CLOSE)
         pad = self.FromDIP(PAD)
@@ -5381,7 +5407,7 @@ class SubagentDialog(wx.Dialog):
 
     def update(self, entry: SubagentEntry, line: str) -> None:
         self.SetTitle(self._title_for(entry))
-        self.status_label.SetLabel(f"Status: {entry.status}")
+        self.status_label.SetLabel(tr("Status: {status}", status=entry.status))
         if not line:
             return
         caret = self.log.GetInsertionPoint()
@@ -5556,22 +5582,22 @@ class ConnectDialog(wx.Dialog):
     """
 
     def __init__(self, parent: wx.Window):
-        super().__init__(parent, title="Connect a provider to opencode")
+        super().__init__(parent, title=tr("Connect a provider to opencode"))
         self._providers: List[tuple[str, str]] = []
         self._connected: set[str] = set()
         self._busy = False
 
-        self.status = wx.StaticText(self, label="Reading opencode's provider list…")
+        self.status = wx.StaticText(self, label=tr("Reading opencode's provider list…"))
         self.status.Wrap(self.FromDIP(520))
 
-        list_label = wx.StaticText(self, label="&Providers:")
+        list_label = wx.StaticText(self, label=tr("&Providers:"))
         self.list = wx.ListBox(self, choices=[], style=wx.LB_SINGLE)
-        self.list.SetName("Providers")
+        self.list.SetName(tr("Providers"))
         self.list.SetMinSize(self.FromDIP(wx.Size(420, 260)))
 
-        self.connect_btn = wx.Button(self, label="&Connect…")
-        self.disconnect_btn = wx.Button(self, label="&Disconnect")
-        close_btn = wx.Button(self, wx.ID_CANCEL, "Close")
+        self.connect_btn = wx.Button(self, label=tr("&Connect…"))
+        self.disconnect_btn = wx.Button(self, label=tr("&Disconnect"))
+        close_btn = wx.Button(self, wx.ID_CANCEL, tr("Close"))
         self.connect_btn.Bind(wx.EVT_BUTTON, lambda _e: self._connect())
         self.disconnect_btn.Bind(wx.EVT_BUTTON, lambda _e: self._disconnect())
         self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._connect())
@@ -5694,7 +5720,7 @@ class ConnectDialog(wx.Dialog):
                     # with no answer; ask for the value in words instead.
                     prompt = {**prompt, "type": "text"}
                 else:
-                    with wx.SingleChoiceDialog(self, message, "Connect", labels) as dlg:
+                    with wx.SingleChoiceDialog(self, message, tr("Connect"), labels) as dlg:
                         chosen = dlg.GetSelection() if dlg.ShowModal() == wx.ID_OK else -1
                     if chosen < 0:
                         return None
@@ -5702,7 +5728,7 @@ class ConnectDialog(wx.Dialog):
                     continue
             placeholder = str(prompt.get("placeholder") or "")
             label = f"{message}\n{placeholder}" if placeholder else message
-            with wx.TextEntryDialog(self, label, "Connect") as dlg:
+            with wx.TextEntryDialog(self, label, tr("Connect")) as dlg:
                 if dlg.ShowModal() != wx.ID_OK:
                     return None
                 answers[key] = dlg.GetValue().strip()
@@ -5711,7 +5737,7 @@ class ConnectDialog(wx.Dialog):
                 self,
                 f"Paste the API key for {self._selected_name()}.\n"
                 "It is stored by opencode, not by BlindPilot.",
-                "Connect",
+                tr("Connect"),
                 style=wx.TE_PASSWORD | wx.OK | wx.CANCEL,
             ) as dlg:
                 if dlg.ShowModal() != wx.ID_OK:
@@ -5727,7 +5753,7 @@ class ConnectDialog(wx.Dialog):
             return
         provider_id = self._selected_id()
         if not provider_id:
-            announce("Choose a provider first.")
+            announce(tr("Choose a provider first."))
             return
         name = self._selected_name()
         self._set_busy(True, f"Asking opencode how {name} can be signed in to…")
@@ -5751,7 +5777,7 @@ class ConnectDialog(wx.Dialog):
         else:
             labels = [str(method.get("label") or method.get("type") or "") for method in methods]
             with wx.SingleChoiceDialog(
-                self, f"How do you want to sign in to {name}?", "Connect", labels
+                self, tr("How do you want to sign in to {name}?", name=name), tr("Connect"), labels
             ) as dlg:
                 if dlg.ShowModal() != wx.ID_OK:
                     self._set_busy(False, "Sign-in cancelled.")
@@ -5807,13 +5833,13 @@ class ConnectDialog(wx.Dialog):
             # no default browser is not left with nothing to go on.
             opened = _open_web_page(url)
             if not opened:
-                announce(f"Could not open a browser. The sign-in address is {url}")
+                announce(tr("Could not open a browser. The sign-in address is {url}", url=url))
         if str(authorization.get("method")) == "code":
             self._set_busy(False, f"Finish signing in to {name} in your browser.")
             with wx.TextEntryDialog(
                 self,
                 f"{instructions or 'Sign in, then paste the code it gives you.'}\n\n{url}",
-                "Connect",
+                tr("Connect"),
             ) as dlg:
                 if dlg.ShowModal() != wx.ID_OK:
                     self._set_busy(False, "Sign-in cancelled.")
@@ -5844,15 +5870,15 @@ class ConnectDialog(wx.Dialog):
         provider_id = self._selected_id()
         name = self._selected_name()
         if not provider_id:
-            announce("Choose a provider first.")
+            announce(tr("Choose a provider first."))
             return
         if provider_id not in self._connected:
-            announce(f"{name} is not connected.")
+            announce(tr("{name} is not connected.", name=name))
             return
         if (
             wx.MessageBox(
-                f"Sign opencode out of {name}?",
-                "Disconnect",
+                tr("Sign opencode out of {name}?", name=name),
+                tr("Disconnect"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -5903,7 +5929,7 @@ class SessionFilterDialog(wx.Dialog):
 
     def __init__(self, parent, categories, excluded, records):
         super().__init__(
-            parent, title="Filter Sessions", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Filter Sessions"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self.records = records
         self.boxes: dict[str, wx.CheckListBox] = {}
@@ -5924,10 +5950,10 @@ class SessionFilterDialog(wx.Dialog):
             self.boxes[name] = box
             grid.Add(box, 1, wx.EXPAND)
         root.Add(grid, 1, wx.ALL | wx.EXPAND, pad)
-        root.Add(wx.StaticText(self, label="&Count:"), 0, wx.LEFT, pad)
-        self.count = wx.TextCtrl(self, style=wx.TE_READONLY, name="Count")
+        root.Add(wx.StaticText(self, label=tr("&Count:")), 0, wx.LEFT, pad)
+        self.count = wx.TextCtrl(self, style=wx.TE_READONLY, name=tr("Count"))
         root.Add(self.count, 0, wx.ALL | wx.EXPAND, pad)
-        reset = wx.Button(self, label="&Reset")
+        reset = wx.Button(self, label=tr("&Reset"))
         reset.Bind(wx.EVT_BUTTON, self._reset)
         root.Add(reset, 0, wx.LEFT, pad)
         root.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALL | wx.EXPAND, pad)
@@ -6083,24 +6109,26 @@ class ExpressDialog(wx.Dialog):
     """
 
     def __init__(self, parent: wx.Window, rows: Sequence[ExpressRow], frame) -> None:
-        super().__init__(parent, title="Express", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        super().__init__(
+            parent, title=tr("Express"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+        )
         self._frame = frame
         self.action = "restore"
         self.chosen: Optional[ExpressRow] = None
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
         self.summary = wx.StaticText(self, label=express_summary(rows))
-        self.summary.SetName("Express summary")
+        self.summary.SetName(tr("Express summary"))
         sizer.Add(self.summary, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         sizer.Add(
-            wx.StaticText(self, label="&Tabs:"),
+            wx.StaticText(self, label=tr("&Tabs:")),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
             pad,
         )
         self.excluded = _excluded("express_filter")
         self.list = wx.ListBox(self)
-        self.list.SetName("Express")
+        self.list.SetName(tr("Express"))
         self.list.SetHelpText(
             "Enter switches to the tab. Shift+Enter reads its latest reply. Alt+R replies to it. "
             "The Applications key has more."
@@ -6109,18 +6137,18 @@ class ExpressDialog(wx.Dialog):
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        switch = wx.Button(self, label="S&witch to tab")
+        switch = wx.Button(self, label=tr("S&witch to tab"))
         switch.Bind(wx.EVT_BUTTON, lambda _e: self._switch())
-        read = wx.Button(self, label="Read &latest reply")
+        read = wx.Button(self, label=tr("Read &latest reply"))
         read.Bind(wx.EVT_BUTTON, lambda _e: self._read_latest())
-        reply = wx.Button(self, label="&Reply…")
+        reply = wx.Button(self, label=tr("&Reply…"))
         reply.Bind(wx.EVT_BUTTON, lambda _e: self._reply())
-        refresh = wx.Button(self, label="Re&fresh")
+        refresh = wx.Button(self, label=tr("Re&fresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
-        close = wx.Button(self, wx.ID_CANCEL, "&Close")
-        filters = wx.Button(self, label="Filter &sessions…")
+        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+        filters = wx.Button(self, label=tr("Filter &sessions…"))
         filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter())
-        sort = wx.Button(self, label="S&ort…")
+        sort = wx.Button(self, label=tr("S&ort…"))
         sort.Bind(wx.EVT_BUTTON, lambda _e: self._sort())
         self.order = _load_config().get("express_sort", "Tab order")
         for button in (switch, read, reply, refresh, filters, sort, close):
@@ -6166,7 +6194,7 @@ class ExpressDialog(wx.Dialog):
 
     def _sort(self):
         orders = ["Tab order", "By status", "Newest first", "Oldest first", "By title", "By folder"]
-        with wx.SingleChoiceDialog(self, "Order", "Sort Express", orders) as dlg:
+        with wx.SingleChoiceDialog(self, tr("Order"), tr("Sort Express"), orders) as dlg:
             dlg.SetSelection(orders.index(self.order) if self.order in orders else 0)
             if dlg.ShowModal() == wx.ID_OK:
                 self.order = dlg.GetStringSelection()
@@ -6245,9 +6273,11 @@ class ExpressDialog(wx.Dialog):
         row = self._selected_row()
         text = express_reply_text(row.panel) if row else ""
         if not text:
-            announce("No reply to copy.")
+            announce(tr("No reply to copy."))
         else:
-            announce("Reply copied." if _copy_to_clipboard(text) else "Could not copy reply.")
+            announce(
+                tr("Reply copied.") if _copy_to_clipboard(text) else tr("Could not copy reply.")
+            )
 
     def _items(self, kind: str) -> None:
         """The links or code blocks in the selected tab's latest reply."""
@@ -6256,7 +6286,7 @@ class ExpressDialog(wx.Dialog):
             return
         text = express_reply_text(row.panel)
         if not text:
-            announce("That tab has not replied yet.")
+            announce(tr("That tab has not replied yet."))
             return
         _show_conversation_items(
             self, [("Latest reply", text)], kind, str(getattr(row.panel, "cwd", "") or "")
@@ -6276,7 +6306,7 @@ class ExpressDialog(wx.Dialog):
             wx.MessageBox(
                 f"{row.title} {'is working' if row.state == 'working' else 'needs you'}. "
                 "Close it anyway?",
-                "Close Session",
+                tr("Close Session"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -6295,7 +6325,7 @@ class ExpressDialog(wx.Dialog):
             return
         self._fill(self._frame._express_current_rows(), keep_index=index)
         self.list.SetFocus()
-        announce(f"Closed {row.title}.{kept}")
+        announce(tr("Closed {title}.{kept}", title=row.title, kept=kept))
 
     def _show_menu(self) -> None:
         if self._selected_row() is None:
@@ -6342,17 +6372,21 @@ class ExpressDialog(wx.Dialog):
         pad = self.FromDIP(PAD_DIALOG)
         dlg = wx.Dialog(
             self,
-            title=f"Reply to {row.title}",
+            title=tr("Reply to {title}", title=row.title),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(
-            wx.StaticText(dlg, label=f"Reply to {row.title} ({row.backend}):"),
+            wx.StaticText(
+                dlg, label=tr("Reply to {title} ({backend}):", title=row.title, backend=row.backend)
+            ),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
             pad,
         )
-        box = wx.TextCtrl(dlg, style=wx.TE_MULTILINE | wx.TE_RICH2, name=f"Reply to {row.title}")
+        box = wx.TextCtrl(
+            dlg, style=wx.TE_MULTILINE | wx.TE_RICH2, name=tr("Reply to {title}", title=row.title)
+        )
         box.SetHelpText(
             "Ctrl+Enter sends. Enter starts a new line. Slash commands work "
             "as in that tab's Prompt."
@@ -6362,21 +6396,23 @@ class ExpressDialog(wx.Dialog):
         sizer.Add(
             wx.StaticText(
                 dlg,
-                label="Ctrl+Enter sends. Enter starts a new line. Slash commands "
-                "work as in that tab's Prompt.",
+                label=tr(
+                    "Ctrl+Enter sends. Enter starts a new line. Slash commands "
+                    "work as in that tab's Prompt."
+                ),
             ),
             0,
             wx.LEFT | wx.RIGHT,
             pad,
         )
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        send = wx.Button(dlg, label="&Send reply")
-        cancel = wx.Button(dlg, wx.ID_CANCEL, "&Cancel")
+        send = wx.Button(dlg, label=tr("&Send reply"))
+        cancel = wx.Button(dlg, wx.ID_CANCEL, tr("&Cancel"))
 
         def do_send() -> bool:
             text = box.GetValue().strip()
             if not text:
-                announce("Type a reply first.")
+                announce(tr("Type a reply first."))
                 box.SetFocus()
                 return False
             panel = row.panel
@@ -6386,9 +6422,9 @@ class ExpressDialog(wx.Dialog):
             # opens, a conversation restarts) without starting a turn, so
             # deliver's turn check must not call it a failure.
             if sent or text.startswith("/"):
-                announce(f"Reply sent to {row.title}.")
+                announce(tr("Reply sent to {title}.", title=row.title))
                 return True
-            announce(f"{row.title} is working and cannot take a reply right now.")
+            announce(tr("{title} is working and cannot take a reply right now.", title=row.title))
             return False
 
         def on_send(_event) -> None:
@@ -6477,31 +6513,31 @@ class SendToTabDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, tabs: Sequence[str], message: str):
         super().__init__(
-            parent, title="Send Response to Another Tab",
+            parent, title=tr("Send Response to Another Tab"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )  # fmt: skip
         pad = self.FromDIP(PAD_DIALOG)
         rows = wx.BoxSizer(wx.VERTICAL)
-        rows.Add(wx.StaticText(self, label="Send &to:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.target = wx.ListBox(self, choices=list(tabs), name="Send to")
+        rows.Add(wx.StaticText(self, label=tr("Send &to:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        self.target = wx.ListBox(self, choices=list(tabs), name=tr("Send to"))
         self.target.SetSelection(0)
         rows.Add(self.target, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        rows.Add(wx.StaticText(self, label="&Message:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.message = wx.TextCtrl(self, value=message, style=wx.TE_MULTILINE, name="Message")
+        rows.Add(wx.StaticText(self, label=tr("&Message:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        self.message = wx.TextCtrl(self, value=message, style=wx.TE_MULTILINE, name=tr("Message"))
         self.message.SetHelpText("Enter starts a new line. Shift+Enter writes a plain new line.")
         self.message.Bind(wx.EVT_KEY_DOWN, self._on_message_key)
         self.message.SetMinSize(self.FromDIP(wx.Size(520, 180)))
         rows.Add(self.message, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.relay = wx.CheckBox(self, label="&Keep passing replies between the two tabs")
+        self.relay = wx.CheckBox(self, label=tr("&Keep passing replies between the two tabs"))
         rows.Add(self.relay, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         rows.Add(
-            wx.StaticText(self, label="&Hand-offs before stopping:"),
+            wx.StaticText(self, label=tr("&Hand-offs before stopping:")),
             0, wx.LEFT | wx.RIGHT | wx.TOP, pad,
         )  # fmt: skip
         self.turns = wx.SpinCtrl(self, min=1, max=50, initial=6)
-        name_number_box(self.turns, "Hand-offs before stopping")
+        name_number_box(self.turns, tr("Hand-offs before stopping"))
         rows.Add(self.turns, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.manual = wx.CheckBox(self, label="&Ask me before each hand-off")
+        self.manual = wx.CheckBox(self, label=tr("&Ask me before each hand-off"))
         self.manual.Enable(False)
         rows.Add(self.manual, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.relay.Bind(wx.EVT_CHECKBOX, self._on_relay_toggle)
@@ -6513,18 +6549,23 @@ class SendToTabDialog(wx.Dialog):
             return box
 
         rows.Add(
-            wx.StaticText(self, label="Kin&d of conversation:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad
+            wx.StaticText(self, label=tr("Kin&d of conversation:")),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            pad,
         )
         self.kind = wx.Choice(
-            self, choices=[kind[0] for kind in RELAY_KINDS], name="Kind of conversation"
+            self, choices=[kind[0] for kind in RELAY_KINDS], name=tr("Kind of conversation")
         )
         self.kind.SetSelection(0)
         self.kind.Bind(wx.EVT_CHOICE, self._on_kind)
         rows.Add(self.kind, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.first_role = field("&Role of this session:", "Role of this session")
         self.second_role = field("Role of the recei&ving session:", "Role of the receiving session")
-        rows.Add(wx.StaticText(self, label="Third a&gent:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.third = wx.Choice(self, choices=["None", *tabs], name="Third agent")
+        rows.Add(
+            wx.StaticText(self, label=tr("Third a&gent:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad
+        )
+        self.third = wx.Choice(self, choices=["None", *tabs], name=tr("Third agent"))
         self.third.SetSelection(0)
         rows.Add(self.third, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.third_role = field("Rol&e of the third agent:", "Role of the third agent")
@@ -6532,7 +6573,7 @@ class SendToTabDialog(wx.Dialog):
         if buttons is not None:
             ok = self.FindWindowById(wx.ID_OK, self)
             if ok is not None:
-                ok.SetLabel("&Send")
+                ok.SetLabel(tr("&Send"))
             rows.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(rows)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
@@ -6610,7 +6651,7 @@ class NewSessionDialog(wx.Dialog):
         backend_id: str = "",
         backend_name: str = "",
     ):
-        super().__init__(parent, title="New Session")
+        super().__init__(parent, title=tr("New Session"))
         self._backend_id = backend_id
         self._backend_name = backend_name
         # A model chosen in About models, applied to the new tab by the caller.
@@ -6647,13 +6688,13 @@ class NewSessionDialog(wx.Dialog):
 
         # The name goes first in remote mode because it is the only field that
         # can be answered from here, and tab order is the order of usefulness.
-        name_label = wx.StaticText(self, label="&Name for this session (optional):")
+        name_label = wx.StaticText(self, label=tr("&Name for this session (optional):"))
         self.name_box = wx.TextCtrl(self, value="")
-        self.name_box.SetName("Name for this session, optional")
+        self.name_box.SetName(tr("Name for this session, optional"))
         self.name_box.SetMinSize(self.FromDIP(wx.Size(420, -1)))
         name_help = wx.StaticText(
             self,
-            label="Leave it empty to let the first message name it.",
+            label=tr("Leave it empty to let the first message name it."),
         )
 
         folder_caption = (
@@ -6675,9 +6716,9 @@ class NewSessionDialog(wx.Dialog):
             if recent:
                 threading.Thread(target=self._check_recent, args=(recent,), daemon=True).start()
         self.folder_box.SetName(
-            "Folder on the remote computer, optional"
+            tr("Folder on the remote computer, optional")
             if self._remote_label
-            else "Folder for the new session"
+            else tr("Folder for the new session")
         )
         self.folder_box.SetMinSize(self.FromDIP(wx.Size(420, -1)))
 
@@ -6687,22 +6728,22 @@ class NewSessionDialog(wx.Dialog):
             # No Browse in remote mode: it would open a picker on this machine
             # for a path that has to be valid on another one. An empty control
             # in the tab order is a cost a screen reader pays on every visit.
-            browse_btn = wx.Button(self, label="&Browse…")
+            browse_btn = wx.Button(self, label=tr("&Browse…"))
             browse_btn.Bind(wx.EVT_BUTTON, lambda _e: self._browse())
             folder_row.Add(browse_btn, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, self.FromDIP(PAD))
-            github_btn = wx.Button(self, label="From Git&Hub…")
+            github_btn = wx.Button(self, label=tr("From Git&Hub…"))
             github_btn.Bind(wx.EVT_BUTTON, lambda _e: self._from_github())
             self.github_btn = github_btn
             folder_row.Add(github_btn, 0, wx.ALIGN_CENTER_VERTICAL)
             self.github_status = wx.StaticText(self, label="")
             self.github_status.Hide()
-            self.github_cancel = wx.Button(self, label="&Cancel GitHub operation")
+            self.github_cancel = wx.Button(self, label=tr("&Cancel GitHub operation"))
             self.github_cancel.Bind(wx.EVT_BUTTON, lambda _e: self._cancel_github())
             self.github_cancel.Hide()
-            worktree_box = wx.CheckBox(self, label="Work in a new git &worktree")
-            branch_label = wx.StaticText(self, label="B&ranch for the worktree:")
+            worktree_box = wx.CheckBox(self, label=tr("Work in a new git &worktree"))
+            branch_label = wx.StaticText(self, label=tr("B&ranch for the worktree:"))
             branch_box = wx.TextCtrl(self, value="")
-            branch_box.SetName("Branch for the worktree")
+            branch_box.SetName(tr("Branch for the worktree"))
             branch_box.Disable()
             worktree_box.Bind(
                 wx.EVT_CHECKBOX, lambda _e: branch_box.Enable(worktree_box.IsChecked())
@@ -6734,14 +6775,14 @@ class NewSessionDialog(wx.Dialog):
             name_help.MoveAfterInTabOrder(self.name_box)
 
         about_row = wx.BoxSizer(wx.HORIZONTAL)
-        about_button = wx.Button(self, label="&About models…")
+        about_button = wx.Button(self, label=tr("&About models…"))
         about_button.Bind(wx.EVT_BUTTON, lambda _e: self._about_models())
         about_row.Add(about_button, 0, wx.RIGHT, pad)
         about_hint = wx.StaticText(
             self,
             label=f"What each {backend_name or 'backend'} model is for, and what it takes."
             if backend_name
-            else "What each model is for, and what it takes.",
+            else tr("What each model is for, and what it takes."),
         )
         about_row.Add(about_hint, 0, wx.ALIGN_CENTER_VERTICAL)
         rows.Add(about_row, 0, wx.EXPAND | wx.ALL, pad)
@@ -6806,7 +6847,7 @@ class NewSessionDialog(wx.Dialog):
                 done(found)
 
         threading.Thread(target=work, daemon=True).start()
-        wx.CallLater(1000, lambda: announce("Checking the folder") if current() else None)
+        wx.CallLater(1000, lambda: announce(tr("Checking the folder")) if current() else None)
 
     def _about_models(self) -> None:
         """About the models the new session's backend offers, probed off-thread."""
@@ -6825,7 +6866,7 @@ class NewSessionDialog(wx.Dialog):
         if not self:
             return
         if options.error:
-            announce(f"Error: {options.error}")
+            announce(tr("Error: {error}", error=options.error))
         dlg = AboutModelsDialog(
             self,
             self._backend_id or BACKEND_CLAUDE,
@@ -6858,7 +6899,7 @@ class NewSessionDialog(wx.Dialog):
 
     def _use_about_model(self, model: str) -> None:
         self.about_model = model
-        announce(f"Model set to {model} for the new session.")
+        announce(tr("Model set to {model} for the new session.", model=model))
 
     def _browse(self) -> None:
         typed = os.path.expanduser(self.folder_box.GetValue().strip().strip('"'))
@@ -6870,7 +6911,7 @@ class NewSessionDialog(wx.Dialog):
     def _browse_from(self, start: str) -> None:
         with wx.DirDialog(
             self,
-            "Choose a folder for the new session",
+            tr("Choose a folder for the new session"),
             defaultPath=os.path.expanduser(start or self._default_dir),
             style=wx.DD_DEFAULT_STYLE,
         ) as dlg:
@@ -6880,7 +6921,7 @@ class NewSessionDialog(wx.Dialog):
         self.folder_box.SetValue(path)
         self.folder_box.SetInsertionPointEnd()
         self.folder_box.SetFocus()
-        announce(f"Folder set to {path}")
+        announce(tr("Folder set to {path}", path=path))
 
     def _from_github(self) -> None:
         """List repositories without holding up the New Session dialog."""
@@ -6981,7 +7022,7 @@ class NewSessionDialog(wx.Dialog):
         if self._stop_github():
             self._finish_github()
             self.github_btn.SetFocus()
-            announce("GitHub operation cancelled")
+            announce(tr("GitHub operation cancelled"))
 
     def _github_listed(
         self, serial: int, listed: Optional[subprocess.CompletedProcess[str]], error: str
@@ -7005,13 +7046,15 @@ class NewSessionDialog(wx.Dialog):
         typed_choice = "Type a repository name (owner/name)\u2026"
         self.github_btn.SetFocus()
         with wx.SingleChoiceDialog(
-            self, "Repository:", "From GitHub", [typed_choice, *repos]
+            self, tr("Repository:"), tr("From GitHub"), [typed_choice, *repos]
         ) as pick:
             if pick.ShowModal() != wx.ID_OK:
                 return
             repo = pick.GetStringSelection()
         if repo == typed_choice:
-            with wx.TextEntryDialog(self, "Repository, as owner/name:", "From GitHub") as ask:
+            with wx.TextEntryDialog(
+                self, tr("Repository, as owner/name:"), tr("From GitHub")
+            ) as ask:
                 if ask.ShowModal() != wx.ID_OK:
                     return
                 repo = ask.GetValue().strip()
@@ -7065,7 +7108,7 @@ class NewSessionDialog(wx.Dialog):
             return
         self.folder_box.SetValue(target)
         self.folder_box.SetFocus()
-        announce(f"Folder set to {target}")
+        announce(tr("Folder set to {target}", target=target))
 
     def _on_cancel_dialog(self, event: wx.CommandEvent) -> None:
         self._stop_github()
@@ -7129,7 +7172,9 @@ class NewSessionDialog(wx.Dialog):
         # The modal below announces the message itself when it opens, so an
         # explicit announce here would say the same sentence twice -- the
         # duplicate-speech class removed elsewhere in this application.
-        with wx.MessageDialog(self, message, "New Session", style=wx.OK | wx.ICON_WARNING) as warn:
+        with wx.MessageDialog(
+            self, message, tr("New Session"), style=wx.OK | wx.ICON_WARNING
+        ) as warn:
             warn.ShowModal()
         self.folder_box.SetFocus()
 
@@ -7222,7 +7267,7 @@ class DesktopImportDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="Review FreeBuff Desktop import",
+            title=tr("Review FreeBuff Desktop import"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._turns = turns
@@ -7243,7 +7288,9 @@ class DesktopImportDialog(wx.Dialog):
         self.folder_text = wx.StaticText(self, label=folder)
         sizer.Add(self.folder_text, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         sizer.Add(
-            wx.StaticText(self, label=f"Source: {entry.title}, FreeBuff Desktop, read only"),
+            wx.StaticText(
+                self, label=tr("Source: {title}, FreeBuff Desktop, read only", title=entry.title)
+            ),
             0,
             wx.LEFT | wx.RIGHT | wx.BOTTOM,
             pad,
@@ -7261,20 +7308,22 @@ class DesktopImportDialog(wx.Dialog):
         sizer.Add(
             wx.StaticText(
                 self,
-                label="Select &turns to include. Changing a selection rebuilds the edited context:",
+                label=tr(
+                    "Select &turns to include. Changing a selection rebuilds the edited context:"
+                ),
             ),
             0,
             wx.LEFT | wx.RIGHT,
             pad,
         )
-        self.turns = wx.CheckListBox(self, name="Transcript turns to include")
+        self.turns = wx.CheckListBox(self, name=tr("Transcript turns to include"))
         self.turns.SetMinSize(self.FromDIP(wx.Size(650, 120)))
         self._selected_indices = set(range(len(turns)))
         self.turns.Bind(wx.EVT_CHECKLISTBOX, self._turn_checked)
         sizer.Add(self.turns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         page_buttons = wx.BoxSizer(wx.HORIZONTAL)
-        self.previous_page_button = wx.Button(self, label="&Earlier turns")
-        self.next_page_button = wx.Button(self, label="&Next turns")
+        self.previous_page_button = wx.Button(self, label=tr("&Earlier turns"))
+        self.next_page_button = wx.Button(self, label=tr("&Next turns"))
         self.previous_page_button.Bind(wx.EVT_BUTTON, lambda _event: self._previous_turn_page())
         self.next_page_button.Bind(wx.EVT_BUTTON, lambda _event: self._next_turn_page())
         self.page_text = wx.StaticText(self)
@@ -7284,53 +7333,58 @@ class DesktopImportDialog(wx.Dialog):
         sizer.Add(page_buttons, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self._show_turn_page()
         sizer.Add(
-            wx.StaticText(self, label="&Prepared context to send (editable):"),
+            wx.StaticText(self, label=tr("&Prepared context to send (editable):")),
             0,
             wx.LEFT | wx.RIGHT,
             pad,
         )
         self.context = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_RICH2, name="Prepared context to send"
+            self, style=wx.TE_MULTILINE | wx.TE_RICH2, name=tr("Prepared context to send")
         )
         self.context.SetMinSize(self.FromDIP(wx.Size(650, 220)))
         sizer.Add(self.context, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         sizer.Add(
-            wx.StaticText(self, label="Use the prior conversation as:"), 0, wx.LEFT | wx.RIGHT, pad
+            wx.StaticText(self, label=tr("Use the prior conversation as:")),
+            0,
+            wx.LEFT | wx.RIGHT,
+            pad,
         )
         self.intent = wx.RadioBox(
             self,
-            choices=["Background reference", "Continue prior work"],
+            choices=[tr("Background reference"), tr("Continue prior work")],
             majorDimension=1,
             style=wx.RA_SPECIFY_ROWS,
-            name="Import intent",
+            name=tr("Import intent"),
         )
         self.intent.SetSelection(0)
         sizer.Add(self.intent, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         sizer.Add(
             wx.StaticText(
-                self, label="&Fresh instruction (required; governs the new conversation):"
+                self, label=tr("&Fresh instruction (required; governs the new conversation):")
             ),
             0,
             wx.LEFT | wx.RIGHT,
             pad,
         )
         self.instruction = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_RICH2, name="Fresh instruction"
+            self, style=wx.TE_MULTILINE | wx.TE_RICH2, name=tr("Fresh instruction")
         )
         self.instruction.SetMinSize(self.FromDIP(wx.Size(650, 70)))
         sizer.Add(self.instruction, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         if partial:
             self.partial_approval = wx.CheckBox(
                 self,
-                label="I understand this transcript is partial and approve sending the available text",
-                name="Approve sending partial Desktop transcript",
+                label=tr(
+                    "I understand this transcript is partial and approve sending the available text"
+                ),
+                name=tr("Approve sending partial Desktop transcript"),
             )
             sizer.Add(self.partial_approval, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         self.approve_button = self.FindWindow(wx.ID_OK)
         if buttons is not None:
             if self.approve_button is not None:
-                self.approve_button.SetLabel("&Approve and send")
+                self.approve_button.SetLabel(tr("&Approve and send"))
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
         self.Bind(wx.EVT_BUTTON, lambda _event: self._approve(), id=wx.ID_OK)
@@ -7422,24 +7476,24 @@ class DesktopImportDialog(wx.Dialog):
                     "Review the available text and approve it before sending."
                 )
         else:
-            announce("Prepared context updated; review it before approving")
+            announce(tr("Prepared context updated; review it before approving"))
 
     def _approve(self) -> None:
         if not self.context.IsEnabled():
-            announce("Preparing selected context; wait before approving")
+            announce(tr("Preparing selected context; wait before approving"))
             return
         if self._partial and self.partial_approval and not self.partial_approval.GetValue():
-            announce("Partial transcript: approve sending the available text before continuing")
+            announce(tr("Partial transcript: approve sending the available text before continuing"))
             self.partial_approval.SetFocus()
             return
         context = self.context.GetValue().strip()
         instruction = self.instruction.GetValue().strip()
         if not context:
-            announce("Error: Select or enter context before approving")
+            announce(tr("Error: Select or enter context before approving"))
             self.context.SetFocus()
             return
         if not instruction:
-            announce("Error: Enter a fresh instruction before approving")
+            announce(tr("Error: Enter a fresh instruction before approving"))
             self.instruction.SetFocus()
             return
         self.approved_context = context
@@ -7465,7 +7519,7 @@ class HistoryDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, backend: str, cwd: str):
         super().__init__(
             parent,
-            title="Recent Conversations",
+            title=tr("Recent Conversations"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._cwd = cwd
@@ -7482,69 +7536,69 @@ class HistoryDialog(wx.Dialog):
         self._show_hidden = bool(cfg.get("history_show_hidden", False))
 
         # Controls are made in Tab order.
-        list_label = wx.StaticText(self, label="&Conversations:")
+        list_label = wx.StaticText(self, label=tr("&Conversations:"))
         self.list_box = make_conversation_list(self, name="Conversations")
         self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._accept())
         self.list_box.Bind(wx.EVT_LISTBOX, lambda _e: self._conversation_selected())
         self.list_box.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_actions(self.list_box))
-        search_label = wx.StaticText(self, label="&Search:")
+        search_label = wx.StaticText(self, label=tr("&Search:"))
         self.filter_box = wx.TextCtrl(self)
-        self.filter_box.SetName("Search conversations")
-        self.filter_box.SetHint("Part of a title, folder, group or backend")
+        self.filter_box.SetName(tr("Search conversations"))
+        self.filter_box.SetHint(tr("Part of a title, folder, group or backend"))
         self.filter_box.Bind(wx.EVT_TEXT, lambda _e: self._on_search())
         # How many are left, said once typing pauses.
         self._search_timer = wx.CallLater(700, self._say_count)
         self._search_timer.Stop()
 
         self.summary = wx.StaticText(self, label="")
-        self.summary.SetName("Summary")
+        self.summary.SetName(tr("Summary"))
 
         # How the selected conversation ended, to tell apart ones that began
         # alike. Read in the background, a moment after the selection settles.
-        preview_label = wx.StaticText(self, label="Las&t exchange:")
+        preview_label = wx.StaticText(self, label=tr("Las&t exchange:"))
         self.preview = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name="Last exchange"
+            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name=tr("Last exchange")
         )
         self._preview_for: Optional[HistoryEntry] = None
         self._preview_timer = wx.CallLater(300, self._load_preview)
         self._preview_timer.Stop()
 
-        scope_label = wx.StaticText(self, label="Sho&w:")
+        scope_label = wx.StaticText(self, label=tr("Sho&w:"))
         self.scope_picker = wx.Choice(self, choices=list(_HISTORY_SCOPE_LABELS))
-        self.scope_picker.SetName("Show")
+        self.scope_picker.SetName(tr("Show"))
         self.scope_picker.SetSelection(0)
         self.scope_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
 
-        backend_label_text = wx.StaticText(self, label="&Backend:")
+        backend_label_text = wx.StaticText(self, label=tr("&Backend:"))
         self._backend_values = [""] + list(BACKEND_IDS)
         self.backend_picker = wx.Choice(
             self,
             choices=[_HISTORY_ANY_BACKEND] + [BACKEND_LABELS[b] for b in BACKEND_IDS],
         )
-        self.backend_picker.SetName("Backend")
+        self.backend_picker.SetName(tr("Backend"))
         self.backend_picker.SetSelection(
             0 if self.excluded else self._backend_values.index(normalize_backend(backend))
         )
         self.backend_picker.Bind(wx.EVT_CHOICE, lambda _e: self._reload())
 
-        sort_label = wx.StaticText(self, label="So&rt:")
+        sort_label = wx.StaticText(self, label=tr("So&rt:"))
         self.sort_picker = wx.Choice(self, choices=list(_HISTORY_SORTS))
-        self.sort_picker.SetName("Sort")
+        self.sort_picker.SetName(tr("Sort"))
         saved_sort = cfg.get("history_sort")
         self.sort_picker.SetSelection(
             _HISTORY_SORTS.index(saved_sort) if saved_sort in _HISTORY_SORTS else 0
         )
         self.sort_picker.Bind(wx.EVT_CHOICE, lambda _e: self._on_sort())
 
-        filters = wx.Button(self, label="More Fi&lters…")
+        filters = wx.Button(self, label=tr("More Fi&lters…"))
         filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter_sessions())
-        actions = wx.Button(self, label="&Actions…")
+        actions = wx.Button(self, label=tr("&Actions…"))
         actions.Bind(wx.EVT_BUTTON, lambda _e: self._show_actions(actions))
 
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         open_button = self.FindWindow(wx.ID_OK)
         if open_button is not None:
-            open_button.SetLabel("&Open")
+            open_button.SetLabel(tr("&Open"))
 
         pad = self.FromDIP(PAD_DIALOG)
         # Rows 0: as many as there are pickers. Fixing it at 2 made wx refuse
@@ -7613,7 +7667,7 @@ class HistoryDialog(wx.Dialog):
         add("&Bring Back\tDelete" if hidden else "Hi&de\tDelete", self._toggle_hidden, chosen)
         menu.AppendSeparator()
         add("E&xport Shown…", self._export_shown, bool(self._shown))
-        show = menu.AppendCheckItem(wx.ID_ANY, "&Show Hidden Conversations")
+        show = menu.AppendCheckItem(wx.ID_ANY, menu_label("&Show Hidden Conversations"))
         show.Check(self._show_hidden)
         menu.Bind(
             wx.EVT_MENU,
@@ -7900,7 +7954,7 @@ class HistoryDialog(wx.Dialog):
     def _accept(self) -> None:
         selection = self.list_box.GetSelection()
         if selection == wx.NOT_FOUND or selection >= len(self._shown):
-            announce("Error: Choose a conversation first")
+            announce(tr("Error: Choose a conversation first"))
             return
         chosen = self._shown[selection]
         # Opened under the name given here, so the tab says it too.
@@ -7910,11 +7964,11 @@ class HistoryDialog(wx.Dialog):
     def _import(self) -> None:
         selection = self.list_box.GetSelection()
         if selection == wx.NOT_FOUND or selection >= len(self._shown):
-            announce("Error: Choose a FreeBuff Desktop conversation first")
+            announce(tr("Error: Choose a FreeBuff Desktop conversation first"))
             return
         chosen = self._shown[selection]
         if chosen.resumable:
-            announce("Error: Import is available for FreeBuff Desktop conversations")
+            announce(tr("Error: Import is available for FreeBuff Desktop conversations"))
             return
         self.entry = replace(chosen, title=self._title(chosen))
         self.import_desktop = True
@@ -7923,7 +7977,7 @@ class HistoryDialog(wx.Dialog):
     def _current(self) -> Optional[HistoryEntry]:
         selection = self.list_box.GetSelection()
         if selection == wx.NOT_FOUND or selection >= len(self._shown):
-            announce("Error: Choose a conversation first")
+            announce(tr("Error: Choose a conversation first"))
             return None
         return self._shown[selection]
 
@@ -7939,7 +7993,7 @@ class HistoryDialog(wx.Dialog):
         if entry is None:
             return
         with wx.TextEntryDialog(
-            self, "Name (leave blank for the original):", "Rename", self._title(entry)
+            self, tr("Name (leave blank for the original):"), tr("Rename"), self._title(entry)
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
@@ -7975,7 +8029,7 @@ class HistoryDialog(wx.Dialog):
             with wx.MultiChoiceDialog(
                 self,
                 f"Groups for {self._title(entry)}. Check every group it belongs in.",
-                "Groups",
+                tr("Groups"),
                 [*names, new_group],
             ) as dlg:
                 dlg.SetSelections([names.index(name) for name in current if name in names])
@@ -7986,7 +8040,7 @@ class HistoryDialog(wx.Dialog):
             picked = [new_group]
         if new_group in picked:
             picked.remove(new_group)
-            with wx.TextEntryDialog(self, "Name of the new group:", "New Group") as ask:
+            with wx.TextEntryDialog(self, tr("Name of the new group:"), tr("New Group")) as ask:
                 if ask.ShowModal() != wx.ID_OK:
                     return
                 name = " ".join(ask.GetValue().split())
@@ -8007,7 +8061,7 @@ class HistoryDialog(wx.Dialog):
         announce(
             f"In {'groups' if len(picked) > 1 else 'group'} {', '.join(picked)}"
             if picked
-            else "In no group"
+            else tr("In no group")
         )
         self.list_box.SetFocus()
 
@@ -8164,7 +8218,7 @@ class HermesSessionsDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, cwd: str):
         super().__init__(
             parent,
-            title="Hermes Conversations",
+            title=tr("Hermes Conversations"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._cwd = cwd
@@ -8178,17 +8232,17 @@ class HermesSessionsDialog(wx.Dialog):
         self._load_error = ""
         self._announce_refresh = False
 
-        filter_label = wx.StaticText(self, label="&Filter:")
+        filter_label = wx.StaticText(self, label=tr("&Filter:"))
         self.filter_box = wx.TextCtrl(self)
-        self.filter_box.SetName("Filter conversations")
-        self.filter_box.SetHint("Type part of a conversation's first message")
+        self.filter_box.SetName(tr("Filter conversations"))
+        self.filter_box.SetHint(tr("Type part of a conversation's first message"))
         self.filter_box.Bind(wx.EVT_TEXT, lambda _e: self._refresh())
 
-        self.running_only = wx.CheckBox(self, label="Only the ones &running now")
-        self.running_only.SetName("Only the ones running now")
+        self.running_only = wx.CheckBox(self, label=tr("Only the ones &running now"))
+        self.running_only.SetName(tr("Only the ones running now"))
         self.running_only.Bind(wx.EVT_CHECKBOX, lambda _e: self._refresh())
 
-        list_label = wx.StaticText(self, label="&Conversations:")
+        list_label = wx.StaticText(self, label=tr("&Conversations:"))
         self.list_box = make_conversation_list(self, name="Conversations")
         self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._accept())
         # The consequence of the selected row, spoken on arrow keys: attaching
@@ -8197,12 +8251,12 @@ class HermesSessionsDialog(wx.Dialog):
         self.list_box.Bind(wx.EVT_LISTBOX, lambda _e: self._announce_selection())
 
         self.summary = wx.StaticText(self, label="")
-        self.summary.SetName("Summary")
+        self.summary.SetName(tr("Summary"))
 
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         open_button = self.FindWindowById(wx.ID_OK)
         if open_button is not None:
-            open_button.SetLabel("&Open")
+            open_button.SetLabel(tr("&Open"))
 
         pad = self.FromDIP(PAD_DIALOG)
         # The list is what gives the dialog its size; Fit then follows it.
@@ -8284,12 +8338,12 @@ class HermesSessionsDialog(wx.Dialog):
             self._live = set()
             self._refresh()
             self._set_open_enabled(False)
-            announce(f"Error: {error}")
+            announce(tr("Error: {error}", error=error))
             return
         self._entries = entries
         self._live = live
         self._refresh()
-        announce("Refreshed" if refreshing else self.summary.GetLabel())
+        announce(tr("Refreshed") if refreshing else self.summary.GetLabel())
 
     def Destroy(self) -> bool:  # type: ignore[override]
         self._load_task.close()
@@ -8347,13 +8401,13 @@ class HermesSessionsDialog(wx.Dialog):
         if entry is None:
             return
         if self._is_live(entry):
-            announce("Running now. Opening it moves the live turn to this window.")
+            announce(tr("Running now. Opening it moves the live turn to this window."))
 
     # ----- Choosing -----
     def _accept(self) -> None:
         entry = self._selected()
         if entry is None:
-            announce("Error: Choose a conversation first")
+            announce(tr("Error: Choose a conversation first"))
             return
         self.entry = entry
         self.attaching = self._is_live(entry)
@@ -8388,7 +8442,7 @@ class SlashCommandDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, message: str, labels: List[str]):
         super().__init__(
             parent,
-            title="Slash Commands",
+            title=tr("Slash Commands"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         message_text = wx.StaticText(self, label=message)
@@ -8481,21 +8535,21 @@ class SavedPromptsDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, draft: str = ""):
         super().__init__(
-            parent, title="Saved Prompts", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Saved Prompts"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self.prompts = _saved_prompts()
         self.draft = draft
         self.chosen = ""
         # Each label before its control: wxMSW names a control after the
         # static text created just before it.
-        list_label = wx.StaticText(self, label="&Prompts:")
-        self.list_box = wx.ListBox(self, name="Prompts")
-        text_label = wx.StaticText(self, label="Te&xt:")
+        list_label = wx.StaticText(self, label=tr("&Prompts:"))
+        self.list_box = wx.ListBox(self, name=tr("Prompts"))
+        text_label = wx.StaticText(self, label=tr("Te&xt:"))
         self.text = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name="Text"
+            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name=tr("Text")
         )
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        self.use_button = wx.Button(self, wx.ID_OK, "&Use")
+        self.use_button = wx.Button(self, wx.ID_OK, tr("&Use"))
         buttons.Add(self.use_button, 0, wx.RIGHT, self.FromDIP(4))
         for label, action in (
             ("&New…", self._new),
@@ -8511,7 +8565,7 @@ class SavedPromptsDialog(wx.Dialog):
 
             button.Bind(wx.EVT_BUTTON, on_button)
             buttons.Add(button, 0, wx.RIGHT, self.FromDIP(4))
-        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
         buttons.Add(close)
 
         pad = self.FromDIP(PAD_DIALOG)
@@ -8553,21 +8607,23 @@ class SavedPromptsDialog(wx.Dialog):
             announce(said)
         else:
             announce(
-                "Saved prompts could not be written. Check that the settings folder is writable."
+                tr(
+                    "Saved prompts could not be written. Check that the settings folder is writable."
+                )
             )
         self._refresh(selection)
         self.list_box.SetFocus()
 
     def _ask(self, name: str, text: str) -> Optional[dict]:
         """Name, then text. None if either was cancelled or left blank."""
-        with wx.TextEntryDialog(self, "Prompt name:", "Saved Prompt", name) as dlg:
+        with wx.TextEntryDialog(self, tr("Prompt name:"), tr("Saved Prompt"), name) as dlg:
             if dlg.ShowModal() != wx.ID_OK or not dlg.GetValue().strip():
                 return None
             name = dlg.GetValue().strip()
         with wx.TextEntryDialog(
             self,
-            "Prompt text. Enter starts a new line; Tab to OK to save.",
-            "Saved Prompt",
+            tr("Prompt text. Enter starts a new line; Tab to OK to save."),
+            tr("Saved Prompt"),
             text,
             style=wx.TextEntryDialogStyle | wx.TE_MULTILINE,
         ) as dlg:
@@ -8598,8 +8654,8 @@ class SavedPromptsDialog(wx.Dialog):
         name = self.prompts[index]["name"]
         if (
             wx.MessageBox(
-                f"Delete the prompt {name}?",
-                "Delete prompt",
+                tr("Delete the prompt {name}?", name=name),
+                tr("Delete prompt"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -8768,7 +8824,7 @@ class SessionPanel(wx.Panel):
         self._get_backend = get_backend
         self._focus_before = focus_before
         self._focus_after = focus_after
-        self.last_status = "Ready"
+        self.last_status = tr("Ready")
         self._notifications: list[wx.adv.NotificationMessage] = []
 
         # A question this turn asked through its backend's own question tool,
@@ -8911,10 +8967,10 @@ class SessionPanel(wx.Panel):
         self.backend_status = wx.StaticText(
             self, label=f"Backend: {backend_label(self._session_backend)}"
         )
-        self.backend_status.SetName("Backend")
+        self.backend_status.SetName(tr("Backend"))
 
-        cwd_label = wx.StaticText(self, label=f"Working directory: {cwd}")
-        cwd_label.SetName("Working directory")
+        cwd_label = wx.StaticText(self, label=tr("Working directory: {cwd}", cwd=cwd))
+        cwd_label.SetName(tr("Working directory"))
 
         # The subagents the backend has running. Created ahead of the
         # responses so native Tab order puts the list between the tab strip and
@@ -8924,18 +8980,18 @@ class SessionPanel(wx.Panel):
         self._subagent_ids: List[str] = []
         self._subagent_view: Optional[SubagentDialog] = None
         self._subagents_outlive_turn = False
-        self.subagents_label = wx.StaticText(self, label="Subagents running:")
+        self.subagents_label = wx.StaticText(self, label=tr("Subagents running:"))
         self.subagents = wx.ListBox(self, style=wx.LB_SINGLE)
-        self.subagents.SetName("Subagents running")
+        self.subagents.SetName(tr("Subagents running"))
         self.subagents.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._open_subagent())
         self.subagents.Bind(wx.EVT_KEY_DOWN, self._on_subagents_key)
         self.subagents.SetMinSize(wx.Size(-1, self.subagents.GetCharHeight() * 5))
         self.subagents_label.Hide()
         self.subagents.Hide()
 
-        responses_label = wx.StaticText(self, label="Responses:")
+        responses_label = wx.StaticText(self, label=tr("Responses:"))
         self.responses = make_conversation_list(self)
-        self.responses.SetName("Responses")
+        self.responses.SetName(tr("Responses"))
         self.responses.Bind(wx.EVT_LISTBOX_DCLICK, self._on_list_activate)
         self.responses.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
         self.responses.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_row_menu())
@@ -8948,25 +9004,29 @@ class SessionPanel(wx.Panel):
             self,
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
         )
-        self.responses_text.SetName("Responses")
+        self.responses_text.SetName(tr("Responses"))
         self.responses_text.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
         self.responses_text.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_row_menu())
         self.responses_text.Bind(wx.EVT_SET_FOCUS, self._on_text_view_focus)
 
-        prompt_label = self._prompt_label = wx.StaticText(self, label="Prompt:")
+        prompt_label = self._prompt_label = wx.StaticText(self, label=tr("Prompt:"))
         self.prompt = wx.TextCtrl(
             self,
             style=wx.TE_MULTILINE | wx.TE_PROCESS_ENTER | wx.TE_RICH2,
         )
-        self.prompt.SetName("Prompt")
+        self.prompt.SetName(tr("Prompt"))
         self.prompt.DragAcceptFiles(True)
         self.prompt.Bind(wx.EVT_DROP_FILES, lambda event: self._add_attachments(event.GetFiles()))
         self.prompt.SetHint(
-            "Type your prompt. Ctrl+Enter to send, Enter for newline, Ctrl+Up to enter "
-            "responses; Tab returns here from responses."
+            tr(
+                "Type your prompt. Ctrl+Enter to send, Enter for newline, Ctrl+Up to enter "
+                "responses; Tab returns here from responses."
+            )
             if SETTINGS.send_with_ctrl_enter
-            else "Type your prompt. Enter to send, Shift+Enter for newline, Ctrl+Up to enter "
-            "responses; Tab returns here from responses."
+            else tr(
+                "Type your prompt. Enter to send, Shift+Enter for newline, Ctrl+Up to enter "
+                "responses; Tab returns here from responses."
+            )
         )
         self.prompt.Bind(wx.EVT_KEY_DOWN, self._on_prompt_key)
         self.prompt.Bind(wx.EVT_SET_FOCUS, self._on_prompt_focus)
@@ -8980,28 +9040,28 @@ class SessionPanel(wx.Panel):
         self.prompt.SetMinSize(wx.Size(-1, char_h * 5 + self.FromDIP(PAD)))
 
         # Create the buttons in Tab order so native traversal follows the row.
-        self.send_btn = wx.Button(self, label="&Send")
-        self.send_btn.SetName("Send")
+        self.send_btn = wx.Button(self, label=tr("&Send"))
+        self.send_btn.SetName(tr("Send"))
         self.send_btn.Bind(wx.EVT_BUTTON, lambda _e: self.send_now())
         self.send_btn.Bind(wx.EVT_KEY_DOWN, self._on_send_key)
 
         # Everything that can go into a message, as in Conversation, Prompt.
-        self.add_btn = wx.Button(self, label="&Add to Prompt…")
-        self.add_btn.SetName("Add to Prompt")
+        self.add_btn = wx.Button(self, label=tr("&Add to Prompt…"))
+        self.add_btn.SetName(tr("Add to Prompt"))
         self.add_btn.Bind(wx.EVT_BUTTON, lambda _e: self._show_add_menu())
 
         # Steer is enabled only while a run is actually listening.
-        self.steer_btn = wx.Button(self, label="S&teer Task")
-        self.steer_btn.SetName("Steer the running task")
-        self.steer_btn.SetToolTip("Send this message into the task that is already running")
+        self.steer_btn = wx.Button(self, label=tr("S&teer Task"))
+        self.steer_btn.SetName(tr("Steer the running task"))
+        self.steer_btn.SetToolTip(tr("Send this message into the task that is already running"))
         self.steer_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_steer())
         self.steer_btn.Disable()
 
         # Stop follows Steer: the two things you can do to a run in progress sit
         # together. Enabled only while a run is in progress.
-        self.stop_btn = wx.Button(self, label="Stop Tas&k")
-        self.stop_btn.SetName("Stop the running task")
-        self.stop_btn.SetToolTip("Stop the task that is running now")
+        self.stop_btn = wx.Button(self, label=tr("Stop Tas&k"))
+        self.stop_btn.SetName(tr("Stop the running task"))
+        self.stop_btn.SetToolTip(tr("Stop the task that is running now"))
         self.stop_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_stop())
         self.stop_btn.Disable()
 
@@ -9010,9 +9070,9 @@ class SessionPanel(wx.Panel):
         self.working = wx.ActivityIndicator(self)
         self.working.Hide()
 
-        mode_label = wx.StaticText(self, label="Permission mod&e:")
-        self.mode_picker = wx.Choice(self, choices=_MODE_LABELS)
-        self.mode_picker.SetName("Permission mode")
+        mode_label = wx.StaticText(self, label=tr("Permission mod&e:"))
+        self.mode_picker = wx.Choice(self, choices=[tr(label) for label in _MODE_LABELS])
+        self.mode_picker.SetName(tr("Permission mode"))
         self.mode_picker.SetSelection(_MODE_VALUES.index(self.mode))
         self.mode_picker.Bind(wx.EVT_CHOICE, self._on_mode_choice)
         self.mode_picker.Bind(wx.EVT_KEY_DOWN, self._on_mode_key)
@@ -9271,7 +9331,7 @@ class SessionPanel(wx.Panel):
     def _on_text_view_focus(self, event: wx.FocusEvent) -> None:
         event.Skip()
         if _MAC_ANNOUNCE:
-            wx.CallAfter(announce, "Responses, read only edit")
+            wx.CallAfter(announce, tr("Responses, read only edit"))
 
     # ----- Permission mode -----
     def _set_mode(self, value: str) -> None:
@@ -9279,7 +9339,7 @@ class SessionPanel(wx.Panel):
             return
         self.mode = value
         self.mode_picker.SetSelection(_MODE_VALUES.index(value))
-        self._announce(_MODE_DESCRIPTIONS[value])
+        self._announce(tr(_MODE_DESCRIPTIONS[value]))
         # Remembered globally, so new tabs and the next launch start here.
         # After the description: a refusal queues behind it, so the failure is
         # the last thing said rather than the claim sounding like its repair.
@@ -9317,7 +9377,7 @@ class SessionPanel(wx.Panel):
 
         self._museai_main_required = True
         if self._run_in_progress():
-            self._announce("Stop the running task before opening muse.ai's main chat")
+            self._announce(tr("Stop the running task before opening muse.ai's main chat"))
             return
         if self._museai_main_loading:
             self._museai_pending_send |= resume_pending
@@ -9326,7 +9386,7 @@ class SessionPanel(wx.Panel):
         self._museai_pending_send = resume_pending
         self._museai_main_serial += 1
         serial = self._museai_main_serial
-        self._announce("Loading muse.ai's main chat")
+        self._announce(tr("Loading muse.ai's main chat"))
 
         def work() -> None:
             try:
@@ -9379,7 +9439,9 @@ class SessionPanel(wx.Panel):
         the box itself says where the message goes. Both the visible label and
         the control's name change: screen readers take the label from either.
         """
-        name = f"{backend_label(self._backend)} prompt" if shown else "Prompt"
+        name = (
+            tr("{backend} prompt", backend=backend_label(self._backend)) if shown else tr("Prompt")
+        )
         if self.prompt.GetName() != name:
             self.prompt.SetName(name)
             self._prompt_label.SetLabel(f"{name}:")
@@ -9409,11 +9471,11 @@ class SessionPanel(wx.Panel):
         self.mode_picker.Enable(supports_permissions)
         if supports_permissions:
             self.mode_picker.SetToolTip(
-                "Choose how the backend handles sandbox and approval requests"
+                tr("Choose how the backend handles sandbox and approval requests")
             )
         else:
             self.mode_picker.SetToolTip(
-                "muse.ai uses Sentinel approvals. Review them in Model, muse.ai, Approvals."
+                tr("muse.ai uses Sentinel approvals. Review them in Model, muse.ai, Approvals.")
                 if selected == BACKEND_MUSEAI
                 else f"{backend_label(selected)} has no permission modes. It never stops to ask."
             )
@@ -9593,9 +9655,9 @@ class SessionPanel(wx.Panel):
         if agent != self.claude_agent:
             self.claude_agent = agent
             self._announce(
-                f"From the next message, Claude runs as {agent}."
+                tr("From the next message, Claude runs as {agent}.", agent=agent)
                 if agent
-                else "From the next message, Claude runs as its own agent."
+                else tr("From the next message, Claude runs as its own agent.")
             )
         self.set_model(model, effort)
 
@@ -9621,7 +9683,9 @@ class SessionPanel(wx.Panel):
         """/connect — opencode's provider list, as its own command offers it."""
         if self.selected_backend() != BACKEND_OPENCODE:
             self._announce(
-                "Error: /connect is an opencode command. Choose opencode under Model, Backend first"
+                tr(
+                    "Error: /connect is an opencode command. Choose opencode under Model, Backend first"
+                )
             )
             return
         dlg = ConnectDialog(self)
@@ -9667,7 +9731,7 @@ class SessionPanel(wx.Panel):
                 "or switch account."
             )
             return
-        self._announce("Reading banked Codex resets")
+        self._announce(tr("Reading banked Codex resets"))
 
         def work() -> None:
             binary = find_backend_cli(BACKEND_CODEX) or ""
@@ -9679,20 +9743,24 @@ class SessionPanel(wx.Panel):
     def _show_usage_reset(self, binary: str, state: Optional[dict]) -> None:
         """Read the banked resets aloud and ask before spending one."""
         if state is None or not binary:
-            self._announce("Error: Codex is not installed, so banked resets cannot be read")
+            self._announce(tr("Error: Codex is not installed, so banked resets cannot be read"))
             return
         if state.get("failed"):
             self._announce(
-                "Error: Codex did not answer, so banked resets could not be read. "
-                "Check that Codex is signed in, with /status."
+                tr(
+                    "Error: Codex did not answer, so banked resets could not be read. "
+                    "Check that Codex is signed in, with /status."
+                )
             )
             return
         count = int(state.get("banked_count") or 0)
         windows = state.get("windows") or []
         if count < 1:
             self._announce(
-                "No banked Codex resets available. Reset history is kept on the "
-                "web at chatgpt.com/settings/usage, under Usage history."
+                tr(
+                    "No banked Codex resets available. Reset history is kept on the "
+                    "web at chatgpt.com/settings/usage, under Usage history."
+                )
             )
             return
         lines = (
@@ -9722,7 +9790,7 @@ class SessionPanel(wx.Panel):
         self._announce("; ".join(lines))
 
         def spend() -> None:
-            self._announce("Spending one banked Codex reset")
+            self._announce(tr("Spending one banked Codex reset"))
 
             def do_spend() -> None:
                 outcome = codex_consume_banked_reset(binary, 20)
@@ -9733,7 +9801,7 @@ class SessionPanel(wx.Panel):
         if (
             wx.MessageBox(
                 f"{' '.join(lines)}\n\nSpend one banked reset now?",
-                "Spend a banked Codex reset?",
+                tr("Spend a banked Codex reset?"),
                 wx.YES_NO | wx.ICON_QUESTION,
                 self,
             )
@@ -9782,9 +9850,9 @@ class SessionPanel(wx.Panel):
         cancel = held["cancel"]
         self.stop_btn.Enable()
         self._announce(
-            "Checking for another signed-in backend. Stop cancels."
+            tr("Checking for another signed-in backend. Stop cancels.")
             if held["switch"]
-            else "Checking when the usage limit resets. Stop cancels."
+            else tr("Checking when the usage limit resets. Stop cancels.")
         )
 
         def work() -> str:
@@ -9842,7 +9910,7 @@ class SessionPanel(wx.Panel):
                 or getattr(self, "_rewinding_files", False)
                 or self._run_in_progress()
             ):
-                self._announce("Conversation changed. Held turn cancelled.")
+                self._announce(tr("Conversation changed. Held turn cancelled."))
                 return
             if not result:
                 self._announce(error or "No available backend or known reset time. Turn stopped.")
@@ -9850,7 +9918,7 @@ class SessionPanel(wx.Panel):
             target = str(result)
             switching = target != backend
             if not (SETTINGS.switch_on_credit if switching else SETTINGS.auto_continue_at_limit):
-                self._announce("Automatic continuation disabled. Turn stopped.")
+                self._announce(tr("Automatic continuation disabled. Turn stopped."))
                 return
             if held.get("spent"):
                 self._announce(held["spent"])
@@ -9879,7 +9947,7 @@ class SessionPanel(wx.Panel):
 
     def _announce_limit_wait(self, held: dict) -> None:
         if self and self._limit_hold is held:
-            self._announce("This turn will resume when the limit resets. Press Stop to cancel.")
+            self._announce(tr("This turn will resume when the limit resets. Press Stop to cancel."))
 
     def _note_context(self, seen: Optional[tuple[int, int]]) -> None:
         """Keep the context fill the turn reported, and warn once past 80%.
@@ -9997,15 +10065,17 @@ class SessionPanel(wx.Panel):
         else:
             return
         for subject in finished:
-            self._announce(f"Task done: {subject}")
+            self._announce(tr("Task done: {subject}", subject=subject))
 
     def open_task_list(self) -> None:
         """The agent's task list, each step with its state (Ctrl+Shift+J)."""
         tasks = self.task_list.tasks
         if not tasks:
             self._announce(
-                "No task list in this conversation yet. Claude Code, Codex and Copilot keep one "
-                "for longer tasks."
+                tr(
+                    "No task list in this conversation yet. Claude Code, Codex and Copilot keep one "
+                    "for longer tasks."
+                )
             )
             return
         items = [
@@ -10176,7 +10246,7 @@ class SessionPanel(wx.Panel):
         if error:
             if error != getattr(self, "_remote_error", ""):
                 self._remote_error = error
-                self._announce(f"Could not turn on Remote Control: {error}")
+                self._announce(tr("Could not turn on Remote Control: {error}", error=error))
             return
         if not getattr(self, "remote_control", True):
             return
@@ -10193,8 +10263,10 @@ class SessionPanel(wx.Panel):
             )
         if first:
             self._announce(
-                "This session is on Remote Control. Remote Control in Utilities, "
-                "Claude Code Tools copies its claude.ai address."
+                tr(
+                    "This session is on Remote Control. Remote Control in Utilities, "
+                    "Claude Code Tools copies its claude.ai address."
+                )
             )
 
     def _credits_provider(self, backend: str = "") -> str:
@@ -10222,14 +10294,19 @@ class SessionPanel(wx.Panel):
                 if source:
                     self._billing_warned = True
                     self._announce(
-                        f"Note: Claude Code will charge this tab to an API key from {source}, "
-                        "not your Claude subscription."
+                        tr(
+                            "Note: Claude Code will charge this tab to an API key from {source}, not your Claude subscription.",
+                            source=source,
+                        )
                     )
             return True
         company = "Anthropic" if provider == "claude" else "OpenAI"
         if not api_credits.get_key(provider):
             self._announce(
-                f"API credits are on but no {company} key is saved. Open API Credits to add one."
+                tr(
+                    "API credits are on but no {company} key is saved. Open API Credits to add one.",
+                    company=company,
+                )
             )
             return False
         if api_credits.limit_reached(provider):
@@ -10245,14 +10322,14 @@ class SessionPanel(wx.Panel):
             answer = wx.MessageBox(
                 f"Send on API credits? This message is charged to your {company} API key. "
                 f"{api_credits.summary(provider)}.",
-                "API Credits",
+                tr("API Credits"),
                 wx.YES_NO | wx.ICON_QUESTION,
                 self,
             )
             if answer != wx.YES:
                 return False
             self._api_credits_confirmed = confirmed | {provider}
-        self._announce("Sent on API credits.")
+        self._announce(tr("Sent on API credits."))
         return True
 
     def api_credits_menu(self) -> None:
@@ -10262,7 +10339,9 @@ class SessionPanel(wx.Panel):
         provider = SessionPanel._credits_provider(self)
         if not provider:
             self._announce(
-                "API credits are for Claude Code and Codex tabs. Switch this tab to one of them."
+                tr(
+                    "API credits are for Claude Code and Codex tabs. Switch this tab to one of them."
+                )
             )
             return
 
@@ -10299,7 +10378,7 @@ class SessionPanel(wx.Panel):
             self,
             f"{company}: {api_credits.summary(provider)}. {source}, counted on this computer "
             f"only; {bill} shows the bill.",
-            "API Credits",
+            tr("API Credits"),
             choices,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
@@ -10311,9 +10390,9 @@ class SessionPanel(wx.Panel):
             self.api_credits = not on
             self._api_credits_confirmed = set()
             self._announce(
-                "This tab is charged to API credits from your next message."
+                tr("This tab is charged to API credits from your next message.")
                 if self.api_credits
-                else "This tab is charged to your subscription from your next message."
+                else tr("This tab is charged to your subscription from your next message.")
             )
         elif picked == 1:
             SessionPanel._ask_api_key(self, provider)
@@ -10328,7 +10407,7 @@ class SessionPanel(wx.Panel):
                 self,
                 f"{'Per-message' if per_message else 'Overall'} {company} API credits limit, "
                 "in dollars:",
-                "API Credits",
+                tr("API Credits"),
                 f"{current:g}",
             ) as entry:
                 if entry.ShowModal() != wx.ID_OK:
@@ -10340,7 +10419,7 @@ class SessionPanel(wx.Panel):
                 else:
                     api_credits.set_overall_limit(float(text), provider)
             except (ValueError, OSError):
-                self._announce(f"Error: {text} is not an amount")
+                self._announce(tr("Error: {text} is not an amount", text=text))
                 return
             self._announce(api_credits.summary(provider))
         elif picked == 4:
@@ -10349,7 +10428,12 @@ class SessionPanel(wx.Panel):
         else:
             api_credits.set_key("", provider)
             self.api_credits = False
-            self._announce(f"{company} API key removed. This tab is charged to your subscription.")
+            self._announce(
+                tr(
+                    "{company} API key removed. This tab is charged to your subscription.",
+                    company=company,
+                )
+            )
 
     def _ask_api_key(self, provider: str = "claude") -> bool:
         import api_credits
@@ -10358,9 +10442,12 @@ class SessionPanel(wx.Panel):
         company = "Anthropic" if provider == "claude" else "OpenAI"
         with wx.PasswordEntryDialog(
             self,
-            f"Paste your {company} API key (from {where}). It is kept in this computer's "
-            f"credential store and goes only to {company}.",
-            "API Credits",
+            tr(
+                "Paste your {company} API key (from {where}). It is kept in this computer's credential store and goes only to {company}.",
+                company=company,
+                where=where,
+            ),
+            tr("API Credits"),
         ) as entry:
             if entry.ShowModal() != wx.ID_OK:
                 return False
@@ -10370,26 +10457,25 @@ class SessionPanel(wx.Panel):
         try:
             api_credits.set_key(key, provider)
         except Exception as exc:
-            self._announce(f"Error: the key could not be saved: {exc}")
+            self._announce(tr("Error: the key could not be saved: {exc}", exc=exc))
             return False
-        self._announce(f"{company} API key saved.")
+        self._announce(tr("{company} API key saved.", company=company))
         return True
 
     def remote_control_menu(self) -> None:
         """Turn Remote Control on or off for this Claude Code tab, or copy its address."""
         if self.selected_backend() != BACKEND_CLAUDE:
             self._announce(
-                "Remote Control is a Claude Code feature. Switch this tab to Claude Code."
+                tr("Remote Control is a Claude Code feature. Switch this tab to Claude Code.")
             )
             return
         if not self.remote_control:
             answer = wx.MessageBox(
-                "Turn on Remote Control for this session? From your next message, the "
-                "conversation is copied to claude.ai and stays there. On a subscription, "
-                f"it can stay online for {SETTINGS.remote_hours} hours after each reply. While online, "
-                "anyone signed in to your Claude account can type into it or answer its "
-                "questions from claude.ai or the Claude app.",
-                "Remote Control",
+                tr(
+                    "Turn on Remote Control for this session? From your next message, the conversation is copied to claude.ai and stays there. On a subscription, it can stay online for {remote_hours} hours after each reply. While online, anyone signed in to your Claude account can type into it or answer its questions from claude.ai or the Claude app.",
+                    remote_hours=SETTINGS.remote_hours,
+                ),
+                tr("Remote Control"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -10398,27 +10484,27 @@ class SessionPanel(wx.Panel):
             self.remote_control = True
             self._remote_between_turns = True
             self._disconnect_after_turn = False
-            self._announce("Remote Control turns on with your next message.")
+            self._announce(tr("Remote Control turns on with your next message."))
             return
         choices = (["Copy its claude.ai address"] if self.remote_url else []) + [
             "Turn Remote Control off"
         ]
         with wx.SingleChoiceDialog(
-            self, "This session is on Remote Control.", "Remote Control", choices
+            self, tr("This session is on Remote Control."), tr("Remote Control"), choices
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             picked = choices[dlg.GetSelection()]
         if picked.startswith("Copy"):
             if _copy_to_clipboard(self.remote_url):
-                self._announce(f"Copied {self.remote_url}")
+                self._announce(tr("Copied {remote_url}", remote_url=self.remote_url))
             return
         self.remote_control = False
         if self._session_id:
             _forget_remote(self._session_id)
         if self._run_in_progress():
             self._disconnect_after_turn = True
-            self._announce("Remote Control disconnects when this turn ends.")
+            self._announce(tr("Remote Control disconnects when this turn ends."))
         else:
             self._disconnect_claude()
 
@@ -10427,7 +10513,7 @@ class SessionPanel(wx.Panel):
         self._late_turn_waiting = None
         backend_pool.pool().drop_async(backend_pool.pool_key(BACKEND_CLAUDE, self))
         self.stop_btn.Disable()
-        self._announce("Claude disconnected. Local checks stopped.")
+        self._announce(tr("Claude disconnected. Local checks stopped."))
 
     def list_agents_results(self) -> list[str]:
         """Each ListAgents result in this conversation, oldest first."""
@@ -10445,10 +10531,12 @@ class SessionPanel(wx.Panel):
         """Your Claude Code sessions on other computers, through Claude (Ctrl+Shift+U)."""
         if self.selected_backend() != BACKEND_CLAUDE or not self.remote_control:
             wx.MessageBox(
-                "Other machines are reached through Claude Code with Remote Control on, "
-                "and each of them needs it on too. Switch this tab to Claude Code and turn "
-                "on Remote Control in Utilities, Claude Code Tools, then try again.",
-                "Other Machines",
+                tr(
+                    "Other machines are reached through Claude Code with Remote Control on, "
+                    "and each of them needs it on too. Switch this tab to Claude Code and turn "
+                    "on Remote Control in Utilities, Claude Code Tools, then try again."
+                ),
+                tr("Other Machines"),
                 wx.OK | wx.ICON_INFORMATION,
                 self,
             )
@@ -10469,40 +10557,44 @@ class SessionPanel(wx.Panel):
             )
         refresh = "Refresh the list (asks Claude)"
         choices = [session.describe() for session in sessions] + [refresh]
-        with wx.SingleChoiceDialog(self, prompt, "Other Machines", choices) as dlg:
+        with wx.SingleChoiceDialog(self, prompt, tr("Other Machines"), choices) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             index = dlg.GetSelection()
         if index == len(sessions):
             if self.deliver(remote_sessions.LIST_PROMPT):
-                self._announce("Asking Claude for your other computers' sessions.")
+                self._announce(tr("Asking Claude for your other computers' sessions."))
             else:
-                self._announce("Error: This session is busy. Try again when its turn ends.")
+                self._announce(tr("Error: This session is busy. Try again when its turn ends."))
             return
         target = sessions[index]
-        with wx.TextEntryDialog(self, f"Message to {target.name}:", "Other Machines") as dlg:
+        with wx.TextEntryDialog(
+            self, tr("Message to {name}:", name=target.name), tr("Other Machines")
+        ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             text = dlg.GetValue().strip()
         if not text:
-            self._announce("Nothing sent: the message was empty.")
+            self._announce(tr("Nothing sent: the message was empty."))
             return
         address = remote_sessions.addresses(sessions)[index]
         if self.deliver(remote_sessions.send_prompt(address, text)):
-            self._announce(f"Claude is sending your message to {target.name}.")
+            self._announce(tr("Claude is sending your message to {name}.", name=target.name))
         else:
-            self._announce("Error: This session is busy. Try again when its turn ends.")
+            self._announce(tr("Error: This session is busy. Try again when its turn ends."))
 
     def copy_session_link(self) -> None:
         """Copy a Markdown link that reopens this conversation in BlindPilot."""
         backend = self._session_backend or self.selected_backend()
         if not self._session_id:
-            self._announce("This session has no conversation to link to yet. Send a message first.")
+            self._announce(
+                tr("This session has no conversation to link to yet. Send a message first.")
+            )
             return
         link = remote_sessions.session_link(backend, self._session_id)
         title = (self.tab_title or _tab_label("", self.cwd)).replace("]", ")").replace("[", "(")
         if _copy_to_clipboard(f"[{title}]({link})"):
-            self._announce(f"Copied a link to {title}")
+            self._announce(tr("Copied a link to {title}", title=title))
 
     def open_changed_files(self) -> None:
         """What differs from the last commit here (Projects menu, Ctrl+Shift+D).
@@ -10514,7 +10606,7 @@ class SessionPanel(wx.Panel):
         """
         cwd = self.cwd
         if not cwd:
-            self._announce("Open a session tab first, so changes have a folder to look in.")
+            self._announce(tr("Open a session tab first, so changes have a folder to look in."))
             return
         cached = cached_changed_files(cwd)
         if cached is not None:
@@ -10528,7 +10620,7 @@ class SessionPanel(wx.Panel):
         """Ask Git for this folder's changes on a worker."""
         serial = self._changed_files_serial + 1
         self._changed_files_serial = serial
-        self._announce("Looking for changed files since the last commit…")
+        self._announce(tr("Looking for changed files since the last commit…"))
 
         def work() -> None:
             found = None
@@ -10552,7 +10644,7 @@ class SessionPanel(wx.Panel):
         if not self or serial != self._changed_files_serial or cwd != self.cwd:
             return
         if error:
-            self._announce(f"Error: git could not be run: {error}")
+            self._announce(tr("Error: git could not be run: {error}", error=error))
             return
         remember_changed_files(cwd, found)
         self._show_changed_files(serial, cwd, found)
@@ -10568,11 +10660,13 @@ class SessionPanel(wx.Panel):
         if not self or serial != self._changed_files_serial:
             return
         if found is None:
-            self._announce("This folder is not in a git repository, so changes cannot be listed")
+            self._announce(
+                tr("This folder is not in a git repository, so changes cannot be listed")
+            )
             return
         root, files = found
         if not files:
-            self._announce("No changed files since the last commit")
+            self._announce(tr("No changed files since the last commit"))
             return
         n = len(files)
         refresh = "Refresh the list (asks Git)"
@@ -10581,7 +10675,7 @@ class SessionPanel(wx.Panel):
                 self,
                 f"{n} changed {'file' if n == 1 else 'files'} since the last commit. "
                 "Enter reads a file's changes; Refresh re-checks Git.",
-                "Changed Files",
+                tr("Changed Files"),
                 [label for _path, label, _new in files] + [refresh],
             ) as dlg:
                 dlg.SetSelection(chosen)
@@ -10679,7 +10773,9 @@ class SessionPanel(wx.Panel):
         if self.selected_backend() == BACKEND_FREEBUFF and model != self.model:
             self._session_id = None
             self._drop_held_backends()
-            self._announce("FreeBuff model changed; the next message starts a new conversation.")
+            self._announce(
+                tr("FreeBuff model changed; the next message starts a new conversation.")
+            )
             # Whatever terminal was waiting was started on the old model, and
             # FreeBuff reads that at launch, so it cannot serve the new one.
             discard_freebuff_prewarm()
@@ -10688,7 +10784,7 @@ class SessionPanel(wx.Panel):
         if model != self.model and getattr(self, "_codex_tier", "") not in ("", "default"):
             # The next model may not offer the speed, and it costs more.
             self._codex_tier = "default"
-            self._announce("Codex speed is back to Standard for the new model")
+            self._announce(tr("Codex speed is back to Standard for the new model"))
         self.model = model
         self.effort = effort
         self._auto_route = ""
@@ -10727,7 +10823,7 @@ class SessionPanel(wx.Panel):
         """Pick files to attach (Add to Prompt / Cmd-Ctrl+Shift+A)."""
         with wx.FileDialog(
             self,
-            "Attach files",
+            tr("Attach files"),
             defaultDir=self.cwd,
             style=wx.FD_OPEN | wx.FD_MULTIPLE | wx.FD_FILE_MUST_EXIST,
         ) as dlg:
@@ -10750,7 +10846,7 @@ class SessionPanel(wx.Panel):
         if cached is not None:
             self._show_slash_commands(backend, cwd, list(cached), probe=False)
             return
-        self._announce("Looking for this backend's slash commands…")
+        self._announce(tr("Looking for this backend's slash commands…"))
         commands = _static_slash_commands_for_backend(backend)
         self._show_slash_commands(backend, cwd, commands, probe=True)
 
@@ -10793,7 +10889,12 @@ class SessionPanel(wx.Panel):
         self._prompt_text = cmd_text
         self.prompt.SetInsertionPointEnd()
         self.prompt.SetFocus()
-        self._announce(f"Slash command: {cmd_text}. Edit if needed, then press Enter to send.")
+        self._announce(
+            tr(
+                "Slash command: {cmd_text}. Edit if needed, then press Enter to send.",
+                cmd_text=cmd_text,
+            )
+        )
 
     def _load_slash_commands(
         self,
@@ -10850,7 +10951,7 @@ class SessionPanel(wx.Panel):
         ):
             return
         if error:
-            self._announce(f"Error: could not read slash commands: {error}")
+            self._announce(tr("Error: could not read slash commands: {error}", error=error))
             return
         remember_slash_commands(backend, cwd, found)
         if dlg is not getattr(self, "_slash_dialog", None):
@@ -10875,7 +10976,7 @@ class SessionPanel(wx.Panel):
         self._prompt_text = self.prompt.GetValue()
         self.prompt.SetInsertionPoint(start + len(chosen))
         self.prompt.SetFocus()
-        self._announce("Prompt inserted. Edit if needed, then press Enter to send.")
+        self._announce(tr("Prompt inserted. Edit if needed, then press Enter to send."))
 
     def open_prompt_history(self) -> None:
         """Prompt History: put one of this conversation's prompts back, unsent."""
@@ -10888,19 +10989,19 @@ class SessionPanel(wx.Panel):
         """
         text = self.prompt.GetValue()
         if not text.strip():
-            self._announce("Error: Type a message first")
+            self._announce(tr("Error: Type a message first"))
             return
         with wx.TextEntryDialog(
-            self, "Name for the saved prompt:", "Send and Save", " ".join(text.split()[:5])
+            self, tr("Name for the saved prompt:"), tr("Send and Save"), " ".join(text.split()[:5])
         ) as ask:
             if ask.ShowModal() != wx.ID_OK or not ask.GetValue().strip():
                 self.prompt.SetFocus()
                 return
             name = ask.GetValue().strip()
         if _store_saved_prompts([*_saved_prompts(), {"name": name, "text": text}]):
-            self._announce(f"Prompt saved: {name}")
+            self._announce(tr("Prompt saved: {name}", name=name))
         else:
-            self._announce("Saved prompts could not be written. Sending anyway.")
+            self._announce(tr("Saved prompts could not be written. Sending anyway."))
         self.prompt.SetFocus()
         self.send_now()
 
@@ -11038,7 +11139,7 @@ class SessionPanel(wx.Panel):
     def _on_prompt_focus(self, event: wx.FocusEvent) -> None:
         event.Skip()
         if _MAC_ANNOUNCE:
-            wx.CallAfter(announce, "Prompt, edit text")
+            wx.CallAfter(announce, tr("Prompt, edit text"))
 
     def _on_prompt_text_changed(self, event: wx.CommandEvent) -> None:
         """Arrange to read back text that nothing else will have spoken.
@@ -11142,11 +11243,15 @@ class SessionPanel(wx.Panel):
     def refresh_prompt_hint(self) -> None:
         """Restate how Enter behaves in the prompt after Preferences change it."""
         self.prompt.SetHint(
-            "Type your prompt. Ctrl+Enter to send, Enter for newline, Ctrl+Up to enter "
-            "responses; Tab returns here from responses."
+            tr(
+                "Type your prompt. Ctrl+Enter to send, Enter for newline, Ctrl+Up to enter "
+                "responses; Tab returns here from responses."
+            )
             if SETTINGS.send_with_ctrl_enter
-            else "Type your prompt. Enter to send, Shift+Enter for newline, Ctrl+Up to enter "
-            "responses; Tab returns here from responses."
+            else tr(
+                "Type your prompt. Enter to send, Shift+Enter for newline, Ctrl+Up to enter "
+                "responses; Tab returns here from responses."
+            )
         )
 
     def _on_send_key(self, event: wx.KeyEvent) -> None:
@@ -11272,7 +11377,7 @@ class SessionPanel(wx.Panel):
                 self._earcons.start_progress()
                 self._show_working()
         if always and choice == PermissionDialog.ALWAYS:
-            self._announce(f"Always allowed: {always}")
+            self._announce(tr("Always allowed: {always}", always=always))
             return {"behavior": "allow", "always": True}
         if plan and backend == BACKEND_CODEX and choice == PermissionDialog.APPROVE_FRESH:
             wx.CallAfter(self._set_mode, "acceptEdits")
@@ -11284,10 +11389,10 @@ class SessionPanel(wx.Panel):
             update = {"type": "setMode", "mode": mode, "destination": "session"}
             return {"behavior": "allow", "updatedPermissions": [update]}
         if choice == PermissionDialog.ALLOW:
-            self._announce("Allowed")
+            self._announce(tr("Allowed"))
             return {"behavior": "allow"}
         if choice == PermissionDialog.ALLOW_SESSION:
-            self._announce("Allowed for this session")
+            self._announce(tr("Allowed for this session"))
             # Claude Code often suggests saving the rule to settings.local.json.
             # "For this session" means this session: every update is kept in
             # memory only, never written to a settings file.
@@ -11317,10 +11422,10 @@ class SessionPanel(wx.Panel):
             self._announce(f"Plan approved. {label.split()[0]} won't start on it.")
             message = PLAN_HELD_MESSAGE
         elif plan:
-            self._announce("Kept planning")
+            self._announce(tr("Kept planning"))
             message = "The user wants to keep planning."
         else:
-            self._announce("Denied")
+            self._announce(tr("Denied"))
             message = f"The user denied {tool}."
         if reason:
             message += f" They said: {reason}"
@@ -11351,11 +11456,13 @@ class SessionPanel(wx.Panel):
             if dlg.ShowModal() != wx.ID_OK:
                 if ended_turn:
                     self._announce(
-                        "Question left unanswered. Type your reply in the "
-                        "Prompt box in this tab, then send it."
+                        tr(
+                            "Question left unanswered. Type your reply in the "
+                            "Prompt box in this tab, then send it."
+                        )
                     )
                 else:
-                    self._announce("Question left unanswered")
+                    self._announce(tr("Question left unanswered"))
                 for question in questions:
                     self.decisions.append(
                         (f"{backend_label(backend)} asked: {question.question}", "Left unanswered")
@@ -11376,7 +11483,7 @@ class SessionPanel(wx.Panel):
             if self._worker is not None and not getattr(self, "_museai_on_call", False):
                 self._earcons.start_progress()
                 self._show_working()
-        self._announce("Answer sent")
+        self._announce(tr("Answer sent"))
         return answers
 
     def _question_during_call(
@@ -11422,7 +11529,10 @@ class SessionPanel(wx.Panel):
             )
         self._refresh_list()
         self._announce(
-            f"{label} is asking a question. It is in the list; no dialog during your call."
+            tr(
+                "{label} is asking a question. It is in the list; no dialog during your call.",
+                label=label,
+            )
         )
         return None
 
@@ -11541,7 +11651,7 @@ class SessionPanel(wx.Panel):
                 if name == "session":
                     self._on_session_started(str(args[0]))
                 elif name == "started":
-                    self._announce("Receiving response")
+                    self._announce(tr("Receiving response"))
                 elif name == "complete":
                     self._on_response_complete(str(args[0]))
                 elif name == "failed":
@@ -11724,10 +11834,10 @@ class SessionPanel(wx.Panel):
     def _queue_message(self, steering: bool = False) -> None:
         text = self.prompt.GetValue().strip()
         if not text and not self._attachments:
-            self._announce("Error: Type a message or attach a file first")
+            self._announce(tr("Error: Type a message or attach a file first"))
             return
         if self.selected_backend() != self._session_backend:
-            self._announce("Error: Switch back to the running backend before queuing a message")
+            self._announce(tr("Error: Switch back to the running backend before queuing a message"))
             return
         pending = getattr(self, "_pending_messages", [])
         item = (text, list(self._attachments), self._session_backend)
@@ -11747,13 +11857,17 @@ class SessionPanel(wx.Panel):
                 self._on_stop()
             self._queue_paused = False
             if stopped:
-                self._announce(f"Steering: stopping and resuming with your instruction. {text}")
+                self._announce(
+                    tr("Steering: stopping and resuming with your instruction. {text}", text=text)
+                )
             else:
                 # Nothing local to stop (the work is on the server, or its
                 # events are still draining): the message simply goes out
                 # next, and the announcement must not claim a stop or a
                 # finished run.
-                self._announce(f"Steering: queued for when the current work ends. {text}")
+                self._announce(
+                    tr("Steering: queued for when the current work ends. {text}", text=text)
+                )
         else:
             self._announce(f"Message queued. {len(pending)} waiting. {text}")
 
@@ -11765,7 +11879,7 @@ class SessionPanel(wx.Panel):
         if backend != self.selected_backend() or backend != self._session_backend:
             self._queue_paused = True
             self._announce(
-                "Queue paused because the backend changed. Switch back and use /queue resume"
+                tr("Queue paused because the backend changed. Switch back and use /queue resume")
             )
             return
         pending.pop(0)
@@ -11824,9 +11938,9 @@ class SessionPanel(wx.Panel):
         elif name == "/copy" and not argument:
             response = next((turn.response for turn in reversed(self._turns) if turn.response), "")
             self._announce(
-                "Last response copied"
+                tr("Last response copied")
                 if response and _copy_to_clipboard(response)
-                else "Error: No response to copy or clipboard unavailable"
+                else tr("Error: No response to copy or clipboard unavailable")
             )
         elif name == "/permissions":
             # The same names Command Code's /mode accepts.
@@ -11842,7 +11956,11 @@ class SessionPanel(wx.Panel):
             profile = getattr(self, "_codex_profile", "")
             if not argument:
                 said = f"Permission mode: {_MODE_LABEL_BY_VALUE.get(self.mode, self.mode)}"
-                self._announce(f"{said}. Codex profile: {profile}" if profile else said)
+                self._announce(
+                    tr("{said}. Codex profile: {profile}", said=said, profile=profile)
+                    if profile
+                    else said
+                )
             elif argument.lower().split()[0] == "profile":
                 self._codex_choose_profile(argument[len("profile") :].strip())
             elif argument.lower() in modes:
@@ -11860,7 +11978,7 @@ class SessionPanel(wx.Panel):
         elif name == "/rename":
             if not argument:
                 title = getattr(self, "tab_title", "") or "not named yet"
-                self._announce(f"Conversation name: {title}")
+                self._announce(tr("Conversation name: {title}", title=title))
             else:
                 # The name Recent Conversations lists it under, saved as its
                 # own Rename saves one.
@@ -11884,7 +12002,7 @@ class SessionPanel(wx.Panel):
                     # Codex's own name for the thread, set in the background;
                     # the local rename above is already done either way.
                     ask("thread/name/set", {"name": argument}, lambda _result: None)
-                self._announce(f"Renamed to {argument}")
+                self._announce(tr("Renamed to {argument}", argument=argument))
         elif name == "/init" and not argument:
             self.prompt.SetValue(_AGENTS_INIT_PROMPT)
             return False
@@ -11910,15 +12028,15 @@ class SessionPanel(wx.Panel):
                 else None
             )
             if row is None:
-                self._announce("Error: Nothing to fork yet")
+                self._announce(tr("Error: Nothing to fork yet"))
             elif callable(callback):
                 # Branch from Here, at the newest message: the frame owns the
                 # flow, as it does from the row menu.
                 wx.CallAfter(callback, self, row, False)
             else:
-                self._announce("Error: Branch from Here is not available here")
+                self._announce(tr("Error: Branch from Here is not available here"))
         elif name in ("/diff", "/export", "/mcp", "/copy", "/init", "/recap", "/fork"):
-            self._announce(f"Usage: {name} takes no arguments")
+            self._announce(tr("Usage: {name} takes no arguments", name=name))
             return True
         else:
             return False
@@ -11952,12 +12070,16 @@ class SessionPanel(wx.Panel):
             if not self:
                 return
             if not found:
-                self._announce(f"Error: Directory does not exist: {directory}")
+                self._announce(
+                    tr("Error: Directory does not exist: {directory}", directory=directory)
+                )
                 return
             self._additional_dirs = tuple(
                 dict.fromkeys((*getattr(self, "_additional_dirs", ()), found))
             )
-            self._announce(f"Added directory for subsequent messages: {directory}")
+            self._announce(
+                tr("Added directory for subsequent messages: {directory}", directory=directory)
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -11996,12 +12118,12 @@ class SessionPanel(wx.Panel):
                 self._pending_messages = []
                 self._steering_context = ""
                 self._queue_paused = False
-                self._announce("Queued messages cleared")
+                self._announce(tr("Queued messages cleared"))
             elif action == "resume":
                 self.prompt.SetValue("")
                 self._queue_paused = False
                 if not getattr(self, "_pending_messages", []):
-                    self._announce("No queued messages")
+                    self._announce(tr("No queued messages"))
                 else:
                     self._send_queued_message()
                 return True
@@ -12014,7 +12136,7 @@ class SessionPanel(wx.Panel):
                 return False
         elif name == "/steer":
             if not argument:
-                self._announce("Usage: /steer followed by your instruction")
+                self._announce(tr("Usage: /steer followed by your instruction"))
                 return True
             self.prompt.SetValue(argument)
             self._on_steer()
@@ -12077,12 +12199,12 @@ class SessionPanel(wx.Panel):
         elif name == "/copy" and not argument:
             response = next((turn.response for turn in reversed(self._turns) if turn.response), "")
             self._announce(
-                "Last response copied"
+                tr("Last response copied")
                 if response and _copy_to_clipboard(response)
-                else "Error: No response to copy or clipboard unavailable"
+                else tr("Error: No response to copy or clipboard unavailable")
             )
         elif name == "/help":
-            self._announce("Collecting Command Code's commands")
+            self._announce(tr("Collecting Command Code's commands"))
             cwd = self.cwd
 
             def collect() -> None:
@@ -12182,7 +12304,7 @@ class SessionPanel(wx.Panel):
             return self.open_codex_review(argument)
         elif name == "/side":
             if not self._session_id:
-                self._announce("Error: There is no conversation to copy yet. Use /btw instead")
+                self._announce(tr("Error: There is no conversation to copy yet. Use /btw instead"))
                 return True
             opener = getattr(wx.GetTopLevelParent(self), "_open_codex_side_chat", None)
             if callable(opener):
@@ -12195,7 +12317,7 @@ class SessionPanel(wx.Panel):
             self._codex_ask(
                 "thread/backgroundTerminals/clean",
                 {},
-                lambda _result: self._announce("Codex's background terminals are stopped"),
+                lambda _result: self._announce(tr("Codex's background terminals are stopped")),
             )
         elif codex_commands.dispatch(self, name, argument):
             pass
@@ -12208,7 +12330,7 @@ class SessionPanel(wx.Panel):
         """Ask Codex about this conversation on a worker; errors are announced."""
         thread_id = self._session_id
         if not thread_id:
-            self._announce("Error: There is no Codex conversation here yet")
+            self._announce(tr("Error: There is no Codex conversation here yet"))
             return
         account = cast(Optional[PlanAccount], self._codex_conversation_account())
         on_credits = getattr(self, "api_credits", False)
@@ -12228,7 +12350,7 @@ class SessionPanel(wx.Panel):
             if not self or self._session_id != thread_id:
                 return
             if error:
-                self._announce(f"Error: {error}")
+                self._announce(tr("Error: {error}", error=error))
             else:
                 done(result)
 
@@ -12239,7 +12361,7 @@ class SessionPanel(wx.Panel):
     ) -> None:
         """Keep turns out while Codex changes the conversation's stored history."""
         if self._run_in_progress():
-            self._announce("Error: Wait for the current operation to finish")
+            self._announce(tr("Error: Wait for the current operation to finish"))
             return
         thread_id = self._session_id
         self._codex_thread_changing = True
@@ -12257,7 +12379,7 @@ class SessionPanel(wx.Panel):
             self._codex_thread_changing = False
             if self._session_id == thread_id:
                 if error:
-                    self._announce(f"Error: {error}")
+                    self._announce(tr("Error: {error}", error=error))
                 else:
                     done(result)
 
@@ -12371,7 +12493,7 @@ class SessionPanel(wx.Panel):
         """Mention File (menu): pick a file of this project and put its path in the message."""
         cwd = self.cwd
         if not cwd:
-            self._announce("Error: This session has no folder")
+            self._announce(tr("Error: This session has no folder"))
             return
 
         def load() -> tuple[object, str]:
@@ -12381,7 +12503,7 @@ class SessionPanel(wx.Panel):
         def use(row: codex_browsers.Row) -> None:
             path = row.data["path"]
             self._type_in_prompt(f'"{path}"' if " " in path else path)
-            self._announce(f"{path} added to your message")
+            self._announce(tr("{path} added to your message", path=path))
 
         codex_browsers.show_browser(
             self,
@@ -12397,7 +12519,7 @@ class SessionPanel(wx.Panel):
     def _codex_shell(self, command: str) -> bool:
         """!command: run it in this conversation, outside Codex's sandbox."""
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish, then run the command")
+            self._announce(tr("Error: Wait for the running task to finish, then run the command"))
             return True
         self._start_codex_request(f"!{command}", "thread/shellCommand", {"command": command})
         return True
@@ -12408,7 +12530,7 @@ class SessionPanel(wx.Panel):
             self._announce(f"Folder: {self.cwd or 'none'}")
             return
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish, then change folder")
+            self._announce(tr("Error: Wait for the running task to finish, then change folder"))
             return
         base = self.cwd
         change = self._codex_folder_change = object()
@@ -12426,13 +12548,13 @@ class SessionPanel(wx.Panel):
             if not self or self._codex_folder_change is not change or self.cwd != base:
                 return
             if not found:
-                self._announce(f"Error: No folder at {folder}")
+                self._announce(tr("Error: No folder at {folder}", folder=folder))
                 return
             if self._run_in_progress():
-                self._announce("Error: Wait for the running task to finish, then change folder")
+                self._announce(tr("Error: Wait for the running task to finish, then change folder"))
                 return
             self.cwd = str(folder)
-            self._announce(f"Folder: {folder}, from the next message")
+            self._announce(tr("Folder: {folder}, from the next message", folder=folder))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -12440,10 +12562,10 @@ class SessionPanel(wx.Panel):
         """/permissions profile: list Codex's named profiles, use one, or stop using one."""
         if name.lower() in ("off", "none"):
             self._codex_profile = ""
-            self._announce("Codex profile off; the permission mode decides again")
+            self._announce(tr("Codex profile off; the permission mode decides again"))
             return
         cwd = self.cwd
-        self._announce("Reading Codex's permission profiles")
+        self._announce(tr("Reading Codex's permission profiles"))
 
         def work() -> None:
             _call_after_alive(
@@ -12460,14 +12582,14 @@ class SessionPanel(wx.Panel):
                 if row.get("allowed")
             ]
             if error:
-                self._announce(f"Error: {error}")
+                self._announce(tr("Error: {error}", error=error))
             elif not name:
                 self._announce(f"Codex profiles: {', '.join(profiles) or 'none'}")
             elif name not in profiles:
                 self._announce(f"Error: No profile {name}. Codex has {', '.join(profiles)}")
             else:
                 self._codex_profile = name
-                self._announce(f"Codex profile {name}, from the next message")
+                self._announce(tr("Codex profile {name}, from the next message", name=name))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -12478,12 +12600,14 @@ class SessionPanel(wx.Panel):
         thread_id = self._session_id or ""
         rows = codex_requests.denials(thread_id)
         if not rows:
-            self._announce("Automatic review has denied nothing in this conversation")
+            self._announce(tr("Automatic review has denied nothing in this conversation"))
             return
         with wx.SingleChoiceDialog(
             self,
-            "Choose the step Codex may retry once. Automatic review denied it for the reason given.",
-            "Approve a Denied Step",
+            tr(
+                "Choose the step Codex may retry once. Automatic review denied it for the reason given."
+            ),
+            tr("Approve a Denied Step"),
             [row["line"] for row in rows],
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
@@ -12493,7 +12617,7 @@ class SessionPanel(wx.Panel):
 
         def done(_result: object) -> None:
             codex_requests.forget_denial(thread_id, row)
-            self._announce("Approved for one retry. Ask Codex to try it again")
+            self._announce(tr("Approved for one retry. Ask Codex to try it again"))
 
         self._codex_ask("thread/approveGuardianDeniedAction", {"event": row["event"]}, done)
 
@@ -12503,12 +12627,12 @@ class SessionPanel(wx.Panel):
             return
         thread_id = self._session_id or ""
         if not thread_id:
-            self._announce("Error: There is no Codex conversation here yet")
+            self._announce(tr("Error: There is no Codex conversation here yet"))
             return
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish, then undo")
+            self._announce(tr("Error: Wait for the running task to finish, then undo"))
             return
-        self._announce("Reading the conversation")
+        self._announce(tr("Reading the conversation"))
 
         def read(ask: CodexAsk) -> object:
             # Codex reverts only a conversation it has loaded.
@@ -12532,13 +12656,17 @@ class SessionPanel(wx.Panel):
                 return
             rows = codex_turn_rows(turns)
             if error or not rows:
-                self._announce(f"Error: {error}" if error else "There is nothing to undo")
+                self._announce(
+                    tr("Error: {error}", error=error) if error else tr("There is nothing to undo")
+                )
                 return
             with wx.SingleChoiceDialog(
                 self,
-                "Choose the message to take back, newest first. It and everything after it "
-                "leave the conversation. Files Codex changed stay as they are.",
-                "Undo",
+                tr(
+                    "Choose the message to take back, newest first. It and everything after it "
+                    "leave the conversation. Files Codex changed stay as they are."
+                ),
+                tr("Undo"),
                 [label for _turn, label, _text in rows],
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
@@ -12638,9 +12766,9 @@ class SessionPanel(wx.Panel):
         current = getattr(self, "_codex_tier", "")
         if current and _CODEX_TIER_LABELS.get(current) == label:
             self._codex_tier = "default"
-            self._announce("Standard speed, from the next message")
+            self._announce(tr("Standard speed, from the next message"))
             return
-        self._announce(f"Checking {label} speed")
+        self._announce(tr("Checking {label} speed", label=label))
         model = self.model
         account = cast(Optional[PlanAccount], self._codex_conversation_account())
 
@@ -12652,11 +12780,15 @@ class SessionPanel(wx.Panel):
             if not self or model != self.model:
                 return
             if not tier:
-                self._announce(f"Error: This model or account offers no {label} speed")
+                self._announce(
+                    tr("Error: This model or account offers no {label} speed", label=label)
+                )
                 return
             _CODEX_TIER_LABELS[tier] = label
             self._codex_tier = tier
-            self._announce(f"{label} speed on, from the next message. It uses more allowance")
+            self._announce(
+                tr("{label} speed on, from the next message. It uses more allowance", label=label)
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -12667,12 +12799,14 @@ class SessionPanel(wx.Panel):
 
         def ask(current: str = "") -> None:
             if self._run_in_progress():
-                self._announce("Error: Wait for the running task to finish, then set the goal")
+                self._announce(tr("Error: Wait for the running task to finish, then set the goal"))
                 return
             with wx.TextEntryDialog(
                 self,
-                "What should Codex keep working on until it is done? Say how to tell it is done:",
-                "Codex Goal",
+                tr(
+                    "What should Codex keep working on until it is done? Say how to tell it is done:"
+                ),
+                tr("Codex Goal"),
                 current,
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetValue().strip():
@@ -12705,11 +12839,11 @@ class SessionPanel(wx.Panel):
             self._codex_ask(f"thread/goal/{method}", params, done)
             return True
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish, then start the goal")
+            self._announce(tr("Error: Wait for the running task to finish, then start the goal"))
             return True
         if action == "resume":
             if not self._session_id:
-                self._announce("Error: There is no Codex conversation here yet")
+                self._announce(tr("Error: There is no Codex conversation here yet"))
                 return True
             self._start_codex_request("Resume the goal", "thread/goal/set", {"status": "active"})
             return True
@@ -12720,8 +12854,10 @@ class SessionPanel(wx.Panel):
             return True
         if len(objective) > 4000:
             self._announce(
-                "Error: A goal can be at most 4,000 characters. "
-                "Put the details in a file and name the file in the goal"
+                tr(
+                    "Error: A goal can be at most 4,000 characters. "
+                    "Put the details in a file and name the file in the goal"
+                )
             )
             return True
         self._start_codex_request(
@@ -12736,10 +12872,10 @@ class SessionPanel(wx.Panel):
         if not self._codex_only("Reviews"):
             return True
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish, then start the review")
+            self._announce(tr("Error: Wait for the running task to finish, then start the review"))
             return True
         if not self.cwd:
-            self._announce("Error: This session has no folder to review")
+            self._announce(tr("Error: This session has no folder to review"))
             return True
         target: dict = {"type": "custom", "instructions": instructions}
         said = f"Review: {instructions}"
@@ -12751,7 +12887,7 @@ class SessionPanel(wx.Panel):
                 "Custom instructions",
             ]
             with wx.SingleChoiceDialog(
-                self, "What should Codex review?", "Review Changes", choices
+                self, tr("What should Codex review?"), tr("Review Changes"), choices
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
                     self.prompt.SetFocus()
@@ -12765,7 +12901,7 @@ class SessionPanel(wx.Panel):
                     ("Commit:", "HEAD", "commit", "sha", "Review commit"),
                     ("What should the review look for?", "", "custom", "instructions", "Review:"),
                 )[chosen - 1]
-                with wx.TextEntryDialog(self, question, "Review Changes", default) as dialog:
+                with wx.TextEntryDialog(self, question, tr("Review Changes"), default) as dialog:
                     value = dialog.GetValue().strip() if dialog.ShowModal() == wx.ID_OK else ""
                 if not value:
                     self.prompt.SetFocus()
@@ -12781,13 +12917,13 @@ class SessionPanel(wx.Panel):
             rows = result.get("data") if isinstance(result, dict) else None
             rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
             if not rows:
-                self._announce("No Codex background terminals are running")
+                self._announce(tr("No Codex background terminals are running"))
                 return
             labels = [str(row.get("command") or "Terminal") for row in rows]
             with wx.SingleChoiceDialog(
                 self,
-                "Choose the terminal to stop. The turn and the others keep running.",
-                "Background Terminals",
+                tr("Choose the terminal to stop. The turn and the others keep running."),
+                tr("Background Terminals"),
                 labels,
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
@@ -12797,7 +12933,11 @@ class SessionPanel(wx.Panel):
 
             def stopped(answer: object) -> None:
                 done = isinstance(answer, dict) and answer.get("terminated")
-                self._announce(f"Stopped {label}" if done else f"{label} had already ended")
+                self._announce(
+                    tr("Stopped {label}", label=label)
+                    if done
+                    else tr("{label} had already ended", label=label)
+                )
 
             self._codex_ask(
                 "thread/backgroundTerminals/terminate",
@@ -12810,19 +12950,21 @@ class SessionPanel(wx.Panel):
     def _codex_only(self, what: str) -> bool:
         if self.selected_backend() == BACKEND_CODEX:
             return True
-        self._announce(f"{what} here work in Codex sessions")
+        self._announce(tr("{what} here work in Codex sessions", what=what))
         return False
 
     def _run_commandcode_console(self, command: str) -> None:
         """Run a console-only Command Code command off screen on this
         conversation and put what it showed into the conversation."""
         if self._run_in_progress():
-            self._announce(f"Error: Wait for this turn to finish, then run {command}")
+            self._announce(
+                tr("Error: Wait for this turn to finish, then run {command}", command=command)
+            )
             return
         # The console resumes this conversation, so a turn beside it would write
         # to the same one. Messages sent meanwhile wait in the queue.
         self._console_running = True
-        self._announce(f"Running {command} in Command Code's console")
+        self._announce(tr("Running {command} in Command Code's console", command=command))
         self._earcons.start_progress()
         cwd, session = self.cwd, self._session_id or ""
 
@@ -12851,7 +12993,9 @@ class SessionPanel(wx.Panel):
         self._rows.extend(parse_response(text, number))
         self._refresh_list()
         first = next((line for line in text.splitlines() if line.strip()), "")
-        self._announce(f"{command}: {first}" if first else f"{command} finished")
+        self._announce(
+            f"{command}: {first}" if first else tr("{command} finished", command=command)
+        )
         self._send_queued_message()
 
     def _on_send(
@@ -12870,10 +13014,10 @@ class SessionPanel(wx.Panel):
         backend = self.selected_backend()
         command = raw.split(maxsplit=1)[0].lower() if raw else ""
         if getattr(self, "_rewinding_files", False):
-            self._announce("Wait for Claude Code to finish putting files back.")
+            self._announce(tr("Wait for Claude Code to finish putting files back."))
             return
         if getattr(self, "_codex_thread_changing", False):
-            self._announce("Wait for Codex to finish changing this conversation")
+            self._announce(tr("Wait for Codex to finish changing this conversation"))
             return
         if import_context is None and worker_extra is None and raw.lower() in ("@", "/mention"):
             self.prompt.SetValue("")
@@ -12904,7 +13048,9 @@ class SessionPanel(wx.Panel):
         if recovery is not None and not self._session_id:
             if self.selected_backend() != self._session_backend:
                 self._announce(
-                    "Choose this copy's original backend before sending, or start a new session."
+                    tr(
+                        "Choose this copy's original backend before sending, or start a new session."
+                    )
                 )
                 return
             if recovery.context:
@@ -12987,7 +13133,7 @@ class SessionPanel(wx.Panel):
             return
 
         if self._run_in_progress():
-            self._announce("Error: The current backend is still finishing the previous turn")
+            self._announce(tr("Error: The current backend is still finishing the previous turn"))
             return
 
         SessionPanel._send_prompt(self, worker_extra, import_context, manual)
@@ -13002,7 +13148,7 @@ class SessionPanel(wx.Panel):
         prompt = retry_turn.prompt if retry_turn else self.prompt.GetValue().strip()
         outgoing_files = list(retry_turn.attachments if retry_turn else self._attachments)
         if not prompt and not outgoing_files:
-            self._announce("Error: Prompt is empty")
+            self._announce(tr("Error: Prompt is empty"))
             return
 
         selected_backend = self.selected_backend()
@@ -13049,13 +13195,15 @@ class SessionPanel(wx.Panel):
         ):
             if not manual:
                 self._announce(
-                    "Fable is using usage credits. Only a manually approved turn can be sent."
+                    tr("Fable is using usage credits. Only a manually approved turn can be sent.")
                 )
                 return
             decision = wx.MessageBox(
-                "Fable is using Claude usage credits. Charge this turn to usage credits? "
-                "Choose No to keep your message and change models.",
-                "Use Claude usage credits?",
+                tr(
+                    "Fable is using Claude usage credits. Charge this turn to usage credits? "
+                    "Choose No to keep your message and change models."
+                ),
+                tr("Use Claude usage credits?"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -13114,7 +13262,7 @@ class SessionPanel(wx.Panel):
         elif import_context is not None:
             self._announce(f"Sending reviewed Desktop context to {backend_label(selected_backend)}")
         else:
-            self._announce(_sent_readback(prompt) if SETTINGS.read_back_sent else "Sending")
+            self._announce(_sent_readback(prompt) if SETTINGS.read_back_sent else tr("Sending"))
         self.send_btn.Disable()
         # Earcons: a one-shot "send", then loop "in progress" until the
         # response arrives (or the request fails).
@@ -13310,7 +13458,7 @@ class SessionPanel(wx.Panel):
             self._earcons.stop_progress()
             self._hide_working()
             self.send_btn.Enable()
-            self._announce(f"Error: The turn could not be started: {exc}")
+            self._announce(tr("Error: The turn could not be started: {exc}", exc=exc))
             return
         self.steer_btn.Enable()
         self.stop_btn.Enable()
@@ -13385,7 +13533,7 @@ class SessionPanel(wx.Panel):
             return
         self.prompt.ChangeValue(text)
         self.prompt.SetSelection(-1, -1)
-        self._announce("Suggested message in the message box")
+        self._announce(tr("Suggested message in the message box"))
 
     def _start_late_turn(self, generation: int) -> None:
         """Receive what the CLI says with no turn of ours running.
@@ -13462,20 +13610,20 @@ class SessionPanel(wx.Panel):
         worker = self._worker
         text = self.prompt.GetValue().strip()
         if worker is None or not worker.is_alive():
-            self._announce("Error: Nothing is running to steer")
+            self._announce(tr("Error: Nothing is running to steer"))
             return
         if not text:
-            self._announce("Error: Type a message first, then steer")
+            self._announce(tr("Error: Type a message first, then steer"))
             return
         if not worker.steer(text):
             # The turn finished between typing and pressing. Leave the text in
             # place so it can just be sent as the next prompt.
-            self._announce("Error: The run already finished. Press Send to ask it now.")
+            self._announce(tr("Error: The run already finished. Press Send to ask it now."))
             return
         self.prompt.SetValue("")
         self._earcons.play_send(self._session_backend)
         self._add_your_message(text, steering=True)
-        self._announce(f"Steered: {text}")
+        self._announce(tr("Steered: {text}", text=text))
 
     def _on_stop(self) -> None:
         """Stop the run in progress, keeping whatever it produced first.
@@ -13498,32 +13646,34 @@ class SessionPanel(wx.Panel):
             held["cancel"].set()
             self._limit_hold = None
             self.stop_btn.Disable()
-            self._announce("Held turn cancelled")
+            self._announce(tr("Held turn cancelled"))
             if self._worker is None or not self._worker.is_alive():
                 return
         worker = self._worker
         if getattr(self, "_pending_messages", []):
             self._queue_paused = True
             self._announce(
-                "Queued messages paused. Use /queue resume to send them or /queue clear to remove them"
+                tr(
+                    "Queued messages paused. Use /queue resume to send them or /queue clear to remove them"
+                )
             )
         if worker is None or not worker.is_alive():
             if claude_session.waiting_status(self):
                 self._disconnect_claude()
                 return
             if speech_cancel is not None:
-                self._announce("Speech stopped")
+                self._announce(tr("Speech stopped"))
                 return
             if getattr(self, "_console_running", False):
-                self._announce("Command Code's console command ends by itself within a minute")
+                self._announce(tr("Command Code's console command ends by itself within a minute"))
                 return
-            self._announce("Error: Nothing is running to stop")
+            self._announce(tr("Error: Nothing is running to stop"))
             return
         self.stop_btn.Disable()
         self.steer_btn.Disable()
         self._stopping = True
         self._close_question_dialog()
-        self._announce("Stopping")
+        self._announce(tr("Stopping"))
 
         def cancel() -> None:
             # cancel() waits on the process, so it must not run on the UI thread.
@@ -13545,7 +13695,7 @@ class SessionPanel(wx.Panel):
             return
         self._stopping = False
         self.stop_btn.Enable()
-        self._announce("Error: Could not stop the task. It is still running", urgent=True)
+        self._announce(tr("Error: Could not stop the task. It is still running"), urgent=True)
 
     def _finish_stopped_turn(self) -> None:
         """Close out a turn the user stopped, without reporting it as failed."""
@@ -13564,7 +13714,7 @@ class SessionPanel(wx.Panel):
                     break
         self._stream_response = None
         self._refresh_list()
-        self._announce("Stopped")
+        self._announce(tr("Stopped"))
 
     def _hermes_worker_extra(self, attachments: list[str]) -> dict:
         """The extra arguments a Hermes turn needs, gathered in one place.
@@ -13694,7 +13844,7 @@ class SessionPanel(wx.Panel):
         if self._run_in_progress():
             # Emptying `_turns` here while the last turn's `complete` is still
             # queued leaves that event writing into a list with nothing in it.
-            self._announce("Error: Stop the running task before starting a new conversation")
+            self._announce(tr("Error: Stop the running task before starting a new conversation"))
             return
         self._museai_main_serial += 1
         self._pending_recovery = None
@@ -13752,14 +13902,14 @@ class SessionPanel(wx.Panel):
             )
             return
         if self._run_in_progress():
-            self._announce("Error: Wait for the running task to finish before compacting")
+            self._announce(tr("Error: Wait for the running task to finish before compacting"))
             return
         if not self._session_id or backend != self._session_backend:
-            self._announce("Error: There is no conversation to compact yet")
+            self._announce(tr("Error: There is no conversation to compact yet"))
             return
         text, extra = request
         self.prompt.SetValue(text)
-        self._announce("Compacting the conversation")
+        self._announce(tr("Compacting the conversation"))
         self._on_send(worker_extra=extra)
 
     def truncate_turns(self, keep: int) -> None:
@@ -13882,7 +14032,9 @@ class SessionPanel(wx.Panel):
         responses = (
             "1 response" if self._response_count == 1 else f"{self._response_count} responses"
         )
-        self._set_status(f"Resumed: {entry.title} — {responses}")
+        self._set_status(
+            tr("Resumed: {title} — {responses}", title=entry.title, responses=responses)
+        )
         # A muse.ai chat can still be running on its own machine: the last
         # thing in it is a message with no answer yet. Sit in on it so its
         # updates and answer arrive here instead of a blank response.
@@ -14009,7 +14161,7 @@ class SessionPanel(wx.Panel):
         stream.
         """
         if self._worker is not None and self._worker.is_alive():
-            self._announce("Error: Stop the running task before opening another conversation")
+            self._announce(tr("Error: Stop the running task before opening another conversation"))
             return
         # The tab becomes that conversation: the id it will continue, and the
         # backend it belongs to. A held connection from the previous one must
@@ -14040,7 +14192,7 @@ class SessionPanel(wx.Panel):
         # into it. Without the flag it would submit a prompt, which on a live
         # conversation would post an empty message into someone else's turn.
         extra["resume_only"] = True
-        self._announce("Attaching" if attaching else "Reopening")
+        self._announce(tr("Attaching") if attaching else tr("Reopening"))
         self._earcons.start_progress()
         self._show_working()
         request = SessionPanel._worker_request(
@@ -14445,10 +14597,10 @@ class SessionPanel(wx.Panel):
         ordinary send path (the picked text is what the web app sends for a
         tap), and mark the decision answered so it cannot be sent twice."""
         if not row.decision_id or row.decision_id != getattr(self, "_pending_decision", ""):
-            self._announce("That choice is no longer waiting. It was answered or replaced.")
+            self._announce(tr("That choice is no longer waiting. It was answered or replaced."))
             return
         if self._run_in_progress():
-            self._announce("The current turn is still finishing. The choice is still waiting.")
+            self._announce(tr("The current turn is still finishing. The choice is still waiting."))
             return
         self._pending_decision = ""
         row.label = f"Option: {row.payload} (your answer)"
@@ -14658,7 +14810,7 @@ class SessionPanel(wx.Panel):
             # a question in it was asked and answered there.
             self._close_call_exchange()
             self._refresh_list()
-            self._set_status("The call is in the list")
+            self._set_status(tr("The call is in the list"))
             return
         self._flush_live_answer()
         # Stop the in-progress loop and play the "received" cue.
@@ -14747,7 +14899,7 @@ class SessionPanel(wx.Panel):
         n = self._response_count
         self._stream_response = None
         self._refresh_list()
-        self._set_status(f"Response {n} received")
+        self._set_status(tr("Response {n} received", n=n))
 
     def _on_failed(self, message: str) -> None:
         if self._stopping:
@@ -14819,7 +14971,7 @@ class SessionPanel(wx.Panel):
         )
         self._refresh_list()
         self._stream_response = None
-        self._announce(f"Error: {message}", urgent=True)
+        self._announce(tr("Error: {message}", message=message), urgent=True)
         self._turn_failed = True
         _notify_if_away(self, f"The turn failed: {message}")
 
@@ -14908,7 +15060,9 @@ class SessionPanel(wx.Panel):
         if queued:
             if getattr(self, "_queue_paused", False):
                 self._announce(
-                    "Queued messages paused. Use /queue resume to retry or /queue clear to remove them"
+                    tr(
+                        "Queued messages paused. Use /queue resume to retry or /queue clear to remove them"
+                    )
                 )
             else:
                 self._send_queued_message()
@@ -15095,8 +15249,8 @@ class SessionPanel(wx.Panel):
         """Find-in-responses popup (Conversation menu, Ctrl+F). Blank clears it."""
         with wx.TextEntryDialog(
             self,
-            "Search responses (leave blank to show all):",
-            "Find in Responses",
+            tr("Search responses (leave blank to show all):"),
+            tr("Find in Responses"),
             self._search_term,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
@@ -15121,7 +15275,7 @@ class SessionPanel(wx.Panel):
             if self._row_count() > 0:
                 self._focus_row(0)
         else:
-            self._announce("Search cleared")
+            self._announce(tr("Search cleared"))
             same = [i for i, row in enumerate(self._displayed) if row is reading]
             if same:
                 self._focus_row(same[0])
@@ -15134,7 +15288,7 @@ class SessionPanel(wx.Panel):
         """
         term = getattr(self, "_find_term", "").casefold()
         if not term:
-            self._announce("Nothing to find yet. Ctrl+F searches the responses.")
+            self._announce(tr("Nothing to find yet. Ctrl+F searches the responses."))
             return
         rows = self._displayed
         start = self._selected_row()
@@ -15145,9 +15299,11 @@ class SessionPanel(wx.Panel):
             if term in f"{rows[index].label}\n{rows[index].payload}".casefold():
                 wrapped = (index <= start) if step > 0 else (index >= start)
                 if wrapped and index != start:
-                    self._announce("Wrapped to the top" if step > 0 else "Wrapped to the bottom")
+                    self._announce(
+                        tr("Wrapped to the top") if step > 0 else tr("Wrapped to the bottom")
+                    )
                 elif index == start:
-                    self._announce("No other match")
+                    self._announce(tr("No other match"))
                 self._focus_row(index)
                 return
         self._announce(f"'{getattr(self, '_find_term', '')}' not found")
@@ -15250,7 +15406,7 @@ class SessionPanel(wx.Panel):
                 if sel != wx.NOT_FOUND:
                     self.open_items("links", self._displayed[sel].response_number)
                 else:
-                    self._announce("No response selected")
+                    self._announce(tr("No response selected"))
                 return
             name, matches = _ROW_JUMPS[key]
             backwards = event.ShiftDown()
@@ -15313,7 +15469,7 @@ class SessionPanel(wx.Panel):
             return
         row = self._displayed[sel]
         if not _copy_to_clipboard(row.payload):
-            self._announce("Error: Could not access clipboard")
+            self._announce(tr("Error: Could not access clipboard"))
             return
         self._announce(self._copy_message(row))
 
@@ -15323,12 +15479,12 @@ class SessionPanel(wx.Panel):
         number = self._displayed[sel].response_number
         text = answer_text(self._rows, number)
         if not text:
-            self._announce("Error: No response to copy yet")
+            self._announce(tr("Error: No response to copy yet"))
             return
         if not _copy_to_clipboard(text):
-            self._announce("Error: Could not access clipboard")
+            self._announce(tr("Error: Could not access clipboard"))
             return
-        self._announce(f"Copied response {number}")
+        self._announce(tr("Copied response {number}", number=number))
 
     def copy_last_code(self, response_number: int) -> None:
         """Copy the response's last code block (Ctrl+Shift+C in the responses).
@@ -15338,10 +15494,12 @@ class SessionPanel(wx.Panel):
         """
         code = [r for r in self._rows if r.kind == "code" and r.response_number == response_number]
         if not code:
-            self._announce(f"Response {response_number} has no code block")
+            self._announce(
+                tr("Response {response_number} has no code block", response_number=response_number)
+            )
             return
         if not _copy_to_clipboard(code[-1].payload):
-            self._announce("Error: Could not access clipboard")
+            self._announce(tr("Error: Could not access clipboard"))
             return
         self._announce(self._copy_message(code[-1]))
 
@@ -15391,7 +15549,9 @@ class SessionPanel(wx.Panel):
         conversation stayed on screen.
         """
         menu = wx.Menu()
-        formatted = menu.Append(wx.ID_ANY, "&Read Response as Formatted Page\tShift+Enter")
+        formatted = menu.Append(
+            wx.ID_ANY, menu_label("&Read Response as Formatted Page\tShift+Enter")
+        )
 
         def read_formatted(_event: wx.CommandEvent) -> None:
             self._read_formatted(row)
@@ -15410,25 +15570,25 @@ class SessionPanel(wx.Panel):
 
             menu.Bind(wx.EVT_MENU, _gui_work(label, browse_items), item)
         if row.kind == "code":
-            item = menu.Append(wx.ID_ANY, "&Save Code to File…")
+            item = menu.Append(wx.ID_ANY, menu_label("&Save Code to File…"))
 
             def save_code(_event: wx.CommandEvent) -> None:
                 self._action_save_code(row)
 
             menu.Bind(wx.EVT_MENU, _gui_work("Save code to file", save_code), item)
-        insert_item = menu.Append(wx.ID_ANY, "&Insert into Prompt")
+        insert_item = menu.Append(wx.ID_ANY, menu_label("&Insert into Prompt"))
 
         def insert(_event: wx.CommandEvent) -> None:
             self._action_insert(row)
 
         menu.Bind(wx.EVT_MENU, _gui_work("Insert response into prompt", insert), insert_item)
-        copy_item = menu.Append(wx.ID_ANY, "&Copy Whole Response")
+        copy_item = menu.Append(wx.ID_ANY, menu_label("&Copy Whole Response"))
 
         def copy_response(_event: wx.CommandEvent) -> None:
             self._action_copy_response(row)
 
         menu.Bind(wx.EVT_MENU, _gui_work("Copy whole response", copy_response), copy_item)
-        copy_all_item = menu.Append(wx.ID_ANY, "Copy Whole Con&versation")
+        copy_all_item = menu.Append(wx.ID_ANY, menu_label("Copy Whole Con&versation"))
         menu.Bind(
             wx.EVT_MENU,
             _gui_work("Copy whole conversation", lambda _e: self._action_copy_conversation()),
@@ -15484,7 +15644,7 @@ class SessionPanel(wx.Panel):
         ext = _LANG_EXT.get(row.language or "", ".txt")
         with wx.FileDialog(
             self,
-            "Save code to file",
+            tr("Save code to file"),
             defaultDir=self.cwd,
             defaultFile="snippet" + ext,
             wildcard="All files (*.*)|*.*",
@@ -15497,7 +15657,7 @@ class SessionPanel(wx.Panel):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(row.payload)
         except OSError as exc:
-            self._announce(f"Error saving file: {exc}")
+            self._announce(tr("Error saving file: {exc}", exc=exc))
             return
         self._announce(f"Saved code to {os.path.basename(path)}")
 
@@ -15510,23 +15670,25 @@ class SessionPanel(wx.Panel):
         self._prompt_text = self.prompt.GetValue()
         self.prompt.SetInsertionPointEnd()
         self.prompt.SetFocus()
-        self._announce("Inserted into prompt")
+        self._announce(tr("Inserted into prompt"))
 
     def _action_copy_response(self, row: Row) -> None:
         text = reassemble(self._rows, row.response_number)
         if not _copy_to_clipboard(text):
-            self._announce("Error: Could not access clipboard")
+            self._announce(tr("Error: Could not access clipboard"))
             return
-        self._announce(f"Copied whole response {row.response_number}")
+        self._announce(
+            tr("Copied whole response {response_number}", response_number=row.response_number)
+        )
 
     def _action_copy_conversation(self) -> None:
         """Every row in the list, first to last, on the clipboard."""
         if not self._rows:
-            self._announce("Error: Nothing to copy yet")
+            self._announce(tr("Error: Nothing to copy yet"))
             return
         text = reassemble_all(self._rows)
         if not _copy_to_clipboard(text):
-            self._announce("Error: Could not access clipboard")
+            self._announce(tr("Error: Could not access clipboard"))
             return
         n = len(self._rows)
         self._announce(f"Copied whole conversation, {n} {'row' if n == 1 else 'rows'}")
@@ -15542,7 +15704,7 @@ class SessionPanel(wx.Panel):
         would end up in somebody's commit.
         """
         if not self._rows:
-            self._announce("Error: Nothing to export yet")
+            self._announce(tr("Error: Nothing to export yet"))
             return
         name = _tab_label(getattr(self, "tab_title", ""), self.cwd)
         name = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", name).split()).strip(".")
@@ -15550,7 +15712,7 @@ class SessionPanel(wx.Panel):
         documents = os.path.join(os.path.expanduser("~"), "Documents")
         with wx.FileDialog(
             self,
-            "Export Conversation",
+            tr("Export Conversation"),
             defaultDir=documents if os.path.isdir(documents) else os.path.expanduser("~"),
             defaultFile=f"{name} {time.strftime('%Y-%m-%d')}.md",
             wildcard="Markdown (*.md)|*.md|Web page (*.html)|*.html|Text (*.txt)|*.txt",
@@ -15569,7 +15731,7 @@ class SessionPanel(wx.Panel):
             if os.path.exists(path) and (
                 wx.MessageBox(
                     f"{os.path.basename(path)} already exists. Replace it?",
-                    "Export Conversation",
+                    tr("Export Conversation"),
                     wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
                     self,
                 )
@@ -15586,7 +15748,7 @@ class SessionPanel(wx.Panel):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text.rstrip("\n") + "\n")
         except OSError as exc:
-            self._announce(f"Error: Could not export the conversation: {exc}")
+            self._announce(tr("Error: Could not export the conversation: {exc}", exc=exc))
             return
         self._announce(f"Exported conversation to {os.path.basename(path)}")
 
@@ -15988,7 +16150,7 @@ class SetupWizard(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="BlindPilot — Setup",
+            title=tr("BlindPilot — Setup"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         # Sized before the pages are built, so their text wraps to this width.
@@ -16026,9 +16188,9 @@ class SetupWizard(wx.Dialog):
             self._book.AddPage(page, "")
         self._refresh_backend_copy()
 
-        self._back_btn = wx.Button(self, label="Back")
-        self._next_btn = wx.Button(self, label="Next")
-        self._cancel_btn = wx.Button(self, wx.ID_CANCEL, "Cancel")
+        self._back_btn = wx.Button(self, label=tr("Back"))
+        self._next_btn = wx.Button(self, label=tr("Next"))
+        self._cancel_btn = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
         self._back_btn.Bind(wx.EVT_BUTTON, lambda _e: self._go(-1))
         self._next_btn.Bind(wx.EVT_BUTTON, lambda _e: self._go(+1))
 
@@ -16080,11 +16242,11 @@ class SetupWizard(wx.Dialog):
         p = wx.Panel(self._book)
         # Every label the backend changes is set by _refresh_backend_copy.
         self._welcome_text = self._paragraph(p)
-        backend_label_widget = wx.StaticText(p, label="&Backend:")
+        backend_label_widget = wx.StaticText(p, label=tr("&Backend:"))
         self._setup_backend_picker = wx.Choice(
             p, choices=[BACKEND_LABELS[value] for value in BACKEND_IDS]
         )
-        self._setup_backend_picker.SetName("Backend")
+        self._setup_backend_picker.SetName(tr("Backend"))
         self._setup_backend_picker.SetSelection(BACKEND_IDS.index(self.backend))
         self._setup_backend_picker.Bind(wx.EVT_CHOICE, self._on_backend_choice)
         pad = self.FromDIP(PAD)
@@ -16102,16 +16264,16 @@ class SetupWizard(wx.Dialog):
         self._cli_status = self._paragraph(p, "Checking for Claude Code…")
         self._cli_detail = self._paragraph(p)
 
-        self._cli_install_btn = wx.Button(p, label="Install backend")
+        self._cli_install_btn = wx.Button(p, label=tr("Install backend"))
         self._cli_install_btn.Bind(wx.EVT_BUTTON, lambda _e: self._install_cli())
         self._cli_install_btn.Hide()
-        self._cli_update_btn = wx.Button(p, label="Update backend")
+        self._cli_update_btn = wx.Button(p, label=tr("Update backend"))
         self._cli_update_btn.Bind(wx.EVT_BUTTON, lambda _e: self._update_cli())
         self._cli_update_btn.Hide()
-        self._cli_path_btn = wx.Button(p, label="Add to PATH")
+        self._cli_path_btn = wx.Button(p, label=tr("Add to PATH"))
         self._cli_path_btn.Bind(wx.EVT_BUTTON, lambda _e: self._repair_path())
         self._cli_path_btn.Hide()
-        self._cli_check_btn = wx.Button(p, label="Check Again")
+        self._cli_check_btn = wx.Button(p, label=tr("Check Again"))
         self._cli_check_btn.Bind(wx.EVT_BUTTON, lambda _e: self._check_cli(force_update_check=True))
         self._cli_check_btn.Hide()
         self._cli_check_pending = False
@@ -16122,7 +16284,7 @@ class SetupWizard(wx.Dialog):
             p,
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP,
         )
-        self._cli_log.SetName("Installer output")
+        self._cli_log.SetName(tr("Installer output"))
         # Installer output is columns of text; a fixed-width face keeps them.
         self._cli_log.SetFont(_monospace_font(self._cli_log))
         self._cli_log.Hide()
@@ -16147,15 +16309,15 @@ class SetupWizard(wx.Dialog):
         self._signin_intro = self._paragraph(p)
         self._signin_status = self._paragraph(p)
         btn_row = wx.BoxSizer(wx.HORIZONTAL)
-        self._signin_btn = wx.Button(p, label="Sign In")
+        self._signin_btn = wx.Button(p, label=tr("Sign In"))
         self._signin_btn.Bind(wx.EVT_BUTTON, lambda _e: self._do_login())
-        self._already_btn = wx.Button(p, label="Already Signed In")
+        self._already_btn = wx.Button(p, label=tr("Already Signed In"))
         self._already_btn.Bind(wx.EVT_BUTTON, lambda _e: self._go(+1))
         # The CLI opens the browser for some backends and refuses to for
         # others, and a browser closed by accident used to mean starting the
         # whole sign-in again. This reopens the address the CLI gave, whoever
         # was meant to open it the first time.
-        self._open_page_btn = wx.Button(p, label="Open Sign-in Page")
+        self._open_page_btn = wx.Button(p, label=tr("Open Sign-in Page"))
         self._open_page_btn.Bind(wx.EVT_BUTTON, lambda _e: self._open_sign_in_page())
         self._open_page_btn.Disable()
         pad = self.FromDIP(PAD)
@@ -16178,7 +16340,7 @@ class SetupWizard(wx.Dialog):
             "You can skip this and set it later under Projects, Set Projects Folder.",
         )
         self._proj_label = wx.StaticText(p, label=self._proj_display())
-        choose_btn = wx.Button(p, label="Choose Folder…")
+        choose_btn = wx.Button(p, label=tr("Choose Folder…"))
         choose_btn.Bind(wx.EVT_BUTTON, lambda _e: self._pick_folder())
         pad = self.FromDIP(PAD)
         s = wx.BoxSizer(wx.VERTICAL)
@@ -16210,7 +16372,7 @@ class SetupWizard(wx.Dialog):
         self._signin_btn.Enable(True)
         self._already_btn.Enable(True)
         self._signin_btn.SetLabel(
-            "Connect a Provider" if self.backend == BACKEND_OPENCODE else "Sign In"
+            tr("Connect a Provider") if self.backend == BACKEND_OPENCODE else tr("Sign In")
         )
         # opencode's sign-in runs through the Connect dialog, which opens the
         # provider's page itself; there is no CLI address for this button to
@@ -16219,30 +16381,29 @@ class SetupWizard(wx.Dialog):
         # so there is no address here to reopen and no button to tab past.
         self._open_page_btn.Show(self.backend != BACKEND_OPENCODE and not self._login_watched())
         self._welcome_text.SetLabel(
-            "Welcome to BlindPilot.\n\n"
-            "Choose a backend. This wizard checks that it is installed and signed "
-            "in, and can set your projects folder.\n\n"
-            "You can change backends later under Model, Backend."
+            tr(
+                "Welcome to BlindPilot.\n\n"
+                "Choose a backend. This wizard checks that it is installed and signed "
+                "in, and can set your projects folder.\n\n"
+                "You can change backends later under Model, Backend."
+            )
         )
-        self._cli_install_btn.SetLabel(f"Install {label}")
-        self._cli_update_btn.SetLabel(f"Update {label}")
+        self._cli_install_btn.SetLabel(tr("Install {label}", label=label))
+        self._cli_update_btn.SetLabel(tr("Update {label}", label=label))
         if self.backend == BACKEND_OPENCODE:
             self._signin_intro.SetLabel(
-                f"{label} reaches a model through a provider you connect it to.\n\n"
-                "Choose Connect a Provider to pick one and give it an API key, or to "
-                "sign in through your browser. If you have already connected one, or "
-                f"already ran '{login}' in a terminal, choose Already Signed In."
+                tr(
+                    "{label} reaches a model through a provider you connect it to.\n\nChoose Connect a Provider to pick one and give it an API key, or to sign in through your browser. If you have already connected one, or already ran '{login}' in a terminal, choose Already Signed In.",
+                    label=label,
+                    login=login,
+                )
             )
         elif self._claude_linux_login():
             self._signin_intro.SetLabel(
-                f"Sign in to {label}.\n\n"
-                f"If you have already signed in to {label} in a terminal, choose "
-                "Already Signed In. Otherwise choose Sign In: Claude Code opens "
-                "in a terminal window. In the terminal press Enter, then press 1 "
-                "and Enter, then press 1 again. Your browser then asks you to "
-                "approve or deny the sign-in; approve it, and the wizard moves "
-                "on by itself once you are signed in. You can then close the "
-                "terminal window. There is no code to paste."
+                tr(
+                    "Sign in to {label}.\n\nIf you have already signed in to {label} in a terminal, choose Already Signed In. Otherwise choose Sign In: Claude Code opens in a terminal window. In the terminal press Enter, then press 1 and Enter, then press 1 again. Your browser then asks you to approve or deny the sign-in; approve it, and the wizard moves on by itself once you are signed in. You can then close the terminal window. There is no code to paste.",
+                    label=label,
+                )
             )
         elif info.login_watch_until_signed_in:
             self._signin_intro.SetLabel(
@@ -16284,13 +16445,10 @@ class SetupWizard(wx.Dialog):
             # switch on, and the agent-browser reader, which Install sets up.
             if platform.system() == "Darwin":
                 self._signin_intro.SetLabel(
-                    f"Sign in to {label}.\n\n"
-                    "First sign in to muse.ai in your browser: Firefox, Chrome, "
-                    "Brave, Arc, Edge or Chromium all work. Then choose Sign In: "
-                    "a terminal window copies the sign-in out of the browser. "
-                    "macOS may ask whether the browser's Safe Storage key can "
-                    "be used; allow it. When the terminal says the sign-in was "
-                    "saved, come back and choose Already Signed In."
+                    tr(
+                        "Sign in to {label}.\n\nFirst sign in to muse.ai in your browser: Firefox, Chrome, Brave, Arc, Edge or Chromium all work. Then choose Sign In: a terminal window copies the sign-in out of the browser. macOS may ask whether the browser's Safe Storage key can be used; allow it. When the terminal says the sign-in was saved, come back and choose Already Signed In.",
+                        label=label,
+                    )
                 )
             else:
                 self._signin_intro.SetLabel(
@@ -16311,10 +16469,11 @@ class SetupWizard(wx.Dialog):
             # Hermes' "login" is really its model picker, so its setup is about
             # choosing a provider and model rather than about an account.
             self._signin_intro.SetLabel(
-                f"BlindPilot needs {label} to have a provider and model configured.\n\n"
-                f"If you have already run '{login}' in a terminal, choose Already "
-                "Signed In. Otherwise choose Sign In: its setup opens in a terminal "
-                "window where you can answer its questions."
+                tr(
+                    "BlindPilot needs {label} to have a provider and model configured.\n\nIf you have already run '{login}' in a terminal, choose Already Signed In. Otherwise choose Sign In: its setup opens in a terminal window where you can answer its questions.",
+                    label=label,
+                    login=login,
+                )
             )
         elif info.login_needs_terminal:
             self._signin_intro.SetLabel(
@@ -16325,10 +16484,11 @@ class SetupWizard(wx.Dialog):
             )
         else:
             self._signin_intro.SetLabel(
-                f"Sign in to {label}.\n\n"
-                f"If you already ran '{login}' in a terminal, choose Already Signed "
-                "In. Otherwise choose Sign In and finish in the browser or terminal "
-                "that opens."
+                tr(
+                    "Sign in to {label}.\n\nIf you already ran '{login}' in a terminal, choose Already Signed In. Otherwise choose Sign In and finish in the browser or terminal that opens.",
+                    label=label,
+                    login=login,
+                )
             )
         limitations = ""
         if not info.supports_model:
@@ -16409,9 +16569,9 @@ class SetupWizard(wx.Dialog):
         self._step_label.SetLabel(f"Step {step + 1} of {n}: {title}")
         self._back_btn.Enable(step > 0)
         if step == n - 1:
-            self._next_btn.SetLabel("Finish")
+            self._next_btn.SetLabel(tr("Finish"))
         else:
-            self._next_btn.SetLabel("Next")
+            self._next_btn.SetLabel(tr("Next"))
         self._next_btn.Enable(True)
         if step == 1:
             wx.CallAfter(self._check_cli)
@@ -16566,7 +16726,7 @@ class SetupWizard(wx.Dialog):
             backend = self.backend
             self._cli_check_pending = True
             self._cli_status.SetLabel(f"Checking for {backend_label(backend)} CLI…")
-            self._cli_detail.SetLabel("This may take several seconds.")
+            self._cli_detail.SetLabel(tr("This may take several seconds."))
             self._next_btn.Enable(False)
             self._pages[1].Layout()
             self.Layout()
@@ -16625,7 +16785,7 @@ class SetupWizard(wx.Dialog):
 
         if self._backend_path:
             folder = Path(self._backend_path).parent
-            self._cli_status.SetLabel("Claude Code found:")
+            self._cli_status.SetLabel(tr("Claude Code found:"))
             if on_path:
                 self._cli_detail.SetLabel(self._backend_path)
                 self._cli_path_btn.Hide()
@@ -16650,7 +16810,7 @@ class SetupWizard(wx.Dialog):
             self._check_backend_updates(self._backend_path, force_update_check)
         elif install_available:
             flavour = "native Windows version" if windows else "native version"
-            self._cli_status.SetLabel("Claude Code is not installed on this computer.")
+            self._cli_status.SetLabel(tr("Claude Code is not installed on this computer."))
             self._cli_detail.SetLabel(
                 f"Choose Install Claude Code. It installs the {flavour} with no "
                 "administrator rights and adds it to PATH.\n\n"
@@ -16670,7 +16830,7 @@ class SetupWizard(wx.Dialog):
                 if windows
                 else f"curl -fsSL {installers.POSIX_INSTALL_SH_URL} | bash"
             )
-            self._cli_status.SetLabel("Claude Code CLI was not found on this computer.")
+            self._cli_status.SetLabel(tr("Claude Code CLI was not found on this computer."))
             self._cli_detail.SetLabel(
                 f"{installers._missing_prereq_message()}\n\n"
                 f"Install Claude Code by running this in a terminal:\n\n"
@@ -16705,7 +16865,7 @@ class SetupWizard(wx.Dialog):
         self._cli_check_pending = False
         if error or facts is None:
             label = backend_label(backend)
-            self._cli_status.SetLabel(f"Could not check for {label} CLI.")
+            self._cli_status.SetLabel(tr("Could not check for {label} CLI.", label=label))
             self._cli_detail.SetLabel(
                 f"{error or 'Try Check Again.'}\n\nChoose Check Again to retry."
             )
@@ -16736,7 +16896,7 @@ class SetupWizard(wx.Dialog):
             folder = Path(self._backend_path).parent
             if on_path is None:
                 on_path = install_path._is_on_persistent_path(folder)
-            self._cli_status.SetLabel(f"{info.label} found:")
+            self._cli_status.SetLabel(tr("{label} found:", label=info.label))
             self._cli_detail.SetLabel(self._backend_path)
             self._cli_install_btn.Hide()
             self._cli_update_btn.Hide()
@@ -16764,12 +16924,13 @@ class SetupWizard(wx.Dialog):
                 else self._selected_install_argv() is not None
             )
             if has_installer:
-                self._cli_status.SetLabel(f"{info.label} is not installed.")
+                self._cli_status.SetLabel(tr("{label} is not installed.", label=info.label))
                 self._cli_detail.SetLabel(
-                    f"Choose Install {info.label} to run its official installer. No "
-                    "administrator rights are needed.\n\n"
-                    f"Or run it yourself: {info.install_command}\n\n"
-                    "Then choose Check Again."
+                    tr(
+                        "Choose Install {label} to run its official installer. No administrator rights are needed.\n\nOr run it yourself: {install_command}\n\nThen choose Check Again.",
+                        label=info.label,
+                        install_command=info.install_command,
+                    )
                 )
                 self._cli_install_btn.Show()
                 self._cli_update_btn.Hide()
@@ -16778,7 +16939,7 @@ class SetupWizard(wx.Dialog):
                 self._next_btn.Enable(False)
                 hint = f"Tab to Install {info.label}."
             else:
-                self._cli_status.SetLabel(f"{info.label} was not found.")
+                self._cli_status.SetLabel(tr("{label} was not found.", label=info.label))
                 self._cli_detail.SetLabel(
                     f"{installers._muse_missing_prereq_message() if self.backend == BACKEND_MUSE else installers._hermes_missing_prereq_message()}\n\n"
                     f"Install {info.label} by running this in a terminal:\n\n"
@@ -16796,7 +16957,7 @@ class SetupWizard(wx.Dialog):
             if install_available is not None
             else self._selected_install_argv() is not None
         ):
-            self._cli_status.SetLabel(f"{info.label} is not installed.")
+            self._cli_status.SetLabel(tr("{label} is not installed.", label=info.label))
             has_npm = (
                 npm_available
                 if npm_available is not None
@@ -16812,10 +16973,11 @@ class SetupWizard(wx.Dialog):
                 )
             else:
                 self._cli_detail.SetLabel(
-                    f"Choose Install {info.label} to run:\n\n{info.install_command}\n\n"
-                    "BlindPilot installs it for your user account, verifies that it starts, "
-                    "and adds it to PATH. You can also run the command in a terminal and "
-                    "choose Check Again."
+                    tr(
+                        "Choose Install {label} to run:\n\n{install_command}\n\nBlindPilot installs it for your user account, verifies that it starts, and adds it to PATH. You can also run the command in a terminal and choose Check Again.",
+                        label=info.label,
+                        install_command=info.install_command,
+                    )
                 )
             self._cli_install_btn.Show()
             self._cli_update_btn.Hide()
@@ -16824,11 +16986,12 @@ class SetupWizard(wx.Dialog):
             self._next_btn.Enable(False)
             hint = f"Tab to Install {info.label}."
         else:
-            self._cli_status.SetLabel(f"{info.label} was not found.")
+            self._cli_status.SetLabel(tr("{label} was not found.", label=info.label))
             self._cli_detail.SetLabel(
-                f"Automatic Node.js installation is unavailable on this computer. Install "
-                f"Node.js and npm, then run:\n\n{info.install_command}\n\nThen choose "
-                "Check Again, or go Back and select another backend."
+                tr(
+                    "Automatic Node.js installation is unavailable on this computer. Install Node.js and npm, then run:\n\n{install_command}\n\nThen choose Check Again, or go Back and select another backend.",
+                    install_command=info.install_command,
+                )
             )
             self._cli_install_btn.Hide()
             self._cli_update_btn.Hide()
@@ -16864,14 +17027,32 @@ class SetupWizard(wx.Dialog):
         self._cli_check_btn.Hide()
         state = result.state
         if state is BackendUpdateState.UPDATE_AVAILABLE:
-            self._cli_status.SetLabel(f"{label} update {result.available_version} is available.")
-            self._cli_detail.SetLabel(f"{binary}\n\nChoose Update {label} to install it manually.")
+            self._cli_status.SetLabel(
+                tr(
+                    "{label} update {available_version} is available.",
+                    label=label,
+                    available_version=result.available_version,
+                )
+            )
+            self._cli_detail.SetLabel(
+                tr(
+                    "{binary}\n\nChoose Update {label} to install it manually.",
+                    binary=binary,
+                    label=label,
+                )
+            )
             self._cli_update_btn.Show()
         elif state is BackendUpdateState.CURRENT:
-            self._cli_status.SetLabel(f"{label} version {result.installed_version} is current.")
+            self._cli_status.SetLabel(
+                tr(
+                    "{label} version {installed_version} is current.",
+                    label=label,
+                    installed_version=result.installed_version,
+                )
+            )
             self._cli_detail.SetLabel(binary)
         elif state is BackendUpdateState.FAILED:
-            self._cli_status.SetLabel(f"Could not check {label} for updates.")
+            self._cli_status.SetLabel(tr("Could not check {label} for updates.", label=label))
             self._cli_detail.SetLabel(f"{binary}\n\n{result.failure_reason or 'Try Check Again.'}")
             self._cli_check_btn.Show()
         self._pages[1].Layout()
@@ -16932,12 +17113,12 @@ class SetupWizard(wx.Dialog):
         self._cli_check_btn.Disable()
         self._back_btn.Disable()
         self._next_btn.Disable()
-        self._cli_status.SetLabel(f"Installing {label}...")
+        self._cli_status.SetLabel(tr("Installing {label}...", label=label))
         self._cli_log.Show()
         self._cli_log.SetValue("")
         self._pages[1].Layout()
         self.Layout()
-        announce(f"Installing {label}. This usually takes under a minute.")
+        announce(tr("Installing {label}. This usually takes under a minute.", label=label))
         threading.Thread(target=self._run_install, daemon=True).start()
 
     def _run_install(self) -> None:
@@ -16965,9 +17146,9 @@ class SetupWizard(wx.Dialog):
         self._next_btn.Enable(True)
         if binary:
             self._backend_path = binary
-            announce(f"{label} installed.")
+            announce(tr("{label} installed.", label=label))
         else:
-            self._cli_status.SetLabel("The install did not complete.")
+            self._cli_status.SetLabel(tr("The install did not complete."))
             announce(installers._install_failure_message(self.backend))
         self._check_cli()
 
@@ -16979,12 +17160,12 @@ class SetupWizard(wx.Dialog):
         self._cli_check_btn.Disable()
         self._back_btn.Disable()
         self._next_btn.Disable()
-        self._cli_status.SetLabel(f"Updating {label}...")
+        self._cli_status.SetLabel(tr("Updating {label}...", label=label))
         self._cli_log.Show()
         self._cli_log.SetValue("")
         self._pages[1].Layout()
         self.Layout()
-        announce(f"Updating {label}. Progress will be announced.")
+        announce(tr("Updating {label}. Progress will be announced.", label=label))
         threading.Thread(target=self._run_update, daemon=True).start()
 
     def _run_update(self) -> None:
@@ -17012,11 +17193,13 @@ class SetupWizard(wx.Dialog):
         self._next_btn.Enable(True)
         if updated:
             invalidate_model_options(self.backend)
-            announce(f"{label} is up to date.")
+            announce(tr("{label} is up to date.", label=label))
             self._backend_update_service.invalidate(self.backend)
         else:
-            self._cli_status.SetLabel(f"The {label} update did not complete.")
-            announce(f"The {label} update did not complete. Review the updater output.")
+            self._cli_status.SetLabel(tr("The {label} update did not complete.", label=label))
+            announce(
+                tr("The {label} update did not complete. Review the updater output.", label=label)
+            )
         self._check_cli()
 
     # ---- Sign-in step ----
@@ -17078,7 +17261,9 @@ class SetupWizard(wx.Dialog):
             "There is no separate Codex sign-in to complete here. "
             "Codex's own login stays available in Accounts if you need it."
         )
-        self._signin_status.SetLabel(f"Using your ChatGPT plan Account {plan.label}.")
+        self._signin_status.SetLabel(
+            tr("Using your ChatGPT plan Account {label}.", label=plan.label)
+        )
         # Nothing on this page signs anything in, and leaving the buttons in
         # the Tab order would offer actions that undo the choice.
         self._signin_btn.Disable()
@@ -17095,7 +17280,7 @@ class SetupWizard(wx.Dialog):
             return
         label = backend_label(self.backend)
         self._open_page_btn.Enable(self._login is not None and bool(self._login.url))
-        self._show_signin_status(f"Checking whether {label} is signed in…")
+        self._show_signin_status(tr("Checking whether {label} is signed in…", label=label))
         backend = self.backend
 
         def work() -> None:
@@ -17116,7 +17301,10 @@ class SetupWizard(wx.Dialog):
                 self._backend_path = path
                 if not path:
                     self._show_signin_status(
-                        f"{label} is not installed. Go Back and complete the CLI step first."
+                        tr(
+                            "{label} is not installed. Go Back and complete the CLI step first.",
+                            label=label,
+                        )
                     )
                     return
                 if plan is not None:
@@ -17133,9 +17321,9 @@ class SetupWizard(wx.Dialog):
             return
         label = backend_label(backend)
         self._show_signin_status(
-            f"{label} reports that you are signed in."
+            tr("{label} reports that you are signed in.", label=label)
             if ok
-            else f"BlindPilot could not confirm a {label} sign-in yet."
+            else tr("BlindPilot could not confirm a {label} sign-in yet.", label=label)
         )
 
     def _show_signin_status(self, text: str) -> None:
@@ -17199,7 +17387,7 @@ class SetupWizard(wx.Dialog):
             else BackendLogin(self.backend, self._backend_path, popen=muse_popen)
         )
         self._signin_status.SetLabel(
-            "Waiting for sign-in… Complete authentication in your browser, then return here."
+            tr("Waiting for sign-in… Complete authentication in your browser, then return here.")
         )
         self._pages[2].Layout()
         self.Layout()
@@ -17342,10 +17530,12 @@ class SetupWizard(wx.Dialog):
             )
         elif opened and self.backend == BACKEND_MUSEAI:
             self._signin_status.SetLabel(
-                "muse.ai sign-in has opened in a terminal window. When it says "
-                "the sign-in was saved, come back and choose Already Signed In. "
-                "If it says something is missing, it prints what to do: do "
-                "that, then run the command again in that same window."
+                tr(
+                    "muse.ai sign-in has opened in a terminal window. When it says "
+                    "the sign-in was saved, come back and choose Already Signed In. "
+                    "If it says something is missing, it prints what to do: do "
+                    "that, then run the command again in that same window."
+                )
             )
         elif opened:
             self._signin_status.SetLabel(
@@ -17355,8 +17545,10 @@ class SetupWizard(wx.Dialog):
             )
         elif command:
             self._signin_status.SetLabel(
-                f"BlindPilot could not open a terminal. Run this yourself, then "
-                f"choose Already Signed In:\n\n{command}"
+                tr(
+                    "BlindPilot could not open a terminal. Run this yourself, then choose Already Signed In:\n\n{command}",
+                    command=command,
+                )
             )
         else:
             self._signin_status.SetLabel(
@@ -17393,12 +17585,12 @@ class SetupWizard(wx.Dialog):
         """The browser did not arrive, or it was closed. Open it again."""
         login = self._login
         if login is None or not login.url:
-            announce("There is no sign-in page yet. Choose Sign In first.")
+            announce(tr("There is no sign-in page yet. Choose Sign In first."))
             return
         if login.open_page():
-            announce("Opened the sign-in page in your browser.")
+            announce(tr("Opened the sign-in page in your browser."))
         else:
-            announce(f"Could not open a browser. The sign-in address is {login.url}")
+            announce(tr("Could not open a browser. The sign-in address is {url}", url=login.url))
 
     def _ask_login_code(self, prompt: str, url: str) -> None:
         """The CLI is waiting for the code the sign-in page hands back.
@@ -17416,7 +17608,7 @@ class SetupWizard(wx.Dialog):
         )
         if url:
             message = f"{message}\n\n{url}"
-        dlg = wx.TextEntryDialog(self, message, "Sign In")
+        dlg = wx.TextEntryDialog(self, message, tr("Sign In"))
         self._code_dialog = dlg
         try:
             code = dlg.GetValue().strip() if dlg.ShowModal() == wx.ID_OK else ""
@@ -17444,16 +17636,17 @@ class SetupWizard(wx.Dialog):
         self._already_btn.Enable()
         self._next_btn.Enable()
         if ok:
-            self._signin_status.SetLabel("Signed in successfully.")
+            self._signin_status.SetLabel(tr("Signed in successfully."))
             if self._step != 2:
                 return  # Back was pressed meanwhile: stay where the reader is.
             self._go(+1)
         else:
             trouble = f"{failure} " if failure else ""
             self._signin_status.SetLabel(
-                f"{trouble}Sign-in did not complete (or timed out). "
-                "Try again, choose Open Sign-in Page to reopen the browser, or "
-                "choose Already Signed In if you are authenticated."
+                tr(
+                    "{trouble}Sign-in did not complete (or timed out). Try again, choose Open Sign-in Page to reopen the browser, or choose Already Signed In if you are authenticated.",
+                    trouble=trouble,
+                )
             )
         self._pages[2].Layout()
         self.Layout()
@@ -17471,7 +17664,7 @@ class SetupWizard(wx.Dialog):
     def _pick_folder(self) -> None:
         with wx.DirDialog(
             self,
-            "Choose your Projects folder",
+            tr("Choose your Projects folder"),
             defaultPath=self.projects_folder or os.path.expanduser("~"),
             style=wx.DD_DEFAULT_STYLE,
         ) as dlg:
@@ -17480,7 +17673,7 @@ class SetupWizard(wx.Dialog):
             self.projects_folder = dlg.GetPath()
         self._proj_label.SetLabel(self._proj_display())
         self._pages[3].Layout()
-        announce(f"Projects folder: {self.projects_folder}")
+        announce(tr("Projects folder: {projects_folder}", projects_folder=self.projects_folder))
 
 
 class RemoteHermesDialog(wx.Dialog):
@@ -17494,73 +17687,77 @@ class RemoteHermesDialog(wx.Dialog):
     """
 
     def __init__(self, parent: wx.Window):
-        super().__init__(parent, title="Remote Hermes", style=wx.DEFAULT_DIALOG_STYLE)
+        super().__init__(parent, title=tr("Remote Hermes"), style=wx.DEFAULT_DIALOG_STYLE)
         intro = wx.StaticText(
             self,
             label=(
-                "Off runs the Hermes installed on this computer. On connects to a "
-                "Hermes elsewhere; start it there with 'hermes serve'."
+                tr(
+                    "Off runs the Hermes installed on this computer. On connects to a "
+                    "Hermes elsewhere; start it there with 'hermes serve'."
+                )
             ),
         )
         intro.Wrap(self.FromDIP(520))
 
         # Tooltips carry the same explanations the labels, hints and the intro
         # already give a screen reader, for whoever hovers instead.
-        self._enabled = wx.CheckBox(self, label="&Use a Hermes on another computer")
+        self._enabled = wx.CheckBox(self, label=tr("&Use a Hermes on another computer"))
         self._enabled.SetValue(REMOTE_HERMES.enabled)
         self._enabled.SetToolTip(
-            "Off runs the Hermes installed on this computer. On connects to a Hermes elsewhere."
+            tr("Off runs the Hermes installed on this computer. On connects to a Hermes elsewhere.")
         )
 
-        host_label = wx.StaticText(self, label="Computer &name or address:")
+        host_label = wx.StaticText(self, label=tr("Computer &name or address:"))
         self._host = wx.TextCtrl(self, value=REMOTE_HERMES.host)
-        self._host.SetHint("for example: my-server, or 100.64.0.5")
+        self._host.SetHint(tr("for example: my-server, or 100.64.0.5"))
         self._host.SetToolTip(
-            "The computer running hermes serve, for example: my-server, or 100.64.0.5"
+            tr("The computer running hermes serve, for example: my-server, or 100.64.0.5")
         )
 
-        port_label = wx.StaticText(self, label="&Port:")
+        port_label = wx.StaticText(self, label=tr("&Port:"))
         self._port = wx.SpinCtrl(self, min=1, max=65535, initial=REMOTE_HERMES.port)
-        name_number_box(self._port, "Port")
-        self._port.SetToolTip("The port hermes serve listens on")
+        name_number_box(self._port, tr("Port"))
+        self._port.SetToolTip(tr("The port hermes serve listens on"))
 
-        self._secure = wx.CheckBox(self, label="Connect over TL&S (wss)")
+        self._secure = wx.CheckBox(self, label=tr("Connect over TL&S (wss)"))
         self._secure.SetValue(REMOTE_HERMES.secure)
-        self._secure.SetToolTip("Connect over TLS (wss) rather than plain ws")
+        self._secure.SetToolTip(tr("Connect over TLS (wss) rather than plain ws"))
 
-        credential_label = wx.StaticText(self, label="Sign in &with:")
+        credential_label = wx.StaticText(self, label=tr("Sign in &with:"))
         self._credential = wx.Choice(
             self,
             choices=[
-                "Session token (same computer)",
-                "Username and password (another computer)",
+                tr("Session token (same computer)"),
+                tr("Username and password (another computer)"),
             ],
         )
         self._credential.SetSelection(0 if REMOTE_HERMES.credential == "token" else 1)
         self._credential.Bind(wx.EVT_CHOICE, lambda _e: self._sync_credential_fields())
         self._credential.SetToolTip(
-            "Sign in with a session token from the same computer, "
-            "or a username and password from another computer"
+            tr(
+                "Sign in with a session token from the same computer, "
+                "or a username and password from another computer"
+            )
         )
 
-        user_label = wx.StaticText(self, label="Use&rname:")
+        user_label = wx.StaticText(self, label=tr("Use&rname:"))
         self._user = wx.TextCtrl(self, value=REMOTE_HERMES.username)
-        self._user.SetToolTip("Only needed when signing in with a password")
+        self._user.SetToolTip(tr("Only needed when signing in with a password"))
 
-        key_label = wx.StaticText(self, label="&Key or password:")
+        key_label = wx.StaticText(self, label=tr("&Key or password:"))
         # Not masked: a screen-reader user has to be able to review what was
         # pasted, and a session token is a machine-generated string nobody
         # types from memory. It is stored in a file of its own either way.
         self._key = wx.TextCtrl(self, value=REMOTE_HERMES.key)
-        self._key.SetToolTip("The session token, or the password for the username above")
+        self._key.SetToolTip(tr("The session token, or the password for the username above"))
 
         self._status = wx.StaticText(self, label=REMOTE_HERMES.describe())
         self._status.Wrap(self.FromDIP(520))
 
-        self._test_btn = wx.Button(self, label="&Test connection")
+        self._test_btn = wx.Button(self, label=tr("&Test connection"))
         self._test_btn.Bind(wx.EVT_BUTTON, lambda _e: self._test())
         self._test_btn.SetToolTip(
-            "Try the address now, so a mistake is found here and not mid-turn"
+            tr("Try the address now, so a mistake is found here and not mid-turn")
         )
 
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
@@ -17716,10 +17913,10 @@ class PreferencesDialog(wx.Dialog):
     """
 
     def __init__(self, parent: wx.Window) -> None:
-        super().__init__(parent, title="BlindPilot Preferences")
+        super().__init__(parent, title=tr("BlindPilot Preferences"))
         pad = self.FromDIP(PAD_DIALOG)
         self.book = wx.Notebook(self)
-        self.book.SetName("Settings")
+        self.book.SetName(tr("Settings"))
 
         def tab(title: str) -> tuple[wx.Panel, wx.BoxSizer]:
             page = wx.Panel(self.book)
@@ -17729,15 +17926,15 @@ class PreferencesDialog(wx.Dialog):
             return page, sizer
 
         # One long page did not fit a small screen, and was a long way to Tab.
-        reading, root = tab("Reading")
-        agents, agents_root = tab("Agents")
-        sounds, sounds_root = tab("Sounds")
-        general, general_root = tab("General")
+        reading, root = tab(tr("Reading"))
+        agents, agents_root = tab(tr("Agents"))
+        sounds, sounds_root = tab(tr("Sounds"))
+        general, general_root = tab(tr("General"))
 
-        narration_choices = [label.replace("&", "") for _key, label, _help in NARRATION_MODES]
+        narration_choices = [wx.StripMenuCodes(tr(label)) for _key, label, _help in NARRATION_MODES]
         self._narration_box = wx.RadioBox(
             reading,
-            label="Narration",
+            label=tr("Narration"),
             choices=narration_choices,
             majorDimension=1,
             style=wx.RA_SPECIFY_ROWS,
@@ -17747,72 +17944,79 @@ class PreferencesDialog(wx.Dialog):
 
         self._detail_box = wx.RadioBox(
             reading,
-            label="Answer detail",
-            choices=[label.replace("&", "") for label, _hidden in TOOL_DETAIL.values()],
+            label=tr("Answer detail"),
+            choices=[wx.StripMenuCodes(tr(label)) for label, _hidden in TOOL_DETAIL.values()],
             majorDimension=1,
             style=wx.RA_SPECIFY_ROWS,
         )
         self._detail_box.SetSelection(list(TOOL_DETAIL).index(SETTINGS.tool_detail))
         root.Add(self._detail_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
-        self._live_rows = wx.CheckBox(reading, label="Show live activity in the list")
+        self._live_rows = wx.CheckBox(reading, label=tr("Show live activity in the list"))
         self._live_rows.SetValue(SETTINGS.live_rows)
-        self._speak_live = wx.CheckBox(reading, label="Speak activity aloud")
+        self._speak_live = wx.CheckBox(reading, label=tr("Speak activity aloud"))
         self._speak_live.SetValue(SETTINGS.speak_live)
-        self._thinking = wx.CheckBox(reading, label="Include the backend's reasoning")
+        self._thinking = wx.CheckBox(reading, label=tr("Include the backend's reasoning"))
         self._thinking.SetValue(SETTINGS.show_thinking)
-        self._text_view = wx.CheckBox(reading, label="Responses as a read-only text field")
+        self._text_view = wx.CheckBox(reading, label=tr("Responses as a read-only text field"))
         self._text_view.SetValue(SETTINGS.text_view)
         self._written_questions = wx.CheckBox(
-            reading, label="Ask me questions a turn wrote into its answer"
+            reading, label=tr("Ask me questions a turn wrote into its answer")
         )
         self._written_questions.SetValue(SETTINGS.ask_written_questions)
         self._notify = wx.CheckBox(
-            reading, label="Notify me when a turn ends while BlindPilot is in the background"
+            reading, label=tr("Notify me when a turn ends while BlindPilot is in the background")
         )
         self._notify.SetValue(SETTINGS.notify_in_background)
-        self._read_back = wx.CheckBox(reading, label="Read my message back when it is sent")
+        self._read_back = wx.CheckBox(reading, label=tr("Read my message back when it is sent"))
         self._read_back.SetValue(SETTINGS.read_back_sent)
         self._ctrl_enter = wx.CheckBox(
-            reading, label="Send with Ctrl+Enter (Enter inserts a new line instead of sending)"
+            reading, label=tr("Send with Ctrl+Enter (Enter inserts a new line instead of sending)")
         )
         self._ctrl_enter.SetValue(SETTINGS.send_with_ctrl_enter)
         self._claude_chrome = wx.CheckBox(
-            agents, label="Let Claude use Chrome (Claude in Chrome, in Claude Code tabs)"
+            agents, label=tr("Let Claude use Chrome (Claude in Chrome, in Claude Code tabs)")
         )
         self._claude_chrome.SetValue(SETTINGS.claude_chrome)
         self._codex_browser = wx.CheckBox(
             agents,
-            label="Let Codex use your web browser (ChatGPT browser extension, in Codex tabs)",
+            label=tr("Let Codex use your web browser (ChatGPT browser extension, in Codex tabs)"),
         )
         self._codex_browser.SetValue(SETTINGS.codex_browser)
         self._suggestions = wx.CheckBox(
-            agents, label="Suggest what to send next after each Claude reply (Claude Code tabs)"
+            agents, label=tr("Suggest what to send next after each Claude reply (Claude Code tabs)")
         )
         self._suggestions.SetValue(SETTINGS.prompt_suggestions)
         self._switch_on_credit = wx.CheckBox(
             agents,
-            label="Switch to another signed-in backend when credits run out (shares recent messages and files, may cost money)",
+            label=tr(
+                "Switch to another signed-in backend when credits run out (shares recent messages and files, may cost money)"
+            ),
         )
         self._switch_on_credit.SetValue(SETTINGS.switch_on_credit)
         self._auto_continue = wx.CheckBox(
             agents,
             label=(
-                "Auto-continue a turn stopped by a usage limit when the "
-                "limit resets (Claude Code and Codex tabs)"
+                tr(
+                    "Auto-continue a turn stopped by a usage limit when the "
+                    "limit resets (Claude Code and Codex tabs)"
+                )
             ),
         )
         self._auto_continue.SetValue(SETTINGS.auto_continue_at_limit)
         self._spend_resets = wx.CheckBox(
             agents,
             label=(
-                "Let the assistant spend a banked Codex usage reset when a "
-                "limit stops the turn (only below ten percent remaining)"
+                tr(
+                    "Let the assistant spend a banked Codex usage reset when a "
+                    "limit stops the turn (only below ten percent remaining)"
+                )
             ),
         )
         self._spend_resets.SetValue(SETTINGS.spend_codex_resets)
         self._debug_focus = wx.CheckBox(
-            general, label="Record focus changes in the log (for troubleshooting focus problems)"
+            general,
+            label=tr("Record focus changes in the log (for troubleshooting focus problems)"),
         )
         self._debug_focus.SetValue(SETTINGS.debug_focus)
         for check in (
@@ -17836,7 +18040,7 @@ class PreferencesDialog(wx.Dialog):
         ):
             agents_root.Add(check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
 
-        self._sounds = wx.CheckBox(sounds, label="Play sound cues")
+        self._sounds = wx.CheckBox(sounds, label=tr("Play sound cues"))
         self._sounds.SetValue(SETTINGS.sounds_enabled)
         sounds_root.Add(self._sounds, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         # The cues sit one dialog margin further in than the box that turns
@@ -17844,7 +18048,7 @@ class PreferencesDialog(wx.Dialog):
         cues_box = wx.BoxSizer(wx.VERTICAL)
         self._cue_checks: dict[str, wx.CheckBox] = {}
         for cue, label, _help in SOUND_CUES:
-            check = wx.CheckBox(sounds, label=label.replace("&", ""))
+            check = wx.CheckBox(sounds, label=wx.StripMenuCodes(tr(label)))
             check.SetValue(SETTINGS.sound_cues.get(cue, True))
             self._cue_checks[cue] = check
             cues_box.Add(check, 0, wx.LEFT | wx.TOP, pad)
@@ -17856,13 +18060,17 @@ class PreferencesDialog(wx.Dialog):
         # The group box already says "Working sound"; the choices do not
         # repeat it.
         cue_choices = [
-            "Continuous",
-            f"Every N seconds ({CUE_SECONDS_MIN}-{CUE_SECONDS_MAX})",
-            "Off",
+            tr("Continuous"),
+            tr(
+                "Every N seconds ({minimum}-{maximum})",
+                minimum=CUE_SECONDS_MIN,
+                maximum=CUE_SECONDS_MAX,
+            ),
+            tr("Off"),
         ]
         self._cue_box = wx.RadioBox(
             sounds,
-            label="Working sound",
+            label=tr("Working sound"),
             choices=cue_choices,
             majorDimension=1,
             style=wx.RA_SPECIFY_ROWS,
@@ -17877,7 +18085,7 @@ class PreferencesDialog(wx.Dialog):
         sounds_root.Add(self._cue_box, 0, wx.EXPAND | wx.ALL, pad)
         interval_row = wx.BoxSizer(wx.HORIZONTAL)
         interval_row.Add(
-            wx.StaticText(sounds, label="Seconds between working sounds:"),
+            wx.StaticText(sounds, label=tr("Seconds between working sounds:")),
             0,
             wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
             self.FromDIP(PAD),
@@ -17888,7 +18096,7 @@ class PreferencesDialog(wx.Dialog):
             max=CUE_SECONDS_MAX,
             initial=SETTINGS.progress_cue_seconds,
         )
-        name_number_box(self._interval, "Seconds between working sounds")
+        name_number_box(self._interval, tr("Seconds between working sounds"))
         interval_row.Add(self._interval, 0)
         sounds_root.Add(interval_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self._cue_box.Bind(wx.EVT_RADIOBOX, lambda _e: self._sync_interval())
@@ -17896,8 +18104,8 @@ class PreferencesDialog(wx.Dialog):
 
         self._appearance_box = wx.RadioBox(
             general,
-            label="Appearance",
-            choices=[label for _key, label in APPEARANCES],
+            label=tr("Appearance"),
+            choices=[tr(label) for _key, label in APPEARANCES],
             majorDimension=1,
             style=wx.RA_SPECIFY_ROWS,
         )
@@ -17907,21 +18115,21 @@ class PreferencesDialog(wx.Dialog):
         # wxWidgets applies the appearance before the first window exists and
         # cannot change it afterwards, so the choice waits for the next start.
         # Said under the box and in its tooltip, so it is read either way.
-        self._appearance_box.SetToolTip(APPEARANCE_RESTART_NOTE)
+        self._appearance_box.SetToolTip(tr(APPEARANCE_RESTART_NOTE))
         general_root.Add(self._appearance_box, 0, wx.EXPAND | wx.ALL, pad)
         general_root.Add(
-            wx.StaticText(general, label=APPEARANCE_RESTART_NOTE),
+            wx.StaticText(general, label=tr(APPEARANCE_RESTART_NOTE)),
             0,
             wx.LEFT | wx.RIGHT | wx.BOTTOM,
             pad,
         )
 
         general_root.Add(wx.StaticLine(general), 0, wx.EXPAND | wx.ALL, pad)
-        self._updates = wx.CheckBox(general, label="Check for updates at startup")
+        self._updates = wx.CheckBox(general, label=tr("Check for updates at startup"))
         self._updates.SetValue(bool(_load_config().get("check_for_updates_at_startup", True)))
         general_root.Add(self._updates, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         self._auto_install = wx.CheckBox(
-            general, label="Install updates automatically, without asking"
+            general, label=tr("Install updates automatically, without asking")
         )
         self._auto_install.SetValue(bool(_load_config().get("install_updates_automatically")))
         self._auto_install.Enable(self._updates.GetValue())
@@ -17937,8 +18145,10 @@ class PreferencesDialog(wx.Dialog):
             wx.StaticText(
                 agents,
                 label=(
-                    "Re-read the model list every N minutes "
-                    f"({MODEL_REFRESH_MINUTES_MIN} turns it off):"
+                    tr(
+                        "Re-read the model list every N minutes ({MODEL_REFRESH_MINUTES_MIN} turns it off):",
+                        MODEL_REFRESH_MINUTES_MIN=MODEL_REFRESH_MINUTES_MIN,
+                    )
                 ),
             ),
             0,
@@ -17951,11 +18161,13 @@ class PreferencesDialog(wx.Dialog):
             max=MODEL_REFRESH_MINUTES_MAX,
             initial=SETTINGS.model_refresh_minutes,
         )
-        name_number_box(self._model_refresh, "Minutes between model list re-reads")
+        name_number_box(self._model_refresh, tr("Minutes between model list re-reads"))
         self._model_refresh.SetToolTip(
-            "BlindPilot re-reads each open tab's model list so a model retired "
-            "upstream drops out of the picker, and says so. Each read starts the "
-            "provider's command-line tool; 0 stops the background read."
+            tr(
+                "BlindPilot re-reads each open tab's model list so a model retired "
+                "upstream drops out of the picker, and says so. Each read starts the "
+                "provider's command-line tool; 0 stops the background read."
+            )
         )
         refresh_row.Add(self._model_refresh, 0)
         agents_root.Add(refresh_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
@@ -17986,8 +18198,8 @@ class PreferencesDialog(wx.Dialog):
         # because this dialog is reached from a keyboard and the choices are
         # not made yet.
         buttons = wx.StdDialogButtonSizer()
-        ok_button = wx.Button(self, wx.ID_OK, "OK")
-        cancel_button = wx.Button(self, wx.ID_CANCEL, "Cancel")
+        ok_button = wx.Button(self, wx.ID_OK, tr("OK"))
+        cancel_button = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
         cancel_button.SetDefault()
         buttons.AddButton(ok_button)
         buttons.AddButton(cancel_button)
@@ -18403,36 +18615,42 @@ class MainFrame(wx.Frame):
         options_menu = wx.Menu()
         self._rows_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Show &live activity in the list",
-            "Add rows for your message, thinking, tool steps and results while a run is working",
+            menu_label("Show &live activity in the list"),
+            tr(
+                "Add rows for your message, thinking, tool steps and results while a run is working"
+            ),
         )
         self._speak_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "&Speak activity aloud",
-            "Read each activity row out as it arrives",
+            menu_label("&Speak activity aloud"),
+            tr("Read each activity row out as it arrives"),
         )
         self._thinking_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Include the backend's &reasoning",
-            "Add the backend's own thinking to the activity. Off by default, "
-            "so only its actions and its answer are shown",
+            menu_label("Include the backend's &reasoning"),
+            tr(
+                "Add the backend's own thinking to the activity. Off by default, "
+                "so only its actions and its answer are shown"
+            ),
         )
         self._text_view_item = options_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Responses as a read-only te&xt field",
-            "Show the responses as a read-only edit field, one row per line, "
-            "so NVDA can review and select across them",
+            menu_label("Responses as a read-only te&xt field"),
+            tr(
+                "Show the responses as a read-only edit field, one row per line, "
+                "so NVDA can review and select across them"
+            ),
         )
         silent_response_item = options_menu.Append(
             wx.ID_ANY,
-            "Silen&t until the response mode",
-            "Turn both off: nothing appears or is spoken until the whole response is ready",
+            menu_label("Silen&t until the response mode"),
+            tr("Turn both off: nothing appears or is spoken until the whole response is ready"),
         )
         options_menu.AppendSeparator()
         detail_menu = wx.Menu()
         self._detail_items: dict[str, wx.MenuItem] = {}
         for value, (label, _) in TOOL_DETAIL.items():
-            item = detail_menu.AppendRadioItem(wx.ID_ANY, label)
+            item = detail_menu.AppendRadioItem(wx.ID_ANY, menu_label(label))
             item.Check(value == SETTINGS.tool_detail)
             self._detail_items[value] = item
 
@@ -18441,56 +18659,62 @@ class MainFrame(wx.Frame):
 
             self.Bind(wx.EVT_MENU, _gui_work(label, choose_detail), item)
         options_menu.AppendSubMenu(
-            detail_menu, "Answer &Detail", "Choose whether tool steps and code are shown"
+            detail_menu,
+            menu_label("Answer &Detail"),
+            tr("Choose whether tool steps and code are shown"),
         )
         options_menu.AppendSubMenu(
             self._build_narration_menu(),
-            "&Narration",
-            "Choose how much of a run is read out as it happens",
+            menu_label("&Narration"),
+            tr("Choose how much of a run is read out as it happens"),
         )
         sounds_menu = self._build_sound_cue_menu()
         self._sounds_item = sounds_menu.InsertCheckItem(
             0,
             wx.ID_ANY,
-            "Pla&y Sound Cues",
-            "Play sounds when a message is sent, while it is working, when a response "
-            "arrives, and when a turn fails",
+            menu_label("Pla&y Sound Cues"),
+            tr(
+                "Play sounds when a message is sent, while it is working, when a response "
+                "arrives, and when a turn fails"
+            ),
         )
         working_menu = wx.Menu()
         # Radio items rather than a checkbox: three states, and a screen reader
         # announces which one is selected when moving through them.
         self._cue_loop_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "&Continuous",
-            "Repeat the working sound for the whole turn, the way earlier versions did",
+            menu_label("&Continuous"),
+            tr("Repeat the working sound for the whole turn, the way earlier versions did"),
         )
         self._cue_periodic_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "&Every Few Seconds",
-            "Play the working sound occasionally, so a long turn still says it is alive",
+            menu_label("&Every Few Seconds"),
+            tr("Play the working sound occasionally, so a long turn still says it is alive"),
         )
         self._cue_off_item = working_menu.AppendRadioItem(
             wx.ID_ANY,
-            "&Off",
-            "No working sound; the send and received sounds still play",
+            menu_label("&Off"),
+            tr("No working sound; the send and received sounds still play"),
         )
         cue_interval_item = working_menu.Append(
             wx.ID_ANY,
-            "Seconds &Between Sounds…",
-            "How many seconds between working sounds in the every-few-seconds mode",
+            menu_label("Seconds &Between Sounds…"),
+            tr("How many seconds between working sounds in the every-few-seconds mode"),
         )
         sounds_menu.Insert(
             1 + len(SOUND_CUES),
             wx.ID_ANY,
-            "Wor&king Sound",
+            menu_label("Wor&king Sound"),
             working_menu,
             "Choose how often the working sound plays",
         )
-        options_menu.AppendSubMenu(sounds_menu, "So&unds", "Choose which sounds are played")
+        options_menu.AppendSubMenu(
+            sounds_menu, menu_label("So&unds"), tr("Choose which sounds are played")
+        )
         speech_item = options_menu.Append(
             wx.ID_ANY,
-            "Syst&em Speech…",
-            "Independent voice for responses, separate from screen-reader speech",
+            menu_label("Syst&em Speech…"),
+            tr("Independent voice for responses, separate from screen-reader speech"),
         )
         self.Bind(
             wx.EVT_MENU,
@@ -18500,8 +18724,8 @@ class MainFrame(wx.Frame):
         options_menu.AppendSeparator()
         preferences_item = options_menu.Append(
             wx.ID_PREFERENCES,
-            "&Preferences…\tCtrl+,",
-            "Open every Options-menu setting in one dialog",
+            menu_label("&Preferences…\tCtrl+,"),
+            tr("Open every Options-menu setting in one dialog"),
         )
         self._rows_item.Check(SETTINGS.live_rows)
         self._speak_item.Check(SETTINGS.speak_live)
@@ -18518,24 +18742,24 @@ class MainFrame(wx.Frame):
         chat_menu = wx.Menu()
         self._chat_accounts_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Accounts…",
-            "Add, edit, test, or remove Chat provider accounts",
+            menu_label("&Accounts…"),
+            tr("Add, edit, test, or remove Chat provider accounts"),
         )
         self._chat_profiles_item = chat_menu.Append(
             wx.ID_ANY,
-            "Conversation &Profiles…",
-            "Manage Chat system prompts and generation defaults",
+            menu_label("Conversation &Profiles…"),
+            tr("Manage Chat system prompts and generation defaults"),
         )
         chat_menu.AppendSeparator()
         self._chat_refresh_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Refresh Models",
-            "Refresh the model list for the selected Chat account",
+            menu_label("&Refresh Models"),
+            tr("Refresh the model list for the selected Chat account"),
         )
         model_order_menu = wx.Menu()
         self._chat_model_order_items: dict[str, wx.MenuItem] = {}
         for order, label, description in CHAT_MODEL_ORDERS:
-            item = model_order_menu.AppendRadioItem(wx.ID_ANY, label, description)
+            item = model_order_menu.AppendRadioItem(wx.ID_ANY, menu_label(label), tr(description))
             item.Check(order == self._chat_model_order)
             self._chat_model_order_items[order] = item
 
@@ -18545,30 +18769,32 @@ class MainFrame(wx.Frame):
             self.Bind(wx.EVT_MENU, _gui_work("Chat model order", set_order), item)
         chat_menu.AppendSubMenu(
             model_order_menu,
-            "Model &Order",
-            "Choose how the Chat model list is sorted",
+            menu_label("Model &Order"),
+            tr("Choose how the Chat model list is sorted"),
         )
         chat_history_menu = wx.Menu()
-        self._chat_history_list_item = chat_history_menu.AppendRadioItem(wx.ID_ANY, "&List")
+        self._chat_history_list_item = chat_history_menu.AppendRadioItem(
+            wx.ID_ANY, menu_label("&List")
+        )
         self._chat_history_text_item = chat_history_menu.AppendRadioItem(
-            wx.ID_ANY, "&Read-only text"
+            wx.ID_ANY, menu_label("&Read-only text")
         )
         self._chat_history_list_item.Check(True)
         chat_menu.AppendSubMenu(
             chat_history_menu,
-            "&History View",
-            "Choose how Chat conversation history is presented",
+            menu_label("&History View"),
+            tr("Choose how Chat conversation history is presented"),
         )
         chat_menu.AppendSeparator()
         self._chat_diagnostics_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Diagnostics…",
-            "Review the Chat provider diagnostic log",
+            menu_label("&Diagnostics…"),
+            tr("Review the Chat provider diagnostic log"),
         )
         self._chat_usage_item = chat_menu.Append(
             wx.ID_ANY,
-            "&Usage Report…",
-            "Show this account's usage, limit and balance",
+            menu_label("&Usage Report…"),
+            tr("Show this account's usage, limit and balance"),
         )
         self._chat_menu_items = [
             self._chat_accounts_item,
@@ -18592,13 +18818,13 @@ class MainFrame(wx.Frame):
         help_menu = wx.Menu()
         update_item = help_menu.Append(
             wx.ID_ANY,
-            "Check for &Updates…",
-            "Check Forgejo for a newer BlindPilot release",
+            menu_label("Check for &Updates…"),
+            tr("Check Forgejo for a newer BlindPilot release"),
         )
         self._automatic_updates_item = help_menu.AppendCheckItem(
             wx.ID_ANY,
-            "Check for updates at &startup",
-            "Quietly check at startup and report only when a new version is available",
+            menu_label("Check for updates at &startup"),
+            tr("Quietly check at startup and report only when a new version is available"),
         )
         self._automatic_updates_item.Check(bool(cfg.get("check_for_updates_at_startup", True)))
         self._automatic_updates_item.Enable(not store_copy.store_app_id())
@@ -18612,8 +18838,8 @@ class MainFrame(wx.Frame):
         help_menu.AppendSeparator()
         logs_item = help_menu.Append(
             wx.ID_ANY,
-            "Open &Log Folder",
-            "Show the folder BlindPilot writes its diagnostics to",
+            menu_label("Open &Log Folder"),
+            tr("Show the folder BlindPilot writes its diagnostics to"),
         )
         self._menu_item(
             help_menu,
@@ -18624,8 +18850,8 @@ class MainFrame(wx.Frame):
         help_menu.AppendSeparator()
         about_item = help_menu.Append(
             wx.ID_ABOUT,
-            "&About BlindPilot",
-            "BlindPilot version, license, and original application credit",
+            menu_label("&About BlindPilot"),
+            tr("BlindPilot version, license, and original application credit"),
         )
         menubar.Append(help_menu, tr("&Help"))
 
@@ -18755,17 +18981,17 @@ class MainFrame(wx.Frame):
         self._root_sizer = root_sizer
 
         picker_row = wx.BoxSizer(wx.HORIZONTAL)
-        mode_label = wx.StaticText(root, label="Mo&de:")
+        mode_label = wx.StaticText(root, label=tr("Mo&de:"))
         # wx.Choice, not a read-only wx.ComboBox: on GTK the combo is an entry
         # plus a button, two Tab stops, and Linda read the first as an unnamed
         # read-only edit.
         self.mode_combo = wx.Choice(
             root,
-            choices=[APP_MODE_LABELS[APP_MODE_AGENT], APP_MODE_LABELS[APP_MODE_CHAT]],
+            choices=[tr(APP_MODE_LABELS[APP_MODE_AGENT]), tr(APP_MODE_LABELS[APP_MODE_CHAT])],
         )
-        self.mode_combo.SetName("Mode")
+        self.mode_combo.SetName(tr("Mode"))
         self.mode_combo.SetSelection(1 if self._app_mode == APP_MODE_CHAT else 0)
-        self.mode_combo.SetToolTip("Choose coding-agent sessions or provider chat")
+        self.mode_combo.SetToolTip(tr("Choose coding-agent sessions or provider chat"))
         self.mode_combo.Bind(wx.EVT_CHOICE, self._on_app_mode_changed)
         self.mode_combo.Bind(wx.EVT_KEY_DOWN, self._on_mode_combo_key)
         picker_row.Add(mode_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, self.FromDIP(PAD))
@@ -18776,7 +19002,7 @@ class MainFrame(wx.Frame):
         # Simplebook below; separating the two prevents Windows from announcing
         # "tab control" merely because focus entered a conversation page.
         self.tab_switcher = wx.Notebook(root, style=wx.NB_TOP)
-        self.tab_switcher.SetName("Session tabs")
+        self.tab_switcher.SetName(tr("Session tabs"))
         # A first guess at the strip's height; _fit_tab_strip measures the
         # real one once a tab exists.
         self.tab_switcher.SetMinSize(wx.Size(-1, root.FromDIP(38)))
@@ -18790,7 +19016,7 @@ class MainFrame(wx.Frame):
         # Notebook announces "tab control" whenever focus enters or leaves one
         # of its pages, even when the strip itself rejects keyboard focus.
         self.notebook = wx.Simplebook(root)
-        self.notebook.SetName("Session pages")
+        self.notebook.SetName(tr("Session pages"))
         self.notebook.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self._on_tab_changed)
 
         # A backend left idle for a quarter of an hour is let go, so an
@@ -19154,7 +19380,7 @@ class MainFrame(wx.Frame):
             # Created on first use, so its pages come after the Agent book in
             # Tab order: mode picker, tab strip, then the visible chat.
             book = wx.Simplebook(self._root)
-            book.SetName("Chat pages")
+            book.SetName(tr("Chat pages"))
             book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self._on_chat_tab_changed)
             self._root_sizer.Add(book, 1, wx.EXPAND | wx.ALL, self.FromDIP(PAD))
             book.Hide()
@@ -19240,8 +19466,8 @@ class MainFrame(wx.Frame):
     def _close_chat_tab(self) -> None:
         book = self.chat_book
         if book is None or book.GetPageCount() <= 1:
-            self._set_status_text("Cannot close the last chat")
-            announce("Cannot close the last chat")
+            self._set_status_text(tr("Cannot close the last chat"))
+            announce(tr("Cannot close the last chat"))
             return
         sel = book.GetSelection()
         if sel == wx.NOT_FOUND:
@@ -19288,7 +19514,7 @@ class MainFrame(wx.Frame):
                 mode = APP_MODE_AGENT
                 message = f"Chat mode could not be opened: {exc}"
                 self._set_status_text(message)
-                wx.MessageBox(message, "Chat Mode", wx.OK | wx.ICON_ERROR, self)
+                wx.MessageBox(message, tr("Chat Mode"), wx.OK | wx.ICON_ERROR, self)
 
         if mode != self._app_mode:
             self._agent_files_serial += 1
@@ -19297,15 +19523,15 @@ class MainFrame(wx.Frame):
         self.notebook.Show(show_agent)
         if chat_panel is not None and self.chat_book is not None:
             self.chat_book.Show(not show_agent)
-        self.tab_switcher.SetName("Session tabs" if show_agent else "Chat tabs")
+        self.tab_switcher.SetName(tr("Session tabs") if show_agent else tr("Chat tabs"))
         self._sync_tab_switcher()
         new_label, close_label = (
             ("&New Session…\tCtrl+T", "&Close Session\tCtrl+W")
             if show_agent
             else ("&New Chat\tCtrl+T", "&Close Chat\tCtrl+W")
         )
-        self._new_tab_item.SetItemLabel(new_label)
-        self._close_tab_item.SetItemLabel(close_label)
+        self._new_tab_item.SetItemLabel(menu_label(new_label))
+        self._close_tab_item.SetItemLabel(menu_label(close_label))
         for item in self._chat_menu_items:
             item.Enable(not show_agent)
         for item in self._agent_menu_items:
@@ -19335,7 +19561,9 @@ class MainFrame(wx.Frame):
         # into, and asking for focus would take it from whoever is running it.
         self.focus_for_mode()
         if announce_change:
-            self._announce_setting(f"{APP_MODE_LABELS[mode]} mode" if saved else _SAVE_FAILED)
+            self._announce_setting(
+                tr("{mode} mode", mode=tr(APP_MODE_LABELS[mode])) if saved else _SAVE_FAILED
+            )
 
     def _on_child_focus(self, event: wx.ChildFocusEvent) -> None:
         """Remember the focused child before deactivation can clear it."""
@@ -19591,7 +19819,9 @@ class MainFrame(wx.Frame):
             for value, label, _description in CHAT_MODEL_ORDERS
             if value == self._chat_model_order
         )
-        self._announce_setting(f"Chat model order: {label}" if saved else _SAVE_FAILED)
+        self._announce_setting(
+            tr("Chat model order: {label}", label=label) if saved else _SAVE_FAILED
+        )
 
     def _show_chat_accounts(self) -> None:
         if self._app_mode == APP_MODE_CHAT and self.chat_panel is not None:
@@ -19622,7 +19852,7 @@ class MainFrame(wx.Frame):
             return
         account = self.chat_panel.selected_account()
         if account is None:
-            announce("Select a Chat account first.")
+            announce(tr("Select a Chat account first."))
             return
         from accessible_ai.ui.usage import show_usage_dialog
 
@@ -19637,7 +19867,7 @@ class MainFrame(wx.Frame):
             return
         page = self.notebook.GetCurrentPage()
         if backend == BACKEND_MUSEAI and isinstance(page, SessionPanel) and page._run_in_progress():
-            self._announce_setting("Stop the running task before opening muse.ai's main chat")
+            self._announce_setting(tr("Stop the running task before opening muse.ai's main chat"))
             return
         self._backend = backend
         cfg = _load_config()
@@ -19821,11 +20051,11 @@ class MainFrame(wx.Frame):
         cfg["install_updates_automatically"] = dialog.install_updates_automatically
         saved = _save_config(cfg) and saved
         self._automatic_updates_item.Check(dialog.check_updates_startup)
-        self._announce_setting("Preferences applied" if saved else _SAVE_FAILED)
+        self._announce_setting(tr("Preferences applied") if saved else _SAVE_FAILED)
         if changed_appearance:
             # Nothing on screen changes yet, so without this the new choice
             # would seem to have done nothing.
-            announce(APPEARANCE_RESTART_NOTE)
+            announce(tr(APPEARANCE_RESTART_NOTE))
 
     def _report_bug(self) -> None:
         page = self.notebook.GetCurrentPage()
@@ -19909,7 +20139,7 @@ class MainFrame(wx.Frame):
 
     def _show_update_dialog(self) -> None:
         if store_copy.store_app_id():
-            announce("The Microsoft Store updates this copy. Opening it.")
+            announce(tr("The Microsoft Store updates this copy. Opening it."))
             os.startfile(store_copy.STORE_UPDATES_URL)
             return
         from update_dialog import UpdateDialog
@@ -19960,7 +20190,10 @@ class MainFrame(wx.Frame):
             )
         message = " ".join(lost) + " Install the update now anyway?"
         with wx.MessageDialog(
-            self, message, "BlindPilot Update", style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING
+            self,
+            message,
+            tr("BlindPilot Update"),
+            style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
         ) as dialog:
             return dialog.ShowModal() == wx.ID_YES
 
@@ -19981,7 +20214,7 @@ class MainFrame(wx.Frame):
             message += f"\n\nWhat happened is written down in:\n{log}"
         announce(message)
         with wx.MessageDialog(
-            self, message, "BlindPilot Update", style=wx.OK | wx.ICON_WARNING
+            self, message, tr("BlindPilot Update"), style=wx.OK | wx.ICON_WARNING
         ) as dialog:
             dialog.ShowModal()
 
@@ -20145,7 +20378,7 @@ class MainFrame(wx.Frame):
         self._add_session(cwd, initial_prompt=message, open_main_chat=False)
         wx.CallAfter(
             announce,
-            "New muse.ai side chat. Your first message starts it."
+            tr("New muse.ai side chat. Your first message starts it.")
             if self._backend == BACKEND_MUSEAI and not message
             else f"Side chat opened in {_short_label(cwd)}",
         )
@@ -20155,7 +20388,7 @@ class MainFrame(wx.Frame):
         if self._app_mode != APP_MODE_AGENT:
             return
         if self._backend != BACKEND_MUSEAI:
-            announce("Ctrl+S opens a side chat in muse.ai sessions.")
+            announce(tr("Ctrl+S opens a side chat in muse.ai sessions."))
             return
         self._side_chat_active()
 
@@ -20324,17 +20557,17 @@ class MainFrame(wx.Frame):
         # One place for what only the current agent has; `_refresh_agent_tools_menu`
         # puts the right one in, and none for an agent without any.
         self._agent_tools_items = {
-            backend: wx.MenuItem(menu, wx.ID_ANY, label, about, subMenu=build())
+            backend: wx.MenuItem(menu, wx.ID_ANY, label, tr(about), subMenu=build())
             for backend, label, about, build in (
                 (
                     BACKEND_CLAUDE,
-                    "Claude Code &Tools",
+                    menu_label("Claude Code &Tools"),
                     "What only Claude Code sessions can do",
                     self._build_claude_tools_menu,
                 ),
                 (
                     BACKEND_CODEX,
-                    "Codex &Tools",
+                    menu_label("Codex &Tools"),
                     "What only Codex sessions can do",
                     self._build_codex_tools_menu,
                 ),
@@ -20491,8 +20724,8 @@ class MainFrame(wx.Frame):
         )
         self._brynify_listen_item = menu.AppendCheckItem(
             wx.ID_ANY,
-            "&Listen for requests",
-            "Answer BlindPilot remote requests from your other computers",
+            menu_label("&Listen for requests"),
+            tr("Answer BlindPilot remote requests from your other computers"),
         )
         self.Bind(
             wx.EVT_MENU,
@@ -20532,12 +20765,12 @@ class MainFrame(wx.Frame):
             return
         folder = Path(root)
         if create:
-            with wx.TextEntryDialog(self, "New folder name", "New Project") as dialog:
+            with wx.TextEntryDialog(self, tr("New folder name"), tr("New Project")) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
                     return
                 name = dialog.GetValue().strip()
             if not name or name in (".", "..") or Path(name).name != name or ":" in name:
-                announce("Enter a single folder name without a path.")
+                announce(tr("Enter a single folder name without a path."))
                 return
             folder /= name
 
@@ -20562,28 +20795,28 @@ class MainFrame(wx.Frame):
             if not self or self.IsBeingDeleted():
                 return
             if error:
-                announce(f"Project folder unavailable. {error}")
+                announce(tr("Project folder unavailable. {error}", error=error))
                 return
             if reveal:
-                announce(f"Opened {folder}.")
+                announce(tr("Opened {folder}.", folder=folder))
                 return
             if self._app_mode != APP_MODE_AGENT:
-                announce(f"Return to Agent mode to open projects in {folder}.")
+                announce(tr("Return to Agent mode to open projects in {folder}.", folder=folder))
                 return
             path = folder
             if not create:
                 if not choices:
-                    announce("No projects here yet. Choose New Project to create one.")
+                    announce(tr("No projects here yet. Choose New Project to create one."))
                     return
                 with wx.SingleChoiceDialog(
-                    self, "Choose a project", "Open Project", choices
+                    self, tr("Choose a project"), tr("Open Project"), choices
                 ) as dlg:
                     if dlg.ShowModal() != wx.ID_OK:
                         return
                     path /= dlg.GetStringSelection()
             _remember_folder(str(path))
             self._add_session(str(path))
-            wx.CallAfter(announce, f"Opened {path.name}")
+            wx.CallAfter(announce, tr("Opened {name}", name=path.name))
 
         threading.Thread(target=work, daemon=True, name="project-folder").start()
 
@@ -20623,11 +20856,11 @@ class MainFrame(wx.Frame):
             for page in self._session_panels():
                 if page._session_id == entry.session_id and page._session_backend == backend:
                     self._select_session(self.notebook.FindPage(page))
-                    announce("Last conversation already open.")
+                    announce(tr("Last conversation already open."))
                     return
             self._resume_history(entry)
 
-        announce("Looking for the last conversation.")
+        announce(tr("Looking for the last conversation."))
         threading.Thread(target=work, daemon=True, name="continue-last").start()
 
     def _build_model_menu(self) -> wx.Menu:
@@ -20642,8 +20875,8 @@ class MainFrame(wx.Frame):
         self._agent_menu_items.append(
             menu.AppendSubMenu(
                 self._build_backend_menu(),
-                "&Backend",
-                "Choose which coding-agent CLI BlindPilot uses",
+                menu_label("&Backend"),
+                tr("Choose which coding-agent CLI BlindPilot uses"),
             )
         )
         add(
@@ -20656,8 +20889,8 @@ class MainFrame(wx.Frame):
         )
         self._permission_menu_item = menu.AppendSubMenu(
             self._build_permission_mode_menu(),
-            "&Permission Mode",
-            "Choose what the backend may do without asking, for this conversation",
+            menu_label("&Permission Mode"),
+            tr("Choose what the backend may do without asking, for this conversation"),
         )
         self._agent_menu_items.append(self._permission_menu_item)
         add(
@@ -20709,7 +20942,7 @@ class MainFrame(wx.Frame):
             menu,
             wx.ID_ANY,
             "muse.ai",
-            "Read approvals, schedules, feed, and ideas",
+            tr("Read approvals, schedules, feed, and ideas"),
             subMenu=self._build_museai_menu(),
         )
         self._agent_menu_items.append(self._museai_menu_item)
@@ -20757,7 +20990,7 @@ class MainFrame(wx.Frame):
         kind, value, title = request
         serial = getattr(self, "_museai_active_serial", 0) + 1
         self._museai_active_serial = serial
-        self._announce_setting("Loading muse.ai conversation")
+        self._announce_setting(tr("Loading muse.ai conversation"))
 
         def work() -> None:
             try:
@@ -20802,7 +21035,7 @@ class MainFrame(wx.Frame):
             panel.prompt.SetValue(value)
             panel.prompt.SetInsertionPointEnd()
             panel.focus_prompt()
-            announce("Discussion draft ready. Add your question, then press Send.")
+            announce(tr("Discussion draft ready. Add your question, then press Send."))
         elif kind == "follow" and not turns:
             wx.CallAfter(panel._follow_museai, session)
 
@@ -20879,7 +21112,7 @@ class MainFrame(wx.Frame):
             "List protected transcript copies, their storage use, and keeping preferences",
             lambda: self._kept_history_active(),
         )
-        menu.AppendSubMenu(archive, "&Import, Export and Back Up")
+        menu.AppendSubMenu(archive, menu_label("&Import, Export and Back Up"))
         menu.AppendSeparator()
         add(
             menu,
@@ -20981,7 +21214,9 @@ class MainFrame(wx.Frame):
             self._queued_messages_active,
         )
         self._agent_menu_items.append(
-            menu.AppendSubMenu(prompt, "&Prompt", "What goes into your next message")
+            menu.AppendSubMenu(
+                prompt, menu_label("&Prompt"), tr("What goes into your next message")
+            )
         )
         menu.AppendSeparator()
         add(
@@ -21036,7 +21271,9 @@ class MainFrame(wx.Frame):
             "List the agent's task list: each step, and whether it is to do, in progress or done",
             self._task_list_active,
         )
-        menu.AppendSubMenu(browse, "&Browse", "Lists of what this conversation holds")
+        menu.AppendSubMenu(
+            browse, menu_label("&Browse"), tr("Lists of what this conversation holds")
+        )
         menu.AppendSeparator()
         recovery = wx.Menu()
         for retry, label in ((False, "&Branch from Here…"), (True, "&Retry from Here…")):
@@ -21065,7 +21302,9 @@ class MainFrame(wx.Frame):
             self._side_chat_active,
         )
         menu.AppendSubMenu(
-            recovery, "Branch and Re&wind", "Go back in this conversation, or start one beside it"
+            recovery,
+            menu_label("Branch and Re&wind"),
+            tr("Go back in this conversation, or start one beside it"),
         )
         share = wx.Menu()
         add(
@@ -21094,7 +21333,9 @@ class MainFrame(wx.Frame):
         )
         self._agent_menu_items.append(
             menu.AppendSubMenu(
-                share, "Sen&d and Export", "Take a response or the conversation somewhere else"
+                share,
+                menu_label("Sen&d and Export"),
+                tr("Take a response or the conversation somewhere else"),
             )
         )
         return menu
@@ -21109,7 +21350,7 @@ class MainFrame(wx.Frame):
             return
         selected = page._selected_row()
         if not 0 <= selected < len(page._displayed):
-            announce("Select a message to branch or retry.")
+            announce(tr("Select a message to branch or retry."))
             return
         self._recover_agent_response(page, page._displayed[selected], retry)
 
@@ -21119,7 +21360,7 @@ class MainFrame(wx.Frame):
         if self._app_mode != APP_MODE_AGENT or not isinstance(page, SessionPanel):
             return None
         if page.selected_backend() != BACKEND_CLAUDE:
-            announce(f"{what} works in Claude Code sessions.")
+            announce(tr("{what} works in Claude Code sessions.", what=what))
             return None
         return page
 
@@ -21131,7 +21372,7 @@ class MainFrame(wx.Frame):
             return
         session = claude_session.held_session(page)
         if session is None or not page._run_in_progress():
-            announce("No Claude Code turn is running.")
+            announce(tr("No Claude Code turn is running."))
             return
 
         def work() -> None:
@@ -21140,9 +21381,9 @@ class MainFrame(wx.Frame):
         def done(accepted: bool) -> None:
             if self and page and claude_session.held_session(page) is session:
                 announce(
-                    "Claude Code accepted the request. Check Background Tasks for running work."
+                    tr("Claude Code accepted the request. Check Background Tasks for running work.")
                     if accepted
-                    else "Claude Code did not confirm the request to run in the background."
+                    else tr("Claude Code did not confirm the request to run in the background.")
                 )
 
         threading.Thread(target=work, name="claude-background", daemon=True).start()
@@ -21165,12 +21406,12 @@ class MainFrame(wx.Frame):
         session = claude_session.held_session(page)
         tasks = session.task_list() if session is not None else []
         if session is None or not tasks:
-            announce("No running or recent background tasks in this session.")
+            announce(tr("No running or recent background tasks in this session."))
             return
         with wx.SingleChoiceDialog(
             self,
-            "Choose a task to read its output or stop it.",
-            "Background Tasks",
+            tr("Choose a task to read its output or stop it."),
+            tr("Background Tasks"),
             [f"{what}, {state}" for _task_id, what, state in tasks],
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
@@ -21178,13 +21419,17 @@ class MainFrame(wx.Frame):
             task_id, what, state = tasks[dlg.GetSelection()]
         stop = False
         if state in ("running", "running in background"):
-            with wx.MessageDialog(self, what, "Background Task", wx.YES_NO | wx.CANCEL) as action:
-                action.SetYesNoLabels("&Read Output", "&Stop Task")
+            with wx.MessageDialog(
+                self, what, tr("Background Task"), wx.YES_NO | wx.CANCEL
+            ) as action:
+                action.SetYesNoLabels(tr("&Read Output"), tr("&Stop Task"))
                 choice = action.ShowModal()
                 if choice not in (wx.ID_YES, wx.ID_NO):
                     return
                 stop = choice == wx.ID_NO
-        announce(f"Stopping {what}" if stop else f"Reading output for {what}")
+        announce(
+            tr("Stopping {what}", what=what) if stop else tr("Reading output for {what}", what=what)
+        )
 
         def work() -> None:
             if stop:
@@ -21201,7 +21446,9 @@ class MainFrame(wx.Frame):
                         viewer.ShowModal()
             else:
                 announce(
-                    f"Stopped {what}" if result else f"Claude Code did not confirm stopping {what}"
+                    tr("Stopped {what}", what=what)
+                    if result
+                    else tr("Claude Code did not confirm stopping {what}", what=what)
                 )
 
         threading.Thread(target=work, name="claude-task", daemon=True).start()
@@ -21214,7 +21461,7 @@ class MainFrame(wx.Frame):
         if page is None:
             return
         if page._run_in_progress() or getattr(page, "_rewinding_files", False):
-            announce("Wait for the current task to finish before rewinding.")
+            announce(tr("Wait for the current task to finish before rewinding."))
             return
         selected = page._selected_row()
         index = (
@@ -21223,7 +21470,7 @@ class MainFrame(wx.Frame):
             else None
         )
         if index is None:
-            announce("Select a completed Claude message or its answer to rewind.")
+            announce(tr("Select a completed Claude message or its answer to rewind."))
             return
         row = page._displayed[selected]
         turn = page._turns[index]
@@ -21231,8 +21478,11 @@ class MainFrame(wx.Frame):
         shown = " ".join(turn.prompt.split())[:200]
         with wx.SingleChoiceDialog(
             self,
-            f"Rewind to before this message? The original conversation stays open.\n\n{shown}",
-            "Rewind Before Here",
+            tr(
+                "Rewind to before this message? The original conversation stays open.\n\n{shown}",
+                shown=shown,
+            ),
+            tr("Rewind Before Here"),
             ["Conversation only (new tab)", "Files only", "Conversation and files (new tab)"],
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
@@ -21242,13 +21492,14 @@ class MainFrame(wx.Frame):
             return
         if choice in (1, 2):
             if not page._session_id or page._session_backend != BACKEND_CLAUDE:
-                announce("Putting files back requires a saved Claude Code conversation.")
+                announce(tr("Putting files back requires a saved Claude Code conversation."))
                 return
             answer = wx.MessageBox(
-                "Put back every file Claude changed with its edit tools since this message?\n\n"
-                f"{shown}\n\n"
-                "This can overwrite later edits. Changes made by shell commands are not undone.",
-                "Put Files Back",
+                tr(
+                    "Put back every file Claude changed with its edit tools since this message?\n\n{shown}\n\nThis can overwrite later edits. Changes made by shell commands are not undone.",
+                    shown=shown,
+                ),
+                tr("Put Files Back"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
                 self,
             )
@@ -21260,7 +21511,7 @@ class MainFrame(wx.Frame):
             or len(page._turns) != count
             or page._turns[index] is not turn
         ):
-            announce("Rewind cancelled because the conversation changed.")
+            announce(tr("Rewind cancelled because the conversation changed."))
             return
         self._recover_agent_response(page, row, retry=True, rewind=("", "files", "both")[choice])
 
@@ -21280,7 +21531,7 @@ class MainFrame(wx.Frame):
         book = self.chat_book
         panels: list[Any] = [book.GetPage(i) for i in range(book.GetPageCount())] if book else []
         if any(panel.generating or panel._recovery_busy for panel in panels):
-            announce("Wait for the Chat response to finish, or stop it, before restoring.")
+            announce(tr("Wait for the Chat response to finish, or stop it, before restoring."))
             return
         if show_restore_dialog(self, announce):
             for panel in panels:
@@ -21329,7 +21580,7 @@ class MainFrame(wx.Frame):
                             ]
                         )
         if not history:
-            announce("There is no completed conversation to ask about yet.")
+            announce(tr("There is no completed conversation to ask about yet."))
             return
         dialog = AskAsideDialog(self, history, announce)
         try:
@@ -21350,11 +21601,11 @@ class MainFrame(wx.Frame):
         )
 
         if source._run_in_progress() or getattr(source, "_rewinding_files", False):
-            announce("Stop or finish the current turn before copying its conversation.")
+            announce(tr("Stop or finish the current turn before copying its conversation."))
             return
         index = turn_index_for_response(source._turns, row.response_number)
         if index is None:
-            announce("That row has no saved conversation turn to copy.")
+            announce(tr("That row has no saved conversation turn to copy."))
             return
         if (
             row.kind == "you"
@@ -21364,7 +21615,7 @@ class MainFrame(wx.Frame):
             )
             != 1
         ):
-            announce("Select this turn's answer to branch or retry it.")
+            announce(tr("Select this turn's answer to branch or retry it."))
             return
         captured = [
             HistoryTurn(
@@ -21394,9 +21645,9 @@ class MainFrame(wx.Frame):
         codex_account = getattr(source, "_codex_plan_account", UNBOUND)
         if rewind:
             source._rewinding_files = True
-            announce("Putting files back.")
+            announce(tr("Putting files back."))
         else:
-            announce("Preparing a conversation copy. Workspace files will stay as they are.")
+            announce(tr("Preparing a conversation copy. Workspace files will stay as they are."))
 
         def work():
             error = ""
@@ -21489,7 +21740,7 @@ class MainFrame(wx.Frame):
                 )
                 return
             if error:
-                announce(f"Could not copy the conversation: {error}")
+                announce(tr("Could not copy the conversation: {error}", error=error))
                 return
             panel = self._add_session(cwd, session_title=title, open_main_chat=False)
             panel._backend = panel._session_backend = backend
@@ -21514,7 +21765,13 @@ class MainFrame(wx.Frame):
             panel._attachments = list(result.attachments)
             panel.focus_prompt()
             files = "Files put back." if rewind else "Workspace files are unchanged."
-            announce(f"{result.label} ready. The copy is created when you Send. {files}")
+            announce(
+                tr(
+                    "{label} ready. The copy is created when you Send. {files}",
+                    label=result.label,
+                    files=files,
+                )
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -21541,7 +21798,7 @@ class MainFrame(wx.Frame):
         if message:
             panel.prompt.SetValue(message)
             wx.CallAfter(panel.send_now)
-        wx.CallAfter(announce, "Side chat opened with a copy of this conversation")
+        wx.CallAfter(announce, tr("Side chat opened with a copy of this conversation"))
 
     def _side_chat_active(self) -> None:
         """A second conversation in the same folder as the visible tab."""
@@ -21575,7 +21832,7 @@ class MainFrame(wx.Frame):
         menu = wx.Menu()
         self._mode_items: dict[str, wx.MenuItem] = {}
         for value, label, description in PERMISSION_MODES:
-            item = menu.AppendRadioItem(wx.ID_ANY, label, description)
+            item = menu.AppendRadioItem(wx.ID_ANY, menu_label(label), tr(description))
             self._mode_items[value] = item
 
             def set_mode(_event: wx.CommandEvent, mode: str = value) -> None:
@@ -21659,9 +21916,9 @@ class MainFrame(wx.Frame):
         supported = self._app_mode == APP_MODE_AGENT and self._backend == BACKEND_OPENCODE
         item.Enable(supported)
         if supported:
-            item.SetHelp("Connect a provider to opencode, or disconnect one")
+            item.SetHelp(tr("Connect a provider to opencode, or disconnect one"))
         else:
-            item.SetHelp("Only opencode connects providers.")
+            item.SetHelp(tr("Only opencode connects providers."))
 
     def _model_active(self) -> None:
         """Pick the model and effort for the active tab (Ctrl+Shift+E)."""
@@ -21718,7 +21975,7 @@ class MainFrame(wx.Frame):
         serial = self._agent_files_serial
         key = os.path.normcase(os.path.abspath(cwd)) if cwd else ""
         self._agent_files_cache.pop(key, None)
-        self._announce_setting("Looking for what agents know…")
+        self._announce_setting(tr("Looking for what agents know…"))
 
         def work() -> None:
             try:
@@ -21759,12 +22016,14 @@ class MainFrame(wx.Frame):
         ):
             return
         if error:
-            self._announce_setting(f"Error: could not list what agents know: {error}")
+            self._announce_setting(
+                tr("Error: could not list what agents know: {error}", error=error)
+            )
             self._restore_agent_files_focus(page)
             return
         key = os.path.normcase(os.path.abspath(cwd)) if cwd else ""
         self._agent_files_cache[key] = groups
-        self._set_status_text("What Agents Know is ready")
+        self._set_status_text(tr("What Agents Know is ready"))
         self._show_agent_files(cwd, page, serial, groups, group_at, open_group, selected_key)
 
     def _restore_agent_files_focus(self, page: Optional[wx.Window]) -> None:
@@ -21809,7 +22068,7 @@ class MainFrame(wx.Frame):
             with wx.SingleChoiceDialog(
                 self,
                 message,
-                "What Agents Know",
+                tr("What Agents Know"),
                 [f"{g.backend} {g.kind.lower()}, {len(g.files)}" for g in groups]
                 + ["Refresh the list"],
             ) as dlg:
@@ -21864,8 +22123,8 @@ class MainFrame(wx.Frame):
                 key, label = files[file_at]
                 if (
                     wx.MessageBox(
-                        f"Delete {label}? This cannot be undone.",
-                        f"Delete from {title}",
+                        tr("Delete {label}? This cannot be undone.", label=label),
+                        tr("Delete from {title}", title=title),
                         wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
                         self,
                     )
@@ -21879,17 +22138,17 @@ class MainFrame(wx.Frame):
                                 "the file changed since it was listed. Open the list again"
                             )
                         delete_entry(key, group.editable)
-                        announce("Deleted")
+                        announce(tr("Deleted"))
                         self._load_agent_files(cwd, page, group_at, (backend, kind))
                         return True
                     except (OSError, IndexError) as exc:
-                        announce(f"Error: could not delete it: {exc}")
+                        announce(tr("Error: could not delete it: {exc}", exc=exc))
             elif action in (wx.ID_OPEN, wx.ID_EDIT):
                 key = files[file_at][0]
                 try:
                     path, text = entry_text(key, group.editable)
                 except (OSError, IndexError) as exc:
-                    announce(f"Error: could not read it: {exc}")
+                    announce(tr("Error: could not read it: {exc}", exc=exc))
                     continue
                 saved = False
 
@@ -21943,9 +22202,9 @@ class MainFrame(wx.Frame):
                             dlg.instructions.GetValue(),
                         )
                     except (OSError, ValueError) as exc:
-                        wx.MessageBox(str(exc), "Add Agent", wx.OK | wx.ICON_ERROR, dlg)
+                        wx.MessageBox(str(exc), tr("Add Agent"), wx.OK | wx.ICON_ERROR, dlg)
                         continue
-                    announce("Agent added")
+                    announce(tr("Agent added"))
                     return str(path)
             return None
         if group.editable == "taste":
@@ -21975,7 +22234,7 @@ class MainFrame(wx.Frame):
                 except OSError as exc:
                     wx.MessageBox(str(exc), title, wx.OK | wx.ICON_ERROR, dlg)
                     continue
-                announce("Added")
+                announce(tr("Added"))
                 return f"{path}\n{at}"
         return None
 
@@ -21983,15 +22242,15 @@ class MainFrame(wx.Frame):
         """Ask for a new memory and save it; the path saved, or None."""
         folders = memory_folders(cwd)
         if not folders:
-            announce("Open a session tab first, so the memory has a project to belong to")
+            announce(tr("Open a session tab first, so the memory has a project to belong to"))
             return None
         with AddMemoryDialog(self, folders) as dlg:
             while dlg.ShowModal() == wx.ID_OK:
                 folder, name, description, kind, body = dlg.values()
                 if not (name and description and body.strip()):
                     wx.MessageBox(
-                        "A memory needs a name, a description and its text.",
-                        "Add Memory",
+                        tr("A memory needs a name, a description and its text."),
+                        tr("Add Memory"),
                         wx.OK | wx.ICON_INFORMATION,
                         dlg,
                     )
@@ -21999,9 +22258,9 @@ class MainFrame(wx.Frame):
                 try:
                     path = add_memory(folder, name, description, kind, body)
                 except OSError as exc:
-                    wx.MessageBox(str(exc), "Add Memory", wx.OK | wx.ICON_ERROR, dlg)
+                    wx.MessageBox(str(exc), tr("Add Memory"), wx.OK | wx.ICON_ERROR, dlg)
                     continue
-                announce("Memory added")
+                announce(tr("Memory added"))
                 return str(path)
         return None
 
@@ -22080,7 +22339,9 @@ class MainFrame(wx.Frame):
             # Restart under the new mode so a turn in flight follows the choice
             # instead of keeping the behaviour it started with.
             self.earcons.start_progress()
-        self._announce_setting(f"Working sound {spoken}" if saved else _SAVE_FAILED)
+        self._announce_setting(
+            tr("Working sound {spoken}", spoken=spoken) if saved else _SAVE_FAILED
+        )
 
     def _configure_cue_interval(self) -> None:
         """Ask how many seconds between working sounds.
@@ -22112,7 +22373,9 @@ class MainFrame(wx.Frame):
         self._cue_periodic_item.Check(True)
         if self._turn_in_flight():
             self.earcons.start_progress()
-        self._announce_setting(f"Working sound every {seconds} seconds" if saved else _SAVE_FAILED)
+        self._announce_setting(
+            tr("Working sound every {seconds} seconds", seconds=seconds) if saved else _SAVE_FAILED
+        )
 
     def _toggle_show_thinking(self) -> None:
         self._toggle_setting(
@@ -22125,7 +22388,7 @@ class MainFrame(wx.Frame):
     def _open_log_folder(self) -> None:
         """Show where the diagnostics go, rather than reading out a path."""
         if diagnostics.open_log_folder():
-            self._announce_setting("Log folder opened")
+            self._announce_setting(tr("Log folder opened"))
             return
         self._announce_setting(f"Error: could not open {diagnostics.log_dir()}")
 
@@ -22134,7 +22397,7 @@ class MainFrame(wx.Frame):
         menu = wx.Menu()
         self._narration_items: dict[str, wx.MenuItem] = {}
         for mode, label, help_text in NARRATION_MODES:
-            item = menu.AppendRadioItem(wx.ID_ANY, label, help_text)
+            item = menu.AppendRadioItem(wx.ID_ANY, menu_label(label), tr(help_text))
             item.Check(mode == SETTINGS.narration)
             self._narration_items[mode] = item
 
@@ -22160,14 +22423,18 @@ class MainFrame(wx.Frame):
     def _set_tool_detail(self, mode: str) -> None:
         SETTINGS.tool_detail = mode
         self._apply_tool_detail()
-        label = TOOL_DETAIL[mode][0].replace("&", "")
-        self._announce_setting(f"Answer detail: {label}" if SETTINGS.save() else _SAVE_FAILED)
+        label = wx.StripMenuCodes(tr(TOOL_DETAIL[mode][0]))
+        self._announce_setting(
+            tr("Answer detail: {label}", label=label) if SETTINGS.save() else _SAVE_FAILED
+        )
 
     def _set_narration(self, mode: str) -> None:
         SETTINGS.narration = mode
         saved = SETTINGS.save()
         label = next(text for key, text, _help in NARRATION_MODES if key == mode)
-        self._announce_setting(f"Narration: {label.replace('&', '')}" if saved else _SAVE_FAILED)
+        self._announce_setting(
+            tr("Narration: {label}", label=wx.StripMenuCodes(tr(label))) if saved else _SAVE_FAILED
+        )
 
     def _build_sound_cue_menu(self) -> wx.Menu:
         """One check item per cue, under the master switch that governs them.
@@ -22179,7 +22446,7 @@ class MainFrame(wx.Frame):
         menu = wx.Menu()
         self._sound_cue_items: dict[str, wx.MenuItem] = {}
         for cue, label, help_text in SOUND_CUES:
-            item = menu.AppendCheckItem(wx.ID_ANY, label, help_text)
+            item = menu.AppendCheckItem(wx.ID_ANY, menu_label(label), tr(help_text))
             item.Check(SETTINGS.sound_cues.get(cue, True))
             item.Enable(SETTINGS.sounds_enabled)
             self._sound_cue_items[cue] = item
@@ -22228,7 +22495,9 @@ class MainFrame(wx.Frame):
         self.earcons.set_cues(SETTINGS.sound_cues)
         label = next(text for key, text, _help in SOUND_CUES if key == cue).replace("&", "")
         state = "on" if SETTINGS.sound_cues[cue] else "off"
-        self._announce_setting(f"{label} sound {state}" if saved else _SAVE_FAILED)
+        self._announce_setting(
+            tr("{label} sound {state}", label=label, state=state) if saved else _SAVE_FAILED
+        )
 
     def _toggle_sounds(self) -> None:
         SETTINGS.sounds_enabled = self._sounds_item.IsChecked()
@@ -22239,7 +22508,7 @@ class MainFrame(wx.Frame):
         for item in getattr(self, "_sound_cue_items", {}).values():
             item.Enable(SETTINGS.sounds_enabled)
         state = "on" if SETTINGS.sounds_enabled else "off"
-        self._announce_setting(f"Sound cues {state}" if saved else _SAVE_FAILED)
+        self._announce_setting(tr("Sound cues {state}", state=state) if saved else _SAVE_FAILED)
 
     def _toggle_text_view(self) -> None:
         SETTINGS.text_view = self._text_view_item.IsChecked()
@@ -22311,7 +22580,7 @@ class MainFrame(wx.Frame):
         book = self._active_book()
         count = book.GetPageCount()
         if count <= 1:
-            announce("Only one tab is open")
+            announce(tr("Only one tab is open"))
             return
         cur = book.GetSelection()
         self._select_session((cur + direction) % count)
@@ -22325,11 +22594,13 @@ class MainFrame(wx.Frame):
     def _toggle_express(self) -> None:
         """Ctrl+0: every Agent tab in one list. Again (in the list) goes back."""
         if self._app_mode == APP_MODE_CHAT:
-            announce("Express lists Agent mode tabs. Switch to Agent mode first: Mode, Agent mode.")
+            announce(
+                tr("Express lists Agent mode tabs. Switch to Agent mode first: Mode, Agent mode.")
+            )
             return
         rows = self._express_current_rows()
         if not rows:
-            announce("No tabs are open.")
+            announce(tr("No tabs are open."))
             return
         # Where to come back to: the focused control, and the Prompt draft
         # with its caret when the Prompt had focus.
@@ -22423,7 +22694,7 @@ class MainFrame(wx.Frame):
 
     def _open_worktree_session(self, folder: str, branch: str, title: str, model: str = "") -> None:
         """Make the worktree off the window's thread, then open its session."""
-        announce(f"Creating a worktree for {branch}.")
+        announce(tr("Creating a worktree for {branch}.", branch=branch))
 
         def work() -> None:
             path, why = create_worktree(folder, branch)
@@ -22499,7 +22770,7 @@ class MainFrame(wx.Frame):
             return
         session_id = str(entry.get("id") or "")
         if not session_id:
-            announce("Error: that conversation has no id to reopen")
+            announce(tr("Error: that conversation has no id to reopen"))
             return
         title = str(entry.get("title") or "").strip() or str(entry.get("preview") or "").strip()
         panel = self._add_session(self._history_cwd(), open_main_chat=False)
@@ -22529,7 +22800,7 @@ class MainFrame(wx.Frame):
         self._history_open_serial = serial
         cancel = threading.Event()
         self._history_open_cancel = cancel
-        announce(f"Loading conversation {entry.title}")
+        announce(tr("Loading conversation {title}", title=entry.title))
         wx.CallAfter(self._show_history_open_progress, serial, entry.title)
 
         def work() -> None:
@@ -22560,10 +22831,10 @@ class MainFrame(wx.Frame):
     def _show_history_open_progress(self, serial: int, title: str) -> None:
         if not self or serial != self._history_open_serial or self._history_open_cancel is None:
             return
-        progress = wx.Dialog(self, title="Open Conversation")
-        message = wx.StaticText(progress, label=f"Loading {title}")
-        message.SetName("Loading conversation")
-        cancel_button = wx.Button(progress, label="Cancel opening")
+        progress = wx.Dialog(self, title=tr("Open Conversation"))
+        message = wx.StaticText(progress, label=tr("Loading {title}", title=title))
+        message.SetName(tr("Loading conversation"))
+        cancel_button = wx.Button(progress, label=tr("Cancel opening"))
         cancel_button.Bind(wx.EVT_BUTTON, lambda _event: self._cancel_history_open(serial))
         self._history_open_message = message
         self._history_open_cancel_button = cancel_button
@@ -22604,7 +22875,7 @@ class MainFrame(wx.Frame):
             cancel.set()
         if self._history_open_message is not None:
             self._history_open_message.SetLabel(
-                "Cancelling; the loaded conversation will be discarded"
+                tr("Cancelling; the loaded conversation will be discarded")
             )
         if self._history_open_cancel_button is not None:
             self._history_open_cancel_button.Disable()
@@ -22632,13 +22903,13 @@ class MainFrame(wx.Frame):
         if progress is not None:
             progress.Destroy()
         if cancelled:
-            announce("Opening conversation cancelled")
+            announce(tr("Opening conversation cancelled"))
             return
         if error:
-            announce(f"Error: Could not read {entry.title}: {error}")
+            announce(tr("Error: Could not read {title}: {error}", title=entry.title, error=error))
             return
         if not turns:
-            announce(f"Error: {entry.title} could not be read back")
+            announce(tr("Error: {title} could not be read back", title=entry.title))
             return
         if import_desktop and not entry.resumable:
             self._import_desktop_history(entry, turns, partial=partial, folder=folder)
@@ -22665,7 +22936,9 @@ class MainFrame(wx.Frame):
         # The resumed tab took the conversation's own backend.
         self._follow_tab_backend()
         responses = "1 response" if len(turns) == 1 else f"{len(turns)} responses"
-        wx.CallAfter(announce, f"Resumed {entry.title}, {responses}")
+        wx.CallAfter(
+            announce, tr("Resumed {title}, {responses}", title=entry.title, responses=responses)
+        )
         from history_dialogs import maybe_keep_transcript
 
         maybe_keep_transcript(entry.path, announce)
@@ -22692,11 +22965,11 @@ class MainFrame(wx.Frame):
                 if saved_cwd
                 else "No project folder recorded"
             )
-            announce(f"{reason}. Using current folder: {cwd}")
+            announce(tr("{reason}. Using current folder: {cwd}", reason=reason, cwd=cwd))
         dialog = DesktopImportDialog(self, entry, turns, target_backend, cwd, fallback, partial)
         try:
             if dialog.ShowModal() != wx.ID_OK:
-                announce("Desktop import cancelled; nothing was sent")
+                announce(tr("Desktop import cancelled; nothing was sent"))
                 return
             context = dialog.approved_context
             instruction = dialog.approved_instruction
@@ -22739,7 +23012,7 @@ class MainFrame(wx.Frame):
         back through the event loop.
         """
         with wx.TextEntryDialog(
-            self, "Find in all conversations:", "Find in All Conversations",
+            self, tr("Find in all conversations:"), tr("Find in All Conversations"),
             getattr(self, "_find_all_term", ""),
         ) as ask:  # fmt: skip
             if ask.ShowModal() != wx.ID_OK or not ask.GetValue().strip():
@@ -22757,7 +23030,7 @@ class MainFrame(wx.Frame):
         self._find_all_serial = serial
         self._find_all_cancel = cancel
         progress = wx.ProgressDialog(
-            "Find in All Conversations", f"Searching for {term}", maximum=1000,
+            "Find in All Conversations", tr("Searching for {term}", term=term), maximum=1000,
             parent=self, style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_AUTO_HIDE,
         )  # fmt: skip
         self._find_all_progress = progress
@@ -22833,13 +23106,13 @@ class MainFrame(wx.Frame):
         cancelled = cancel.is_set() or progress.WasCancelled()
         progress.Destroy()
         if error:
-            announce(f"Error: {error}")
+            announce(tr("Error: {error}", error=error))
             return
         if cancelled:
-            announce("Search cancelled")
+            announce(tr("Search cancelled"))
             return
         if not results:
-            announce(f"No conversation mentions {term}")
+            announce(tr("No conversation mentions {term}", term=term))
             return
         chosen: list[tuple[HistoryEntry, int]] = []
         found = {id(item): (entry, index) for item, entry, index in results}
@@ -22881,11 +23154,11 @@ class MainFrame(wx.Frame):
             return
         others = [panel for panel in self._session_panels() if panel is not page]
         if not others:
-            announce("Open another session first, with Ctrl+T, to send a response to it.")
+            announce(tr("Open another session first, with Ctrl+T, to send a response to it."))
             return
         text = page.response_text()
         if not text.strip():
-            announce("Error: No response to send yet")
+            announce(tr("Error: No response to send yet"))
             return
         dlg = SendToTabDialog(
             self,
@@ -22907,7 +23180,7 @@ class MainFrame(wx.Frame):
         finally:
             dlg.Destroy()
         if relay and third is target:
-            announce("Error: The third agent has to be a different session.")
+            announce(tr("Error: The third agent has to be a different session."))
             return
         tabs = (page, target, third) if relay and third else (page, target)
         if relay:
@@ -22925,7 +23198,7 @@ class MainFrame(wx.Frame):
             }
             message = self._relay_preface(relay_state, target) + message
         if not target.deliver(message):
-            announce("Error: That session is busy. Try again when its turn ends.")
+            announce(tr("Error: That session is busy. Try again when its turn ends."))
             return
         self._select_session(self.notebook.FindPage(target))
         if relay:
@@ -22996,9 +23269,11 @@ class MainFrame(wx.Frame):
         relay = getattr(self, "_relay", None)
         if not relay or not relay.get("waiting"):
             announce(
-                "No reply is waiting to be passed on. To answer a tab, type "
-                "in its Prompt box, or press Ctrl+0 for Express and Alt+R on its "
-                "row to reply from there."
+                tr(
+                    "No reply is waiting to be passed on. To answer a tab, type "
+                    "in its Prompt box, or press Ctrl+0 for Express and Alt+R on its "
+                    "row to reply from there."
+                )
             )
             return
         panel, other, answer = relay["waiting"]
@@ -23045,7 +23320,7 @@ class MainFrame(wx.Frame):
             if panel:
                 panel.on_turn_answer = None
         if reason:
-            announce(f"Agent conversation ended: {reason}.")
+            announce(tr("Agent conversation ended: {reason}.", reason=reason))
 
     def _compact_active(self) -> None:
         """Compact the conversation in the active tab (Ctrl+Shift+K)."""
@@ -23091,7 +23366,7 @@ class MainFrame(wx.Frame):
         supported = self._app_mode == APP_MODE_AGENT and BACKENDS[self._backend].supports_compaction
         item.Enable(supported)
         if supported:
-            item.SetHelp("Summarise this conversation so the backend has room to keep going")
+            item.SetHelp(tr("Summarise this conversation so the backend has room to keep going"))
         else:
             item.SetHelp(
                 f"{backend_label(self._backend)} cannot compact. Start a new conversation instead."
@@ -23109,7 +23384,7 @@ class MainFrame(wx.Frame):
         """Choose and remember the parent folder that holds the projects."""
         with wx.DirDialog(
             self,
-            "Choose your Projects folder (the folder that contains your project directories)",
+            tr("Choose your Projects folder (the folder that contains your project directories)"),
             defaultPath=self._projects_folder or os.path.expanduser("~"),
             style=wx.DD_DEFAULT_STYLE,
         ) as dlg:
@@ -23133,8 +23408,11 @@ class MainFrame(wx.Frame):
         names = ", ".join(waiting)
         return (
             wx.MessageBox(
-                f"Closing disconnects Remote Control and ends local checks for {names}. Close anyway?",
-                "Claude sessions waiting",
+                tr(
+                    "Closing disconnects Remote Control and ends local checks for {names}. Close anyway?",
+                    names=names,
+                ),
+                tr("Claude sessions waiting"),
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
                 self,
             )
@@ -23163,7 +23441,7 @@ class MainFrame(wx.Frame):
 
     def _close_current_session(self) -> None:
         if self.notebook.GetPageCount() <= 1:
-            self._set_status_text("Cannot close the last session")
+            self._set_status_text(tr("Cannot close the last session"))
             return
         sel = self.notebook.GetSelection()
         if sel == wx.NOT_FOUND:
@@ -23352,7 +23630,7 @@ class MainFrame(wx.Frame):
         self._desktop_shortcut_running = True
         self._desktop_shortcut_serial += 1
         serial = self._desktop_shortcut_serial
-        self._announce_setting("Creating desktop shortcut…")
+        self._announce_setting(tr("Creating desktop shortcut…"))
 
         def work() -> None:
             try:
@@ -23369,9 +23647,11 @@ class MainFrame(wx.Frame):
             return
         self._desktop_shortcut_running = False
         if error:
-            self._announce_setting(f"The desktop shortcut could not be created: {error}")
+            self._announce_setting(
+                tr("The desktop shortcut could not be created: {error}", error=error)
+            )
         elif link is not None:
-            self._announce_setting(f"Desktop shortcut created at {link}")
+            self._announce_setting(tr("Desktop shortcut created at {link}", link=link))
 
     def _stop_active(self) -> None:
         if self._app_mode == APP_MODE_CHAT and self.chat_panel is not None:
@@ -23438,7 +23718,7 @@ class MainFrame(wx.Frame):
 
             toggle_claude(page, announce)
             return
-        announce("Computer Use is available in Claude Code and Chat.")
+        announce(tr("Computer Use is available in Claude Code and Chat."))
 
     def _connected_tools_active(self) -> None:
         from connected_dialogs import show_connected_tools_dialog
@@ -23469,7 +23749,7 @@ class MainFrame(wx.Frame):
         """Reopen the conversation a blindpilot:// link names. Nothing else, ever."""
         parsed = remote_sessions.parse_session_link(link)
         if parsed is None or parsed[0] not in BACKENDS:
-            announce("That link isn't one BlindPilot knows.")
+            announce(tr("That link isn't one BlindPilot knows."))
             return
         backend, session_id = parsed
         for panel in self._session_panels():
@@ -23495,7 +23775,7 @@ class MainFrame(wx.Frame):
         if not self or serial != getattr(self, "_linked_lookup_serial", 0):
             return
         if entry is None:
-            announce("The conversation that link names was not found on this computer.")
+            announce(tr("The conversation that link names was not found on this computer."))
             return
         self._resume_history(entry)
 
@@ -23883,7 +24163,9 @@ def main() -> int:
         if link:
             hand_over_link(link)
         if not _raise_running_copy():
-            wx.MessageBox("BlindPilot is already running.", APP_NAME, wx.OK | wx.ICON_INFORMATION)
+            wx.MessageBox(
+                tr("BlindPilot is already running."), APP_NAME, wx.OK | wx.ICON_INFORMATION
+            )
         return 0
 
     cfg = _load_config()
@@ -23962,7 +24244,11 @@ def main() -> int:
         if "--updated" in sys.argv:
             # Windows may not give a window opened in the background the focus,
             # and an update nobody hears about sounds like one that never reopened.
-            wx.CallLater(1200, announce, f"BlindPilot {APP_VERSION} is installed and open.")
+            wx.CallLater(
+                1200,
+                announce,
+                tr("BlindPilot {APP_VERSION} is installed and open.", APP_VERSION=APP_VERSION),
+            )
         if frame.automatic_update_check_enabled():
             wx.CallLater(frame.startup_update_delay(), frame.check_for_updates_silently)
         # Abandoned downloads are tens of megabytes each.

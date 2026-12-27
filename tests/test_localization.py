@@ -1,6 +1,10 @@
+from collections import Counter
+from string import Formatter
+
 import pytest
 
 import localization
+from localization_it import ITALIAN
 
 
 @pytest.fixture
@@ -30,3 +34,18 @@ def test_formats_named_fields_and_preserves_menu_shortcuts(catalog):
     localization.configure_language("xx")
     assert localization.tr("Open {file}", file="example.txt") == "example.txt open"
     assert localization.menu_label("&File\tCtrl+F") == "Test &file\tCtrl+F"
+
+
+def test_italian_catalog_preserves_named_fields():
+    formatter = Formatter()
+    for source, translation in ITALIAN.items():
+        if "{" in source:
+            expected = Counter(part[1:] for part in formatter.parse(source) if part[1])
+            actual = Counter(part[1:] for part in formatter.parse(translation) if part[1])
+            assert actual == expected, source
+
+
+def test_italian_is_available_for_the_system_locale(monkeypatch):
+    monkeypatch.setattr(localization, "_catalog", {})
+    assert localization.configure_language("it_IT") == "it"
+    assert localization.tr("Ready") == "Pronto"

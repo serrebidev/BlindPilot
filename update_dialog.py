@@ -10,6 +10,8 @@ from typing import Callable, Optional
 
 import wx
 
+from localization import tr
+
 import app_updater
 from app_updater import (
     ReleaseInfo,
@@ -71,7 +73,7 @@ class UpdateDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="BlindPilot Software Update",
+            title=tr("BlindPilot Software Update"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetMinSize(self.FromDIP(MIN_SIZE))
@@ -98,38 +100,38 @@ class UpdateDialog(wx.Dialog):
         outer = wx.BoxSizer(wx.VERTICAL)
 
         self.status = wx.StaticText(panel, label="")
-        self.status.SetName("Update status")
+        self.status.SetName(tr("Update status"))
         outer.Add(self.status, 0, wx.EXPAND | wx.ALL, pad_dialog)
 
-        self.notes_label = wx.StaticText(panel, label="What is new:")
-        self.notes_label.SetName("Release notes label")
+        self.notes_label = wx.StaticText(panel, label=tr("What is new:"))
+        self.notes_label.SetName(tr("Release notes label"))
         outer.Add(self.notes_label, 0, wx.LEFT | wx.RIGHT, pad_dialog)
         self.notes = wx.TextCtrl(
             panel,
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
         )
-        self.notes.SetName("Release notes")
+        self.notes.SetName(tr("Release notes"))
         outer.Add(self.notes, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
 
-        self.progress_label = wx.StaticText(panel, label="Download progress:")
-        self.progress_label.SetName("Download progress label")
+        self.progress_label = wx.StaticText(panel, label=tr("Download progress:"))
+        self.progress_label.SetName(tr("Download progress label"))
         outer.Add(self.progress_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
         self.gauge = wx.Gauge(panel, range=100, style=wx.GA_HORIZONTAL)
-        self.gauge.SetName("Download progress")
+        self.gauge.SetName(tr("Download progress"))
         outer.Add(self.gauge, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
 
         self.auto_check = wx.CheckBox(
-            panel, label="Install updates &automatically from now on, without asking"
+            panel, label=tr("Install updates &automatically from now on, without asking")
         )
         self.auto_check.SetValue(auto_install)
         self.auto_check.Show(on_auto_install is not None)
         outer.Add(self.auto_check, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog)
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        self.primary_button = wx.Button(panel, wx.ID_OK, "&Install update")
-        self.primary_button.SetName("Update action")
-        self.secondary_button = wx.Button(panel, wx.ID_CANCEL, "&Close")
-        self.secondary_button.SetName("Close update dialog")
+        self.primary_button = wx.Button(panel, wx.ID_OK, tr("&Install update"))
+        self.primary_button.SetName(tr("Update action"))
+        self.secondary_button = wx.Button(panel, wx.ID_CANCEL, tr("&Close"))
+        self.secondary_button.SetName(tr("Close update dialog"))
         buttons.Add(self.primary_button, 0, wx.RIGHT, pad)
         buttons.Add(self.secondary_button, 0)
         outer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad_dialog)
@@ -314,7 +316,7 @@ class UpdateDialog(wx.Dialog):
         step = percent - (percent % ANNOUNCE_EVERY_PERCENT)
         if step > self._last_announced_percent:
             self._last_announced_percent = step
-            self.speak(f"{step} percent")
+            self.speak(tr("{step} percent", step=step))
 
     def _download_cancelled(self) -> None:
         if not self._closing:
@@ -369,7 +371,7 @@ class UpdateDialog(wx.Dialog):
             self._show_error("The update is not ready. Check for updates again.")
             return
         if self.confirm_install is not None and not self.confirm_install():
-            self.speak("Update not installed yet. Choose Restart now when you are ready.")
+            self.speak(tr("Update not installed yet. Choose Restart now when you are ready."))
             return
         self._installing = True
         self._set_state(
@@ -406,7 +408,7 @@ class UpdateDialog(wx.Dialog):
     def on_close(self, event: wx.CloseEvent) -> None:
         if self._installing:
             # The helper already has the download, and closes BlindPilot itself.
-            self.speak("The update is being installed. Please wait.")
+            self.speak(tr("The update is being installed. Please wait."))
             event.Veto()
             return
         self._closing = True

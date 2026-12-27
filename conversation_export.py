@@ -1,5 +1,6 @@
 """Export selected conversations without replacing existing files."""
 
+from localization import tr
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -158,7 +159,7 @@ def show_export_dialog(parent, speak, sources=None) -> None:
         def __init__(self):
             super().__init__(
                 parent,
-                title="Export Conversations",
+                title=tr("Export Conversations"),
                 style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             self.SetSize(self.FromDIP(wx.Size(700, 500)))
@@ -170,27 +171,32 @@ def show_export_dialog(parent, speak, sources=None) -> None:
             self._busy = False
             pad = self.FromDIP(8)
             outer = wx.BoxSizer(wx.VERTICAL)
-            outer.Add(wx.StaticText(self, label="&Filter conversations:"), 0, wx.ALL, pad)
+            outer.Add(wx.StaticText(self, label=tr("&Filter conversations:")), 0, wx.ALL, pad)
             self.filter = wx.TextCtrl(self)
-            self.filter.SetName("Filter conversations to export")
+            self.filter.SetName(tr("Filter conversations to export"))
             outer.Add(self.filter, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             outer.Add(
-                wx.StaticText(self, label="&Conversations (select one or more):"), 0, wx.ALL, pad
+                wx.StaticText(self, label=tr("&Conversations (select one or more):")),
+                0,
+                wx.ALL,
+                pad,
             )
             self.list = wx.ListBox(self, style=wx.LB_EXTENDED)
-            self.list.SetName("Conversations to export")
+            self.list.SetName(tr("Conversations to export"))
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            outer.Add(wx.StaticText(self, label="F&ormat:"), 0, wx.ALL, pad)
-            self.format = wx.Choice(self, choices=["Markdown", "Web page (HTML)", "Plain text"])
-            self.format.SetName("Export format")
+            outer.Add(wx.StaticText(self, label=tr("F&ormat:")), 0, wx.ALL, pad)
+            self.format = wx.Choice(
+                self, choices=["Markdown", tr("Web page (HTML)"), tr("Plain text")]
+            )
+            self.format.SetName(tr("Export format"))
             self.format.SetSelection(0)
             outer.Add(self.format, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.status = wx.StaticText(self, label="Loading conversations…")
+            self.status = wx.StaticText(self, label=tr("Loading conversations…"))
             outer.Add(self.status, 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.export = wx.Button(self, label="&Export selected…")
-            self.cancel = wx.Button(self, label="&Cancel export")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.export = wx.Button(self, label=tr("&Export selected…"))
+            self.cancel = wx.Button(self, label=tr("&Cancel export"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             for button in (self.export, self.cancel, close):
                 row.Add(button, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -232,7 +238,7 @@ def show_export_dialog(parent, speak, sources=None) -> None:
             selected = [self._shown[index] for index in self.list.GetSelections()]
             if not selected or self._busy:
                 return
-            with wx.DirDialog(self, "Choose a folder for exported conversations") as picker:
+            with wx.DirDialog(self, tr("Choose a folder for exported conversations")) as picker:
                 if picker.ShowModal() != wx.ID_OK:
                     return
                 destination = Path(picker.GetPath())
@@ -254,7 +260,13 @@ def show_export_dialog(parent, speak, sources=None) -> None:
 
         def _progress(self, number, total):
             if not self._closed:
-                self.status.SetLabel(f"Exported or checked {number} of {total} conversations.")
+                self.status.SetLabel(
+                    tr(
+                        "Exported or checked {number} of {total} conversations.",
+                        number=number,
+                        total=total,
+                    )
+                )
 
         def _done(self, result, error):
             self._busy = False
@@ -269,7 +281,7 @@ def show_export_dialog(parent, speak, sources=None) -> None:
             if result.errors:
                 wx.MessageBox(
                     "\n".join(result.errors),
-                    "Conversations not exported",
+                    tr("Conversations not exported"),
                     wx.OK | wx.ICON_INFORMATION,
                     self,
                 )

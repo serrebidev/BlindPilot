@@ -6,6 +6,8 @@ request to Codex runs on a worker; the rows are built by plain functions.
 
 from __future__ import annotations
 
+
+from localization import tr
 import os
 import re
 import subprocess
@@ -664,18 +666,22 @@ def show_browser(
             self.closed = False
             pad = self.FromDIP(PAD)
             outer = wx.BoxSizer(wx.VERTICAL)
-            outer.Add(wx.StaticText(self, label="Fil&ter:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
-            self.filter = wx.TextCtrl(self, name="Filter")
+            outer.Add(
+                wx.StaticText(self, label=tr("Fil&ter:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad
+            )
+            self.filter = wx.TextCtrl(self, name=tr("Filter"))
             outer.Add(self.filter, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             outer.Add(wx.StaticText(self, label=list_label), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
             self.list = wx.ListBox(self, name=list_label.replace("&", "").rstrip(":"))
             outer.Add(self.list, 2, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            outer.Add(wx.StaticText(self, label="Detai&ls:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+            outer.Add(
+                wx.StaticText(self, label=tr("Detai&ls:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad
+            )
             self.details = wx.TextCtrl(
-                self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name="Details"
+                self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2, name=tr("Details")
             )
             outer.Add(self.details, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.status = wx.StaticText(self, label="Loading…")
+            self.status = wx.StaticText(self, label=tr("Loading…"))
             outer.Add(self.status, 0, wx.ALL, pad)
             buttons = wx.WrapSizer(wx.HORIZONTAL)
             if use is not None:
@@ -693,7 +699,7 @@ def show_browser(
                 button.Bind(wx.EVT_BUTTON, on_button)
                 self.action_buttons.append(button)
                 buttons.Add(button, 0, wx.RIGHT | wx.BOTTOM, pad)
-            buttons.Add(wx.Button(self, wx.ID_CANCEL, "&Close"), 0, wx.BOTTOM, pad)
+            buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0, wx.BOTTOM, pad)
             outer.Add(buttons, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             self.SetSizer(outer)
             self.filter.Bind(wx.EVT_TEXT, lambda _e: self._refresh())
@@ -775,11 +781,11 @@ def show_browser(
 
         def _act(self, action: Action) -> None:
             if self.busy or run is None:
-                speak("Wait for the last step to finish")
+                speak(tr("Wait for the last step to finish"))
                 return
             row = self._row()
             if row is None and action.needs_row:
-                speak("Choose one in the list first")
+                speak(tr("Choose one in the list first"))
                 return
             target = row if row is not None else Row("", "", {})
             why = action.refuse(target) if action.needs_row else ""
@@ -809,7 +815,7 @@ def show_browser(
         def _acted(self, said: object, error: str) -> None:
             if self.closed or not self:
                 # Closed while it ran, so it is said where it can still be heard.
-                speak(f"Error: {error}" if error else str(said))
+                speak(tr("Error: {error}", error=error) if error else str(said))
                 return
             if error:
                 self.busy = False

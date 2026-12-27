@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from localization import tr
 import json
 import time
 from pathlib import Path
@@ -108,18 +110,18 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
 
     class BackupDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Back Up BlindPilot", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Back Up BlindPilot"), style=wx.DEFAULT_DIALOG_STYLE)
             self._tasks = TaskSlot(wx.CallAfter)
             self._cancel = Event()
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
             self.include = wx.CheckBox(
-                self, label="Include kept transcript copies (they can be sensitive)"
+                self, label=tr("Include kept transcript copies (they can be sensitive)")
             )
-            self.include.SetName("Include kept transcripts in this backup")
+            self.include.SetName(tr("Include kept transcripts in this backup"))
             outer.Add(self.include, 0, wx.ALL, pad)
             outer.Add(
-                wx.StaticText(self, label="Backups never include API keys or tokens."),
+                wx.StaticText(self, label=tr("Backups never include API keys or tokens.")),
                 0,
                 wx.LEFT | wx.RIGHT | wx.BOTTOM,
                 pad,
@@ -127,9 +129,9 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
             self.status = wx.StaticText(self, label="")
             outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.save = wx.Button(self, label="Choose &where to save…")
-            self.cancel = wx.Button(self, label="Cancel back&up")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.save = wx.Button(self, label=tr("Choose &where to save…"))
+            self.cancel = wx.Button(self, label=tr("Cancel back&up"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             for button in (self.save, self.cancel, close):
                 row.Add(button, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -146,7 +148,7 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
             default = f"blindpilot-backup-{time.strftime('%Y%m%d-%H%M%S')}.zip"
             dialog = wx.FileDialog(
                 self,
-                "Save backup to",
+                tr("Save backup to"),
                 defaultDir=str(Path.home()),
                 defaultFile=default,
                 style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
@@ -161,7 +163,7 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
             self._cancel.clear()
             self.save.Disable()
             self.cancel.Enable()
-            self.status.SetLabel(f"Backing up to {destination.name}…")
+            self.status.SetLabel(tr("Backing up to {name}…", name=destination.name))
             include = bool(self.include.GetValue())
 
             def work() -> str:
@@ -187,15 +189,15 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
             self.save.Enable()
             self.cancel.Disable()
             if error == "Cancelled.":
-                self.status.SetLabel("Backup cancelled.")
-                speak("Backup cancelled.")
+                self.status.SetLabel(tr("Backup cancelled."))
+                speak(tr("Backup cancelled."))
                 return
             if error:
-                self.status.SetLabel(f"Backup failed: {error}")
-                speak(f"Backup failed: {error}")
+                self.status.SetLabel(tr("Backup failed: {error}", error=error))
+                speak(tr("Backup failed: {error}", error=error))
                 return
-            self.status.SetLabel(f"Backup saved as {name}.")
-            speak(f"Backup saved as {name}.")
+            self.status.SetLabel(tr("Backup saved as {name}.", name=name))
+            speak(tr("Backup saved as {name}.", name=name))
 
         def _stop(self, _event) -> None:
             self._cancel.set()
@@ -216,28 +218,28 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
 
     class RestoreDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Restore from Backup", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Restore from Backup"), style=wx.DEFAULT_DIALOG_STYLE)
             self._tasks = TaskSlot(wx.CallAfter)
             self._archive: Path | None = None
             self.restored = False
             self._restoring = False
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
-            outer.Add(wx.StaticText(self, label="&Backup archive:"), 0, wx.ALL, pad)
+            outer.Add(wx.StaticText(self, label=tr("&Backup archive:")), 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             # Read-only: Choose previews the file, and only a previewed one restores.
             self.path = wx.TextCtrl(self, style=wx.TE_READONLY)
-            self.path.SetName("Backup archive path")
+            self.path.SetName(tr("Backup archive path"))
             row.Add(self.path, 1, wx.RIGHT, pad)
-            self.choose = wx.Button(self, label="&Choose…")
+            self.choose = wx.Button(self, label=tr("&Choose…"))
             row.Add(self.choose, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.detail = wx.StaticText(self, label="Choose a backup to preview it first.")
+            self.detail = wx.StaticText(self, label=tr("Choose a backup to preview it first."))
             outer.Add(self.detail, 0, wx.ALL, pad)
             buttons = wx.BoxSizer(wx.HORIZONTAL)
-            self.restore = wx.Button(self, label="&Restore this backup")
+            self.restore = wx.Button(self, label=tr("&Restore this backup"))
             self.restore.Disable()
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             buttons.Add(self.restore, 0, wx.RIGHT, pad)
             buttons.Add(close, 0, wx.RIGHT, pad)
             outer.Add(buttons, 0, wx.ALL, pad)
@@ -252,7 +254,7 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
         def _choose(self, _event) -> None:
             dialog = wx.FileDialog(
                 self,
-                "Choose a backup",
+                tr("Choose a backup"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard="Backup files (*.zip)|*.zip",
@@ -265,13 +267,13 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
                 dialog.Destroy()
             self.path.SetValue(str(archive))
             self.restore.Disable()
-            self.detail.SetLabel("Reading the backup…")
+            self.detail.SetLabel(tr("Reading the backup…"))
             self._tasks.start(lambda: backup.preview_backup(archive), self._previewed)
 
         def _previewed(self, preview, error) -> None:
             if error:
-                self.detail.SetLabel(f"Could not read that backup: {error}")
-                speak(f"Could not read that backup: {error}")
+                self.detail.SetLabel(tr("Could not read that backup: {error}", error=error))
+                speak(tr("Could not read that backup: {error}", error=error))
                 return
             summary = (
                 f"Created {preview.created_at} by BlindPilot {preview.app_version}: "
@@ -291,7 +293,7 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
             self.choose.Disable()
             self._restoring = True
             archive = self._archive
-            self.detail.SetLabel("Restoring…")
+            self.detail.SetLabel(tr("Restoring…"))
 
             def work() -> str:
                 backup.restore_backup(archive, database_path(), _config_path(), _kept_dir())
@@ -306,8 +308,8 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
             self._restoring = False
             self.choose.Enable()
             if error:
-                self.detail.SetLabel(f"Restore failed: {error}")
-                speak(f"Restore failed: {error}")
+                self.detail.SetLabel(tr("Restore failed: {error}", error=error))
+                speak(tr("Restore failed: {error}", error=error))
                 return
             self.restored = True
             done = (
@@ -319,7 +321,7 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
 
         def _close(self, _event) -> None:
             if self._restoring:
-                speak("Wait for the restore to finish.")
+                speak(tr("Wait for the restore to finish."))
                 return
             self._tasks.close()
             self.EndModal(wx.ID_CLOSE)
@@ -338,15 +340,17 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
 
     class ImportDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Import Conversation", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Import Conversation"), style=wx.DEFAULT_DIALOG_STYLE)
             self._tasks = TaskSlot(wx.CallAfter)
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
             outer.Add(
                 wx.StaticText(
                     self,
-                    label="Import a Basilisk (.bskc), BlindPilot interchange (.json) "
-                    "or VoLlama (.json) conversation.",
+                    label=tr(
+                        "Import a Basilisk (.bskc), BlindPilot interchange (.json) "
+                        "or VoLlama (.json) conversation."
+                    ),
                 ),
                 0,
                 wx.ALL,
@@ -355,8 +359,8 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
             self.status = wx.StaticText(self, label="")
             outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.choose = wx.Button(self, label="Choose a &file…")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.choose = wx.Button(self, label=tr("Choose a &file…"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             row.Add(self.choose, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -370,7 +374,7 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
         def _choose(self, _event) -> None:
             dialog = wx.FileDialog(
                 self,
-                "Import conversation",
+                tr("Import conversation"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard="Basilisk conversations (*.bskc)|*.bskc|"
@@ -384,7 +388,7 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
             finally:
                 dialog.Destroy()
             self.choose.Disable()
-            self.status.SetLabel(f"Importing {path.name}…")
+            self.status.SetLabel(tr("Importing {name}…", name=path.name))
 
             def work() -> backup.ImportReport:
                 database = Database(database_path())
@@ -403,17 +407,29 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
         def _imported(self, report, error) -> None:
             self.choose.Enable()
             if error:
-                self.status.SetLabel(f"Import failed: {error}")
-                speak(f"Import failed: {error}")
+                self.status.SetLabel(tr("Import failed: {error}", error=error))
+                speak(tr("Import failed: {error}", error=error))
                 return
             note = ""
             if report.unsupported:
                 note = " Not carried over: " + "; ".join(report.unsupported) + "."
             self.status.SetLabel(
-                f"Imported {report.title}: {report.messages} messages, "
-                f"{report.attachments} attachments.{note}"
+                tr(
+                    "Imported {title}: {messages} messages, {attachments} attachments.{note}",
+                    title=report.title,
+                    messages=report.messages,
+                    attachments=report.attachments,
+                    note=note,
+                )
             )
-            speak(f"Imported {report.title}, {report.messages} messages.{note}")
+            speak(
+                tr(
+                    "Imported {title}, {messages} messages.{note}",
+                    title=report.title,
+                    messages=report.messages,
+                    note=note,
+                )
+            )
 
         def _close(self, _event) -> None:
             self._tasks.close()
@@ -430,26 +446,28 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
     class KeptDialog(wx.Dialog):
         def __init__(self):
             super().__init__(
-                parent, title="Kept Transcripts", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                parent,
+                title=tr("Kept Transcripts"),
+                style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             self.SetSize(self.FromDIP(wx.Size(700, 420)))
             self._tasks = TaskSlot(wx.CallAfter)
             self._entries: list[backup.KeptEntry] = []
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
-            outer.Add(wx.StaticText(self, label="&Kept copies:"), 0, wx.ALL, pad)
+            outer.Add(wx.StaticText(self, label=tr("&Kept copies:")), 0, wx.ALL, pad)
             self.list = wx.ListBox(self, style=wx.LB_EXTENDED)
-            self.list.SetName("Kept transcript copies")
+            self.list.SetName(tr("Kept transcript copies"))
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.storage = wx.StaticText(self, label="Loading…")
+            self.storage = wx.StaticText(self, label=tr("Loading…"))
             outer.Add(self.storage, 0, wx.ALL, pad)
-            self.keep_check = wx.CheckBox(self, label="Keep opened conversations automatically")
-            self.keep_check.SetName("Keep opened conversations automatically")
+            self.keep_check = wx.CheckBox(self, label=tr("Keep opened conversations automatically"))
+            self.keep_check.SetName(tr("Keep opened conversations automatically"))
             self.keep_check.SetValue(_keeping_enabled())
             outer.Add(self.keep_check, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.delete = wx.Button(self, label="&Delete selected copies…")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.delete = wx.Button(self, label=tr("&Delete selected copies…"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             row.Add(self.delete, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -469,7 +487,7 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
 
         def _loaded(self, result, error) -> None:
             if error:
-                self.storage.SetLabel(f"Could not list kept copies: {error}")
+                self.storage.SetLabel(tr("Could not list kept copies: {error}", error=error))
                 return
             self._entries, (count, total) = result
             self.list.Clear()
@@ -478,8 +496,11 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
                     f"{Path(entry.source_path).name} ({entry.size} bytes, kept {entry.kept_at})"
                 )
             self.storage.SetLabel(
-                f"{count} copies use {total} bytes. Copies never expire by themselves; "
-                "deleting a copy never deletes the original."
+                tr(
+                    "{count} copies use {total} bytes. Copies never expire by themselves; deleting a copy never deletes the original.",
+                    count=count,
+                    total=total,
+                )
             )
 
         def _toggle(self, _event) -> None:
@@ -489,20 +510,20 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
                 _config_path(), {"keep_transcripts": bool(self.keep_check.GetValue())}
             )
             speak(
-                "Kept transcripts keeping is on."
+                tr("Kept transcripts keeping is on.")
                 if self.keep_check.GetValue()
-                else "Kept transcripts keeping is off."
+                else tr("Kept transcripts keeping is off.")
             )
 
         def _delete(self, _event) -> None:
             selections = self.list.GetSelections()
             if not selections:
-                speak("Select the copies to delete first.")
+                speak(tr("Select the copies to delete first."))
                 return
             names = [self._entries[index].copy_name for index in selections]
             confirm = wx.MessageBox(
                 f"Delete {len(names)} kept copies? The original transcripts are not deleted.",
-                "Delete kept copies",
+                tr("Delete kept copies"),
                 wx.YES_NO | wx.ICON_QUESTION,
                 self,
             )
@@ -519,10 +540,10 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
         def _deleted(self, result, error) -> None:
             self.delete.Enable()
             if error:
-                speak(f"Could not delete the kept copies: {error}")
+                speak(tr("Could not delete the kept copies: {error}", error=error))
                 return
             removed, loaded = result
-            speak(f"Deleted {removed} kept copies.")
+            speak(tr("Deleted {removed} kept copies.", removed=removed))
             self._loaded(loaded, "")
 
         def _close(self, _event) -> None:
