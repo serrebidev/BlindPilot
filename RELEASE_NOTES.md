@@ -1,3 +1,7 @@
+# BlindPilot 0.83.0
+
+- **Interface translations, the framework:** BlindPilot now chooses its interface language at startup from your system locale, and the BLINDPILOT_LANGUAGE environment variable overrides it. Text that has no translation yet stays in English. The main menus and the “Ready” status are the first text routed through the new localization module, contributed by dreinn. No translated catalogues are included in this release; they can now be added one language at a time.
+
 # BlindPilot 0.82.0
 
 - **Answers without code:** Options, Answer Detail now has a fourth choice, "Replies without tools or code". It leaves only the words of each answer, in the list and in everything read out as it arrives, at the end of a turn, and through system speech. The same choice is on the Reading tab of Preferences. Nothing is deleted: Ctrl+Shift+B still lists the code, Find still searches it, and copying an answer still includes it. Before, the closest choice left the code rows in the list and named each code block out loud.
