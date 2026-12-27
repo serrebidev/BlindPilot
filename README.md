@@ -145,12 +145,12 @@ Everything is in the menu bar, so if you forget a key, it's there.
   - **Branch and Rewind:** Branch from Here, Retry from Here, Rewind Before Here, Ask Aside, Side Chat in This Folder.
   - **Send and Export:** Send Response to Another Session (Ctrl+Shift+O), Pass On the Waiting Reply, Copy Session Link, Export Conversation (Ctrl+E).
 - **Projects:** Open Project, New Project, Continue Last Conversation, Changed Files (Ctrl+Shift+D), Show Projects Folder, Set Projects Folder. Agent mode only.
-- **Utilities:** Assistant, Voice Input, Call Muse (Ctrl+Shift+G), What Agents Know (Ctrl+Shift+I), Connected Tools, Computer Use, Background Tasks, Usage and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), Create Desktop Shortcut. Claude Code sessions also have Claude Code Tools here: Send to Background (Ctrl+B), Remote Control, Other Machines (Ctrl+Shift+U), API Credits, Claude MCP Servers. Codex sessions have Codex Tools instead.
+- **Utilities:** Assistant, Voice Input, Call Muse (Ctrl+Shift+G), What Agents Know (Ctrl+Shift+I), Connected Tools, Computer Use, Background Tasks, Usage Limits and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), Create Desktop Shortcut. Claude Code sessions also have Claude Code Tools here: Send to Background (Ctrl+B), Remote Control, Other Machines (Ctrl+Shift+U), API Credits, Claude MCP Servers. Codex sessions have Codex Tools instead.
 - **BlindPilot remote:** Sign in, Devices and sharing, Listen for requests, Open a BlindPilot remote conversation, Project Launcher, Remote Hermes.
 - **Voice Input on each system:** Windows uses its own speech engine. macOS uses Apple's on-device recognition and asks once for the microphone and speech recognition; its shortcut is Ctrl+Command+V, because Ctrl+Option belongs to VoiceOver. Linux uses Sherpa-onnx with a 57 MB English model that BlindPilot downloads once after you agree, records through pw-record, parec or arecord, and binds Ctrl+Alt+V through the desktop's global shortcuts portal; double taps are Windows and macOS only.
 - **Computer Use on each system:** Ctrl+Shift+F12 stops it from any app on Windows and macOS; on Linux the desktop portal asks you to confirm the same key. Pictures come from GDI on Windows, `screencapture` on macOS (needs Screen Recording permission), and grim, ImageMagick or the desktop's screenshot portal on Linux. macOS also needs Accessibility permission.
 - **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Chat Permissions, Session Status, Turn Status (Ctrl+Shift+T), Properties (Alt+Enter), Backend Settings, Manage Backends, Connect a Provider. Agent mode only.
-- **Options:** what gets spoken, Tool Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
+- **Options:** what gets spoken, Answer Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
 - **Chat:** accounts, profiles, models, usage and logs. In Chat mode it takes the place of Model and Projects.
 - **Help:** Keyboard Shortcuts (F1), Check for Updates, Open Log Folder, Report a Bug, About.
 
@@ -298,9 +298,15 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 
 On a Mac, Ctrl is Cmd. One key is different so macOS doesn't eat it: Model and Effort is Cmd+Shift+E (Cmd+M minimizes). Use Cmd+Shift+] and Cmd+Shift+[ to change tabs, since Cmd+Tab belongs to macOS.
 
-## Usage and Spending
+## Answers without code or tool steps
 
-Utilities, Usage and Spending lists the usage limits of every agent you have installed, whichever tab you are in. Each line names its agent, how much is used and when it resets. Reading them doesn't start a turn. F5 reads them again.
+Options, Answer Detail has four choices: Everything, One line per tool, Replies without tools, and Replies without tools or code. The last one leaves only the words of each answer, in the list and in what is read out as it arrives. The same choice is in Preferences (Ctrl+Comma), on the Reading tab.
+
+Nothing is deleted. Ctrl+Shift+B still lists the code blocks, Find still searches everything, and copying a whole answer includes its code.
+
+## Usage Limits and Spending
+
+To check how much you can still do before a limit, press Ctrl+Shift+4 (Cmd+Option+4 on a Mac). Utilities, Usage Limits and Spending lists the usage limits of every agent you have installed, whichever tab you are in. Each line names its agent, how much is used, how much is left and when it resets, like "Five-hour limit: 73% used, 27% left, resets Tue 05 Jan 14:00 (in 2 hours)". No agent reports how many more prompts that is, so the percent left and the reset time are the answer. Reading them doesn't start a turn. F5 reads them again.
 
 It also shows what your tabs on API credits have cost. Set Starting Balance takes the credit you have now, in dollars, and from then on the list says about how much is left. Only spending in BlindPilot on this computer is counted; the Claude Console and the OpenAI dashboard show the bill.
 

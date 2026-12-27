@@ -2413,6 +2413,8 @@ def test_usage_reports_the_windows_claude_code_names_and_no_others(monkeypatch):
     assert _usage_labels(lines) == ["Five-hour limit", "Weekly limit"]
     assert "3% used" in lines[0]
     assert "40% used" in lines[1]
+    assert "97% left" in lines[0]
+    assert "60% left" in lines[1]
 
 
 def test_usage_puts_the_accounts_own_weekly_window_before_one_models(monkeypatch):

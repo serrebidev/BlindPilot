@@ -1,4 +1,4 @@
-"""Usage and Spending: every backend's limits and API spending in one list.
+"""Usage Limits and Spending: every backend's limits and API spending in one list.
 
 After The Chat Place 0.6.8 (AIChat #970). Session Status answers for one tab's
 backend; this asks every installed one at once, without starting a turn, and
@@ -60,7 +60,9 @@ class UsageDialog(wx.Dialog):
         copy: Callable[[str], bool],
     ) -> None:
         super().__init__(
-            parent, title="Usage and Spending", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent,
+            title="Usage Limits and Spending",
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._announce = announce
         self._copy = copy

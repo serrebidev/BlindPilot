@@ -247,3 +247,40 @@ def test_every_step_of_the_fan_out_is_still_readable(monkeypatch, _capture):
     kinds = [row.kind for row in panel._rows]
     assert kinds.count("tool") == 12
     assert kinds.count("result") == 12
+
+
+# ----- answers without code -----
+def test_code_is_not_read_out_when_replies_are_without_code(monkeypatch, _capture):
+    """The fence opens in one piece of the answer and closes in a later one."""
+    panel = _panel(monkeypatch, app.NARRATION_EVERYTHING)
+    panel._session_backend = app.BACKEND_CLAUDE
+    monkeypatch.setattr(app.SETTINGS, "tool_detail", "clean")
+
+    for piece in ("Run this:\n```python", "\nx = 1", "\ny = 2\n```", "\nThen restart."):
+        app.SessionPanel._on_activity(panel, "assistant", piece)
+
+    assert [line.split(". ", 1)[1] for line in _capture] == ["Run this:", "Then restart."]
+
+
+def test_an_unclosed_fence_does_not_swallow_the_next_answer(monkeypatch, _capture):
+    panel = _panel(monkeypatch, app.NARRATION_EVERYTHING)
+    panel._session_backend = app.BACKEND_CLAUDE
+    monkeypatch.setattr(app.SETTINGS, "tool_detail", "clean")
+
+    app.SessionPanel._on_activity(panel, "assistant", "```python\nx = 1")
+    panel._live_answer = None
+    app.SessionPanel._on_activity(panel, "assistant", "All done.")
+
+    assert [line.split(". ", 1)[1] for line in _capture] == ["All done."]
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("a\n~~~~\n~~~\nx\n~~~~\nb", "a\nb"),
+        ("1. Do\n   ```sh\n   ls\n   ```\n2. Done", "1. Do\n2. Done"),
+        ("```inline``` stays", "```inline``` stays"),
+    ],
+)
+def test_only_fenced_code_is_left_out(text, said):
+    assert app._without_code(text) == (said, "")

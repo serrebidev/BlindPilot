@@ -1,3 +1,8 @@
+# BlindPilot 0.82.0
+
+- **Answers without code:** Options, Answer Detail now has a fourth choice, "Replies without tools or code". It leaves only the words of each answer, in the list and in everything read out as it arrives, at the end of a turn, and through system speech. The same choice is on the Reading tab of Preferences. Nothing is deleted: Ctrl+Shift+B still lists the code, Find still searches it, and copying an answer still includes it. Before, the closest choice left the code rows in the list and named each code block out loud.
+- **Usage Limits and Spending:** Utilities, Usage and Spending is renamed, and every limit line now says how much is left as well as how much is used, like "Five-hour limit: 73% used, 27% left, resets Tue 05 Jan 14:00 (in 2 hours)". Press Ctrl+Shift+4 to check, F5 in the dialog to read again. No agent reports how many more prompts a percent is, so the percent left and the reset time are what there is to go by.
+
 # BlindPilot 0.81.9
 
 - **Computer use on Mac:** the app being used now comes to the front before a picture or a click. Before, the picture could show another app's window.

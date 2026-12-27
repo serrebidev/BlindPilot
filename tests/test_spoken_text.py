@@ -15,6 +15,12 @@ def test_spoken_text_names_a_code_block_instead_of_reading_it():
     assert "x = 1" not in said
 
 
+def test_spoken_text_can_leave_code_blocks_out_entirely():
+    text = "Try this\n\n```python\nx = 1\n```\n\n    y = 2\n\nThen run it."
+    assert spoken_text(text, code_blocks=False) == "Try this. Then run it."
+    assert spoken_text("```python\nx = 1\n```", code_blocks=False) == ""
+
+
 def test_spoken_text_reads_list_items_as_sentences():
     text = "- First item\n- Second item\n- Done already."
     assert spoken_text(text) == "First item. Second item. Done already."

@@ -1015,19 +1015,27 @@ def _reset_words(epoch: Optional[float]) -> str:
     return f"resets {when.strftime('%a %d %b %H:%M')} ({_until_words(epoch - time.time())})"
 
 
-def _percent_words(percent: float) -> str:
-    """A fraction of a window, rounded the way it is worth saying out loud."""
+def _percent_words(percent: float, *, left: bool = True) -> str:
+    """A fraction of a window, used and left, rounded the way it is worth
+    saying out loud. The left half is the part the reader came for, unless
+    the line's own detail already says it (FreeBuff's "105 of 105 left")."""
     if percent <= 0:
-        return "0% used"
+        return "0% used, 100% left" if left else "0% used"
+    if percent >= 100:
+        return "100% used, 0% left" if left else "100% used"
+    left_words = ""
+    if left:
+        rest = 100 - percent
+        left_words = ", under 1% left" if rest < 1 else f", {rest:.0f}% left"
     if percent < 1:
-        return "under 1% used"
-    return f"{percent:.0f}% used"
+        return f"under 1% used{left_words}"
+    return f"{percent:.0f}% used{left_words}"
 
 
 def _usage_window_line(window: UsageWindow) -> str:
     parts = [window.detail] if window.detail else []
     if window.percent is not None:
-        parts.append(_percent_words(window.percent))
+        parts.append(_percent_words(window.percent, left=" left" not in (window.detail or "")))
     reset = _reset_words(window.resets_at)
     if reset:
         parts.append(reset)

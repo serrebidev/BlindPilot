@@ -29,11 +29,16 @@ def test_filter_keeps_the_row_being_read_and_search_finds_hidden_results(window)
     page = window.notebook.GetCurrentPage()
     page._rows = [
         app.Row(kind, text, text, 1)
-        for kind, text in (("tool", "Run"), ("result", "File saved"), ("prose", "Done"))
+        for kind, text in (
+            ("tool", "Run"),
+            ("result", "File saved"),
+            ("prose", "Done"),
+            ("code", "Code block, 1 line"),
+        )
     ]
     page._refresh_list()
     page._select_row(2)
-    for mode, count in (("summary", 2), ("none", 1), ("all", 3), ("none", 1)):
+    for mode, count in (("summary", 3), ("none", 2), ("clean", 1), ("all", 4), ("clean", 1)):
         window._set_tool_detail(mode)
         assert len(page._displayed) == count
         assert page._displayed[page._selected_row()].label == "Done"

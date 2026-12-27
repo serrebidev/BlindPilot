@@ -299,6 +299,7 @@ def test_applying_preferences_that_cannot_be_saved_says_so(
         def narration_selection(self):
             return app.SETTINGS.narration
 
+        tool_detail = app.SETTINGS.tool_detail
         live_rows = False
         speak_live = False
         show_thinking = True

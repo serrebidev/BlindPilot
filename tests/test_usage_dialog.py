@@ -1,4 +1,4 @@
-"""Usage and Spending: every backend's limits and API spending in one list."""
+"""Usage Limits and Spending: every backend's limits and API spending in one list."""
 
 from __future__ import annotations
 

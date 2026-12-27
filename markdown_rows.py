@@ -649,19 +649,21 @@ def release_remainder(text: str, streamed: int, emit: Callable[[str], None]) -> 
     return len(text)
 
 
-def spoken_text(text: str) -> str:
+def spoken_text(text: str, *, code_blocks: bool = True) -> str:
     """A whole reply as it should be read aloud, in sentences.
 
     No markdown marks: emphasis, headings and links come out as their words.
-    A code block is named, never read out ("Code block, Python, 3 lines.").
-    List items are sentences, and a heading is closed with a full stop so it
-    does not run into the text after it. For announcements and last-message
-    summaries; the navigable rows keep their own labels.
+    A code block is named, never read out ("Code block, Python, 3 lines."),
+    or left out altogether when `code_blocks` is false. List items are
+    sentences, and a heading is closed with a full stop so it does not run
+    into the text after it. For announcements and last-message summaries;
+    the navigable rows keep their own labels.
     """
     parts: List[str] = []
     for row in parse_response(text, 1)[1:]:
         if row.kind == "code":
-            parts.append(f"{row.label}.")
+            if code_blocks:
+                parts.append(f"{row.label}.")
         elif row.payload.strip():
             parts.append(_sentence_ended(row.payload))
     return " ".join(parts)

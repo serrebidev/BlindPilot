@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.82.0 - 2026-12-26
+
+Answer Detail (Options menu and Preferences, Reading tab) gains "Replies without tools or code": code rows leave the list, and live, completed, system-speech and Express readings skip code entirely instead of naming each block. An unclosed fence at the end of one answer no longer swallows the next answer's reading. Code itself is untouched: search, Ctrl+Shift+B and copying still reach it.
+
+Usage and Spending is renamed Usage Limits and Spending, and each limit line now states the percent left beside the percent used. FreeBuff lines, whose detail already states what is left, do not say it twice.
+
 ## v0.81.9 - 2026-12-26
 
 On macOS, computer use raised the target window without bringing its app forward, so a picture could show whatever covered it. The app is now made the front one before a picture or a click, and the action is refused if it does not come forward.

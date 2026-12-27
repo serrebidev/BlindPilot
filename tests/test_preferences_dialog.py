@@ -64,6 +64,11 @@ class _FrameStub:
             app.NARRATION_EVERYTHING: _checked("Follow everything", True),
             app.NARRATION_KEEP_UP: _checked("Keep up", False),
         }
+        self._detail_items = {
+            mode: _checked(label, mode == app.SETTINGS.tool_detail)
+            for mode, (label, _hidden) in app.TOOL_DETAIL.items()
+        }
+        self._apply_tool_detail = lambda: app.MainFrame._apply_tool_detail(self)
         self._sound_cue_items = {
             cue: _checked(label, app.SETTINGS.sound_cues.get(cue, True))
             for cue, label, _help in app.SOUND_CUES
@@ -115,6 +120,7 @@ def test_the_dialog_reads_the_live_settings(wx_app):
     dialog = app.PreferencesDialog(None)
 
     try:
+        assert dialog.tool_detail == app.SETTINGS.tool_detail
         assert dialog.live_rows == app.SETTINGS.live_rows
         assert dialog.speak_live == app.SETTINGS.speak_live
         assert dialog.sounds_enabled == app.SETTINGS.sounds_enabled
@@ -202,6 +208,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         def narration_selection(self):
             return app.NARRATION_KEEP_UP
 
+        tool_detail = "clean"
         live_rows = False
         speak_live = False
         show_thinking = True
@@ -255,6 +262,8 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
     assert frame.timers_synced == 1
 
     # Every menu item followed its setting.
+    assert app.SETTINGS.tool_detail == "clean"
+    assert frame._detail_items["clean"].IsChecked()
     assert not frame._rows_item.IsChecked()
     assert not frame._speak_item.IsChecked()
     assert frame._thinking_item.IsChecked()
@@ -338,6 +347,7 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         def narration_selection(self):
             return app.SETTINGS.narration
 
+        tool_detail = app.SETTINGS.tool_detail
         live_rows = app.SETTINGS.live_rows
         speak_live = app.SETTINGS.speak_live
         show_thinking = app.SETTINGS.show_thinking

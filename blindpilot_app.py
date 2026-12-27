@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.9"
+APP_VERSION = "0.82.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2726,6 +2726,22 @@ _FENCED_BLOCKS = [
 ]
 
 
+def _without_code(text: str, fence: str = "", line_start: bool = True) -> tuple[str, str]:
+    """One piece of a streamed answer without its fenced code, and the fence
+    still open at its end, to hand back with the next piece."""
+    kept = []
+    for index, line in enumerate(text.split("\n")):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line) if index or line_start else None
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        else:
+            kept.append(line)
+    return "\n".join(kept), fence
+
+
 def _sent_readback(text: str, limit: int = 300) -> str:
     """'Sent: fix the build', said as the message goes, long ones cut short."""
     for fence in _FENCED_BLOCKS:
@@ -3072,9 +3088,10 @@ def _save_or_announce(cfg: dict) -> bool:
 NARRATION_EVERYTHING = "everything"
 NARRATION_KEEP_UP = "keep_up"
 TOOL_DETAIL = {
-    "all": ("&Tools and results", ()),
-    "none": ("&Replies without tools", ("tool", "result")),
+    "all": ("&Everything", ()),
     "summary": ("One &line per tool", ("result",)),
+    "none": ("&Replies without tools", ("tool", "result")),
+    "clean": ("Replies without tools or &code", ("tool", "result", "code")),
 }
 NARRATION_MODES = (
     (NARRATION_EVERYTHING, "Follow &everything", "Speak every step of a run as it happens"),
@@ -5990,7 +6007,9 @@ def express_state(panel) -> str:
 def express_newest(panel) -> str:
     """The first spoken sentence of a tab's latest reply, or its absence."""
     text = express_reply_text(panel)
-    spoken = spoken_text(text[:2000])
+    spoken = spoken_text(
+        text[:2000], code_blocks="code" not in TOOL_DETAIL[SETTINGS.tool_detail][1]
+    )
     if not spoken:
         return "No reply yet."
     first = spoken.split(". ")[0]
@@ -6045,7 +6064,9 @@ def express_reply_text(panel) -> str:
 
 def express_latest_reply(panel) -> str:
     """A tab's whole latest reply, as it should be read aloud."""
-    return spoken_text(express_reply_text(panel))
+    return spoken_text(
+        express_reply_text(panel), code_blocks="code" not in TOOL_DETAIL[SETTINGS.tool_detail][1]
+    )
 
 
 class ExpressDialog(wx.Dialog):
@@ -8779,6 +8800,7 @@ class SessionPanel(wx.Panel):
         self._rows: List[Row] = []  # every row across every response, in order
         self._row_view: int = 0
         self._displayed: List[Row] = []  # rows currently shown (after search)
+        self._spoken_fence = ""  # code fence still open in the answer being read out
         # Start offset of each displayed row's line in the text view, kept in
         # step with _displayed so a caret position can be mapped to a row.
         self._row_starts: List[int] = []
@@ -14285,7 +14307,19 @@ class SessionPanel(wx.Panel):
                 # A subagent's words are not this turn's answer, and were
                 # already kept out of it upstream.
                 self._streamed_assistant += ("\n\n" if self._streamed_assistant else "") + text
-            if self._say(f"{speaker}. {' '.join(text.split())}", kind) and not from_subagent:
+            said = text
+            live = self._live_answer
+            if live is not None and "code" in TOOL_DETAIL[SETTINGS.tool_detail][1]:
+                # A fence can open in one piece of the answer and close in a later one.
+                whole = live[2]
+                start = len(whole) - len(text)
+                said, self._spoken_fence = _without_code(
+                    text,
+                    self._spoken_fence if start else "",
+                    not start or whole[start - 1] == "\n",
+                )
+            said = " ".join(said.split())
+            if said and self._say(f"{speaker}. {said}", kind) and not from_subagent:
                 self._assistant_narrated_this_turn = True
         if refresh:
             self._refresh_list()
@@ -14435,6 +14469,7 @@ class SessionPanel(wx.Panel):
         if live is None or live[0] != n or live[1] != speaker:
             self._flush_live_answer()
             live = self._live_answer = [n, speaker, "", 0, 0]
+            self._spoken_fence = ""
             self._next_block_check = 0
         if live[2] and not live[2].endswith("\n") and not text[:1].isspace():
             # A chunk that arrived trimmed. A line break keeps a list item or
@@ -14593,7 +14628,10 @@ class SessionPanel(wx.Panel):
         cancel = threading.Event()
 
         def work() -> None:
-            speech.speak(spoken_text(text) or text.strip(), cancel)
+            clean = "code" in TOOL_DETAIL[SETTINGS.tool_detail][1]
+            said = spoken_text(text, code_blocks=not clean)
+            if said or not clean:
+                speech.speak(said or text.strip(), cancel)
 
         threading.Thread(target=work, daemon=True).start()
         self._speech = speech
@@ -14604,7 +14642,11 @@ class SessionPanel(wx.Panel):
         if not SETTINGS.speak_live or self._assistant_narrated_this_turn or not text.strip():
             return
         speaker = backend_label(self._session_backend)
-        if self._say(f"{speaker}. {spoken_text(text) or ' '.join(text.split())}"):
+        clean = "code" in TOOL_DETAIL[SETTINGS.tool_detail][1]
+        said = spoken_text(text, code_blocks=not clean)
+        if not said and clean:
+            return  # the whole answer was code, and code is not read out
+        if self._say(f"{speaker}. {said or ' '.join(text.split())}"):
             self._assistant_narrated_this_turn = True
 
     def _on_response_complete(self, text: str) -> None:
@@ -17702,6 +17744,16 @@ class PreferencesDialog(wx.Dialog):
         self._narration_box.SetSelection(0 if SETTINGS.narration == NARRATION_EVERYTHING else 1)
         root.Add(self._narration_box, 0, wx.EXPAND | wx.ALL, pad)
 
+        self._detail_box = wx.RadioBox(
+            reading,
+            label="Answer detail",
+            choices=[label.replace("&", "") for label, _hidden in TOOL_DETAIL.values()],
+            majorDimension=1,
+            style=wx.RA_SPECIFY_ROWS,
+        )
+        self._detail_box.SetSelection(list(TOOL_DETAIL).index(SETTINGS.tool_detail))
+        root.Add(self._detail_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+
         self._live_rows = wx.CheckBox(reading, label="Show live activity in the list")
         self._live_rows.SetValue(SETTINGS.live_rows)
         self._speak_live = wx.CheckBox(reading, label="Speak activity aloud")
@@ -17975,6 +18027,10 @@ class PreferencesDialog(wx.Dialog):
         return (
             NARRATION_EVERYTHING if self._narration_box.GetSelection() == 0 else NARRATION_KEEP_UP
         )
+
+    @property
+    def tool_detail(self) -> str:
+        return list(TOOL_DETAIL)[self._detail_box.GetSelection()]
 
     @property
     def live_rows(self) -> bool:
@@ -18373,16 +18429,18 @@ class MainFrame(wx.Frame):
         )
         options_menu.AppendSeparator()
         detail_menu = wx.Menu()
+        self._detail_items: dict[str, wx.MenuItem] = {}
         for value, (label, _) in TOOL_DETAIL.items():
             item = detail_menu.AppendRadioItem(wx.ID_ANY, label)
             item.Check(value == SETTINGS.tool_detail)
+            self._detail_items[value] = item
 
             def choose_detail(_event: wx.CommandEvent, chosen: str = value) -> None:
                 self._set_tool_detail(chosen)
 
             self.Bind(wx.EVT_MENU, _gui_work(label, choose_detail), item)
         options_menu.AppendSubMenu(
-            detail_menu, "Tool &Detail", "Choose how much of each tool step is listed"
+            detail_menu, "Answer &Detail", "Choose whether tool steps and code are shown"
         )
         options_menu.AppendSubMenu(
             self._build_narration_menu(),
@@ -19695,6 +19753,8 @@ class MainFrame(wx.Frame):
         was set would undo a screen reader user's trust in what they hear.
         """
         SETTINGS.narration = dialog.narration_selection()
+        changed_detail = dialog.tool_detail != SETTINGS.tool_detail
+        SETTINGS.tool_detail = dialog.tool_detail
         SETTINGS.live_rows = dialog.live_rows
         SETTINGS.speak_live = dialog.speak_live
         SETTINGS.show_thinking = dialog.show_thinking
@@ -19747,6 +19807,8 @@ class MainFrame(wx.Frame):
         if changed_text_view:
             for page in self._session_panels():
                 page.apply_view_mode()
+        if changed_detail:
+            self._apply_tool_detail()
         for page in self._session_panels():
             page.refresh_prompt_hint()
         # The catalog timer follows the new interval at once, so a change from
@@ -20283,9 +20345,9 @@ class MainFrame(wx.Frame):
         self._menu_item(
             menu,
             # Cmd+Shift+4 takes a screenshot on a Mac.
-            "Usage and &Spending…\t"
+            "Usage Limits and &Spending…\t"
             + ("Ctrl+Alt+4" if sys.platform == "darwin" else "Ctrl+Shift+4"),
-            "List every coding agent's usage limits and what API credits have cost",
+            "How much of each agent's limit is used, when it resets, and what API credits have cost",
             self._show_usage_and_spending,
         )
         self._menu_item(
@@ -22081,8 +22143,9 @@ class MainFrame(wx.Frame):
             self.Bind(wx.EVT_MENU, _gui_work(f"Narration: {label}", set_narration), item)
         return menu
 
-    def _set_tool_detail(self, mode: str) -> None:
-        SETTINGS.tool_detail = mode
+    def _apply_tool_detail(self) -> None:
+        """Show the chosen detail in the menu and every tab, keeping the row being read."""
+        self._detail_items[SETTINGS.tool_detail].Check(True)
         for page in self._session_panels():
             index = page._selected_row()
             selected = page._displayed[index] if index >= 0 else None
@@ -22092,8 +22155,12 @@ class MainFrame(wx.Frame):
                     if row is selected:
                         page._select_row(position)
                         break
+
+    def _set_tool_detail(self, mode: str) -> None:
+        SETTINGS.tool_detail = mode
+        self._apply_tool_detail()
         label = TOOL_DETAIL[mode][0].replace("&", "")
-        self._announce_setting(label if SETTINGS.save() else _SAVE_FAILED)
+        self._announce_setting(f"Answer detail: {label}" if SETTINGS.save() else _SAVE_FAILED)
 
     def _set_narration(self, mode: str) -> None:
         SETTINGS.narration = mode
@@ -23640,7 +23707,7 @@ Ctrl+T: new session, or new chat in Chat mode. Ctrl+W: close it. Ctrl+Q: quit.
 Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+], Ctrl+Shift+[: next and previous tab.
 Ctrl+1 to Ctrl+9: go to that tab.
 Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads its latest reply, Alt+R replies (R as well on Windows and macOS). Ctrl+C copies the reply, Alt+Enter opens Properties, Ctrl+Shift+L and Ctrl+Shift+B list its links and code blocks, Delete closes the tab, the Applications key has all of these. Alt+S filters, Alt+O sorts, F5 refreshes. Ctrl+0 again goes back.
-Ctrl+Shift+4 (Cmd+Option+4 on a Mac): Usage and Spending, every agent's limits and what API credits have cost.
+Ctrl+Shift+4 (Cmd+Option+4 on a Mac): Usage Limits and Spending, how much of each agent's limit is used and left, when it resets, and what API credits have cost.
 Ctrl+Shift+G: call Muse (muse.ai), or hang up.
 Ctrl+S: new muse.ai side chat in its own tab, in a muse.ai session.
 Ctrl+O or Ctrl+Shift+H: Recent Conversations, in Agent or Chat mode. It opens on the list: Enter opens one, and Tab goes to Search. In the Agent list, F2 renames, Delete hides, Ctrl+G sets groups, Ctrl+Shift+V filters, and the Applications key has every action.
@@ -23661,7 +23728,7 @@ Projects: open, create or show projects, continue the last conversation, or read
 BlindPilot remote, Project Launcher lets Claude on your phone start sessions in folders you choose.
 Utilities, Voice Input sets up dictation. Say stop listening or reopen Voice Input to stop.
 Utilities, Claude Code Tools or Codex Tools has what only that agent can do. It is there while a session of that agent is in front.
-Options, Tool Detail hides tool results or entire tool steps. Find still searches them.
+Options, Answer Detail (also in Preferences, Reading) hides tool results, all tool steps, or tool steps and code. Find still searches them, and Ctrl+Shift+B still lists the code.
 
 Prompt
 Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send.

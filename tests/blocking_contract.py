@@ -148,7 +148,8 @@ def _answer_dialogs_at_once() -> Callable[[], None]:
         import wx
     except Exception:  # pragma: no cover - depends on the machine
         return lambda: None
-    original_modal = wx.Dialog.ShowModal
+    # From the class dict: read as an attribute, it no longer binds once put back.
+    original_modal = wx.Dialog.__dict__["ShowModal"]
     original_box = wx.MessageBox
     wx.Dialog.ShowModal = lambda _self: wx.ID_CANCEL
     wx.MessageBox = lambda *_args, **_kwargs: wx.ID_CANCEL

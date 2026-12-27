@@ -78,7 +78,7 @@ INFO = {
 
 def test_a_warning_is_said_once_per_window(fresh):
     said = agent_backends.claude_limit_warning(INFO)
-    assert said.startswith("Claude Code Weekly limit: 92% used, resets ")
+    assert said.startswith("Claude Code Weekly limit: 92% used, 8% left, resets ")
     assert agent_backends.claude_limit_warning(INFO) == ""
     assert agent_backends.claude_limit_warning({**INFO, "resetsAt": 1792443600})
 
