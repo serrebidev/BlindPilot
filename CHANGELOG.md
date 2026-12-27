@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.83.0 - 2026-12-27
+
+BlindPilot’s interface can now be translated. A new localization module picks the language at startup from the system locale, BLINDPILOT_LANGUAGE overrides it, and anything untranslated falls back to English. The main menus and the starting status text go through it. No catalogues ship yet: this is the framework, contributed by dreinn in PR #159, so translations can now land language by language.
+
 ## v0.82.0 - 2026-12-26
 
 Answer Detail (Options menu and Preferences, Reading tab) gains "Replies without tools or code": code rows leave the list, and live, completed, system-speech and Express readings skip code entirely instead of naming each block. An unclosed fence at the end of one answer no longer swallows the next answer's reading. Code itself is untouched: search, Ctrl+Shift+B and copying still reach it.
