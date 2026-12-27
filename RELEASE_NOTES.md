@@ -1,3 +1,7 @@
+# BlindPilot 0.81.7
+
+**FreeBuff works in your home folder.** If a tab was in your home folder, FreeBuff never answered. After two minutes you heard "FreeBuff stopped short of a prompt and printed nothing for 120 seconds". FreeBuff was asking which project folder to use, on a screen BlindPilot did not recognise. BlindPilot now opens the tab's folder for you.
+
 # BlindPilot 0.81.6
 
 **FreeBuff answers no longer stop in the middle of a sentence.** Sometimes the end of an answer was missing, although FreeBuff had written it. BlindPilot now gets the whole answer. Old conversations that were cut are complete when you open them again from Recent Conversations, if FreeBuff's log still has the text.

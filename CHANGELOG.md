@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.7 - 2026-12-26
+
+FreeBuff never answered in a tab whose folder is the home folder, or one above it. There FreeBuff first asks for a project folder, on a screen whose Open button takes only a mouse click. BlindPilot did not know that screen, waited two minutes and gave up. It now clicks Open for the folder the tab already has, and if FreeBuff still will not open it, says so within ten seconds.
+
 ## v0.81.6 - 2026-12-26
 
 A FreeBuff answer could stop in the middle of a sentence. On Windows, FreeBuff cannot replace its chat file while another program has it open, and BlindPilot reopened that file on every change to FreeBuff's log. When the last save failed, the cut copy was taken as the final answer. The chat file is now opened only when it has changed, and a cut answer is completed from FreeBuff's log. Reopening an old conversation completes it the same way.

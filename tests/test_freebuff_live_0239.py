@@ -63,19 +63,24 @@ def test_a_message_the_composer_would_take_as_something_else_is_still_sent(promp
 # ----- a turn against a painted screen -----
 
 
-def _run(monkeypatch, tmp_path, prompt, after, log=(), messages=None):
-    """Run one turn. ``after`` is what the terminal paints once it is given it."""
+def _run(monkeypatch, tmp_path, prompt, after, log=(), messages=None, first=None, opens=True):
+    """Run one turn. ``after`` is what the terminal paints once it is given it.
+
+    ``first`` is a screen shown before the composer, which a click leaves if ``opens``.
+    """
     chat = tmp_path / "chat"
     chat.mkdir()
     (chat / "log.jsonl").write_text("")
     typed: list[str] = []
-    frames = ["\r\n".join(COMPOSER)]
+    frames = ["\r\n".join(first or COMPOSER)]
 
     class Terminal:
         pid = 0
 
         def write(self, text):
             typed.append(text)
+            if text.startswith("\x1b[<") and opens:
+                frames.append("\x1b[2J\x1b[H" + "\r\n".join(COMPOSER))
             if text != "\r":
                 return
             frames.append("\x1b[2J\x1b[H" + "\r\n".join([*after, *COMPOSER]))
@@ -350,3 +355,40 @@ def test_an_unreachable_list_keeps_the_last_one_and_is_not_asked_every_turn(monk
     assert ab._freebuff_live_models() == LIVE
     assert ab._freebuff_live_models() == LIVE
     assert len(asked) == 1
+
+
+# ----- the project folder screen -----
+
+FOLDERS = [
+    "      Navigate to your project folder and press Open.",
+    "│ 📁   Open source   │",
+    "│ Open │",
+    "                 ┌────────┐",
+    "  ~              │  Open  │",
+    "                 └────────┘",
+]
+
+
+def test_the_folder_screen_of_a_home_folder_is_opened_by_its_button(monkeypatch, tmp_path):
+    """No key presses Open, so every message sent from the home folder was lost."""
+    ends, _heard, typed = _run(
+        monkeypatch,
+        tmp_path,
+        "hello",
+        [],
+        log=[_ended("Hi."), "Main prompt finished"],
+        first=FOLDERS,
+    )
+    assert ends == [("complete", "Hi.")]
+    assert typed[0] == "\x1b[<0;22;5M\x1b[<0;22;5m"
+    assert len([text for text in typed if text.startswith("\x1b[<")]) == 1
+
+
+def test_a_folder_screen_that_will_not_open_is_said_at_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(ab, "_FREEBUFF_FOLDER_PATIENCE_SECONDS", 0.2)
+    ends, _heard, _typed = _run(monkeypatch, tmp_path, "hello", [], first=FOLDERS, opens=False)
+    assert ends == [("failed", ab._FREEBUFF_FOLDER_MESSAGE)]
+
+
+def test_an_open_button_anywhere_else_is_left_alone():
+    assert ab._freebuff_open_click(["│  Open  │", *COMPOSER]) == ""

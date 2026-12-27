@@ -225,6 +225,8 @@ class FreebuffWorker(_TurnWorker):
         accepted_recommended_model = False
         picker_expanded = False
         picker_expanded_at = 0.0
+        folder_asked_at: Optional[float] = None
+        folder_clicked_at = 0.0
         saw_busy = False
         session_reported = bool(self._session_id)
         next_session_check = ab.time.monotonic()
@@ -316,6 +318,7 @@ class FreebuffWorker(_TurnWorker):
                 accepted_recommended_model = False
                 picker_expanded = False
                 picker_expanded_at = 0.0
+                folder_asked_at = None
                 boot_hold_started = None
                 ready_since = None
                 continue
@@ -347,6 +350,20 @@ class FreebuffWorker(_TurnWorker):
                     ready_since = None
                     screen_changed_at = ab.time.monotonic()
                     screen_dirty = True
+
+            open_click = "" if sent else ab._freebuff_open_click(screen.display)
+            if open_click:
+                now = ab.time.monotonic()
+                if folder_asked_at is None:
+                    folder_asked_at = now
+                if now - folder_asked_at >= ab._FREEBUFF_FOLDER_PATIENCE_SECONDS:
+                    self._fail(ab._FREEBUFF_FOLDER_MESSAGE)
+                    return
+                # Again each second: a click while it is still painting is lost.
+                if now - folder_clicked_at >= 1.0:
+                    self._write(open_click)
+                    folder_clicked_at = now
+                continue
 
             # FreeBuff opens on a model chooser rather than the composer.
             # Accept its highlighted model, or navigate to the chosen one, so

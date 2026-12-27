@@ -5024,6 +5024,30 @@ _freebuff_model_told = ("", "")
 # message that is never sent.
 _FREEBUFF_PICKER_RE = re.compile(r"(?i)RECOMMENDED|Start coding for free|See all \d+ models?")
 
+# In the home folder, or one above it, FreeBuff asks for a project folder before
+# anything else. The folder it was started in is already the one on offer, and
+# its Open button takes a mouse click only: no key presses it (0.2.39).
+_FREEBUFF_FOLDER_SCREEN = "Navigate to your project folder"
+_FREEBUFF_OPEN_BUTTON_RE = re.compile(r"│ +(Open) +│")
+_FREEBUFF_FOLDER_PATIENCE_SECONDS = 10.0
+_FREEBUFF_FOLDER_MESSAGE = (
+    "FreeBuff asked for a project folder and would not open this one. "
+    "Press Choose Folder, pick a project folder, and send the message again."
+)
+
+
+def _freebuff_open_click(display: list[str]) -> str:
+    """The mouse click that presses Open on the folder screen, or "" elsewhere."""
+    if not any(_FREEBUFF_FOLDER_SCREEN in line for line in display):
+        return ""
+    for row in range(len(display), 0, -1):
+        button = _FREEBUFF_OPEN_BUTTON_RE.search(display[row - 1])
+        if button:
+            place = f"\x1b[<0;{button.start(1) + 2};{row}"
+            return f"{place}M{place}m"
+    return ""
+
+
 # Either phrase means the full model list is already on screen. 0.0.168 opens
 # on the expanded list and says "Show fewer"; earlier releases opened on a
 # recommended card with a "See all N models" entry. Navigating straight to a
