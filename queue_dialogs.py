@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from localization import tr
 from typing import Callable
 
 PAD = 8
@@ -14,25 +16,27 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
     class QueueDialog(wx.Dialog):
         def __init__(self):
             super().__init__(
-                parent, title="Queued Messages", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                parent,
+                title=tr("Queued Messages"),
+                style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             self.SetSize(self.FromDIP(wx.Size(640, 380)))
             self._panel = panel
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
             outer.Add(
-                wx.StaticText(self, label="&Messages waiting for this session:"), 0, wx.ALL, pad
+                wx.StaticText(self, label=tr("&Messages waiting for this session:")), 0, wx.ALL, pad
             )
             self.list = wx.ListBox(self, style=wx.LB_EXTENDED)
-            self.list.SetName("Queued messages")
+            self.list.SetName(tr("Queued messages"))
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             self.status = wx.StaticText(self, label="")
             outer.Add(self.status, 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.remove = wx.Button(self, label="&Remove selected")
-            self.clear = wx.Button(self, label="&Clear all")
-            self.pause = wx.Button(self, label="&Pause queue")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.remove = wx.Button(self, label=tr("&Remove selected"))
+            self.clear = wx.Button(self, label=tr("&Clear all"))
+            self.pause = wx.Button(self, label=tr("&Pause queue"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             for button in (self.remove, self.clear, self.pause):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -56,7 +60,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             for text, _files, _backend in pending:
                 self.list.Append(text if text and text.strip() else "Attached files")
             paused = bool(getattr(self._panel, "_queue_paused", False))
-            self.pause.SetLabel("&Resume queue" if paused else "&Pause queue")
+            self.pause.SetLabel(tr("&Resume queue") if paused else tr("&Pause queue"))
             self.remove.Enable(bool(pending))
             self.clear.Enable(bool(pending))
             self.status.SetLabel(
@@ -66,7 +70,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
         def _remove(self, _event) -> None:
             selections = self.list.GetSelections()
             if not selections:
-                speak("Select a queued message to remove.")
+                speak(tr("Select a queued message to remove."))
                 return
             # The queue moves on while this window is open, so the rows chosen are
             # found by the message itself, not by where they stood.
@@ -83,16 +87,16 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             self._panel._pending_messages = []
             self._panel._steering_context = ""
             self._panel._queue_paused = False
-            speak("Queued messages cleared.")
+            speak(tr("Queued messages cleared."))
             self._refresh()
 
         def _pause(self, _event) -> None:
             paused = bool(getattr(self._panel, "_queue_paused", False))
             self._panel._queue_paused = not paused
             if not paused:
-                speak("Queue paused.")
+                speak(tr("Queue paused."))
             else:
-                speak("Queue resumed.")
+                speak(tr("Queue resumed."))
                 self._panel._send_queued_message()
             self._refresh()
 

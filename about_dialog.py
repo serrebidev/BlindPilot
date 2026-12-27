@@ -7,6 +7,8 @@ reaches and Enter, Space or a click opens in the default browser.
 """
 
 import wx
+
+from localization import tr
 import wx.adv
 
 
@@ -50,7 +52,7 @@ class AboutDialog(wx.Dialog):
         # Buttons are children of the panel; dialog-owned buttons in a panel
         # sizer leave wxMSW without a command route to close the dialog.
         buttons = wx.StdDialogButtonSizer()
-        self.ok_btn = wx.Button(panel, id=wx.ID_OK, label="OK")
+        self.ok_btn = wx.Button(panel, id=wx.ID_OK, label=tr("OK"))
         buttons.AddButton(self.ok_btn)
         buttons.Realize()
         layout.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, 12)

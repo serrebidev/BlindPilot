@@ -8,6 +8,8 @@ cancellation object the turn uses is what in-window Stop sets.
 
 from __future__ import annotations
 
+
+from localization import tr
 import sys
 import threading
 from typing import Callable, Any
@@ -84,7 +86,7 @@ class ComputerDrive:
 
     def _emergency_stop(self, event=None) -> None:
         self.stop()
-        self.speak("Computer Use stopped.")
+        self.speak(tr("Computer Use stopped."))
 
     def stop(self) -> None:
         import wx
@@ -122,10 +124,12 @@ class ComputerDrive:
                     with wx.MessageDialog(
                         self.parent,
                         label,
-                        "Computer Use",
+                        tr("Computer Use"),
                         wx.YES_NO | wx.NO_DEFAULT | wx.CANCEL | wx.ICON_QUESTION,
                     ) as dialog:
-                        dialog.SetYesNoCancelLabels("&Continue", "S&kip", "&Stop computer use")
+                        dialog.SetYesNoCancelLabels(
+                            tr("&Continue"), tr("S&kip"), tr("&Stop computer use")
+                        )
                         choice = dialog.ShowModal()
                     if choice == wx.ID_YES:
                         answer.set()
@@ -156,10 +160,10 @@ def toggle_claude(panel, speak: Callable[[str], None]) -> None:
     if current is not None and not current.stopped.is_set():
         current.stop()
         panel._computer_drive = None
-        speak("Computer Use stopped for this conversation.")
+        speak(tr("Computer Use stopped for this conversation."))
         return
     if panel._run_in_progress():
-        speak("Wait for the turn to finish before starting Computer Use.")
+        speak(tr("Wait for the turn to finish before starting Computer Use."))
         return
     panel._computer_drive = show_computer_use_dialog(panel, speak, claude=True)
 
@@ -172,51 +176,53 @@ def show_computer_use_dialog(
 
     class StartDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Computer Use", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Computer Use"), style=wx.DEFAULT_DIALOG_STYLE)
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(8)
             outer.Add(
                 wx.StaticText(
                     self,
-                    label="The model will operate another app through its accessibility "
-                    "tree. BlindPilot itself cannot be operated.",
+                    label=tr(
+                        "The model will operate another app through its accessibility "
+                        "tree. BlindPilot itself cannot be operated."
+                    ),
                 ),
                 0,
                 wx.ALL,
                 pad,
             )
             outer.Add(
-                wx.StaticText(self, label="&App to open (leave blank for an existing window):"),
+                wx.StaticText(self, label=tr("&App to open (leave blank for an existing window):")),
                 0,
                 wx.LEFT | wx.RIGHT,
                 pad,
             )
             self.app = wx.TextCtrl(self)
-            self.app.SetName("App to open")
+            self.app.SetName(tr("App to open"))
             row = wx.BoxSizer(wx.HORIZONTAL)
             row.Add(self.app, 1, wx.RIGHT, pad)
-            browse = wx.Button(self, label="&Browse…")
+            browse = wx.Button(self, label=tr("&Browse…"))
             row.Add(browse, 0, 0, 0)
             outer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             browse.Bind(wx.EVT_BUTTON, self._browse)
             outer.Add(
-                wx.StaticText(self, label="&Window title or app name to find:"),
+                wx.StaticText(self, label=tr("&Window title or app name to find:")),
                 0,
                 wx.LEFT | wx.TOP,
                 pad,
             )
             self.target = wx.TextCtrl(self)
-            self.target.SetName("Window title or app name to find")
+            self.target.SetName(tr("Window title or app name to find"))
             outer.Add(self.target, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
-            self.ask = wx.CheckBox(self, label="Ask before &each action")
+            self.ask = wx.CheckBox(self, label=tr("Ask before &each action"))
             self.ask.SetValue(True)
             if claude or sys.platform not in ("win32", "darwin"):
                 self.ask.Disable()
             self.rehearse = wx.CheckBox(
-                self, label="&Rehearsal. Read controls but only describe changes"
+                self, label=tr("&Rehearsal. Read controls but only describe changes")
             )
             outer.Add(self.rehearse, 0, wx.ALL, pad)
-            self.ask.SetName("Ask before each action")
+            self.ask.SetName(tr("Ask before each action"))
             outer.Add(self.ask, 0, wx.ALL, pad)
             outer.Add(
                 wx.StaticText(
@@ -229,8 +235,8 @@ def show_computer_use_dialog(
                 pad,
             )
             row2 = wx.BoxSizer(wx.HORIZONTAL)
-            start = wx.Button(self, label="&Start computer use")
-            cancel = wx.Button(self, wx.ID_CANCEL, "&Cancel")
+            start = wx.Button(self, label=tr("&Start computer use"))
+            cancel = wx.Button(self, wx.ID_CANCEL, tr("&Cancel"))
             row2.Add(start, 0, wx.RIGHT, pad)
             row2.Add(cancel, 0, wx.RIGHT, pad)
             outer.Add(row2, 0, wx.ALL, pad)
@@ -248,7 +254,7 @@ def show_computer_use_dialog(
             }.get(sys.platform, ("/usr/bin", "All files (*)|*"))
             dialog = wx.FileDialog(
                 self,
-                "Choose the app to open",
+                tr("Choose the app to open"),
                 defaultDir=folder,
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard=wildcard,
@@ -262,7 +268,7 @@ def show_computer_use_dialog(
         def _start(self, _event) -> None:
             if not self.target.GetValue().strip() and sys.platform == "darwin":
                 self.target.SetFocus()
-                speak("Enter the app name.")
+                speak(tr("Enter the app name."))
                 return
             self.EndModal(wx.ID_OK)
 
@@ -273,7 +279,9 @@ def show_computer_use_dialog(
             import computer_use_mac
 
             if not computer_use_mac.request_trust():
-                speak("Allow BlindPilot in System Settings, Privacy and Security, Accessibility.")
+                speak(
+                    tr("Allow BlindPilot in System Settings, Privacy and Security, Accessibility.")
+                )
                 return None
         try:
             drive = ComputerDrive(
@@ -285,7 +293,7 @@ def show_computer_use_dialog(
                 dialog.rehearse.GetValue(),
             )
         except Exception as exc:
-            speak(f"Computer Use could not start: {exc}")
+            speak(tr("Computer Use could not start: {exc}", exc=exc))
             return None
     stop = (
         f"Press {STOP_KEY_LABEL} to stop." if drive.hotkey else "Choose Computer Use again to stop."
@@ -293,5 +301,5 @@ def show_computer_use_dialog(
     if not drive.hotkey and sys.platform.startswith("linux"):
         stop += f" {STOP_KEY_LABEL} also stops it once the desktop confirms the shortcut."
     target = drive.title or drive.app or "the window you switch to after sending your message"
-    speak(f"Computer Use is on for {target}. {stop}")
+    speak(tr("Computer Use is on for {target}. {stop}", target=target, stop=stop))
     return drive

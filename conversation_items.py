@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 import wx
+
+from localization import tr
 from markdown_it import MarkdownIt
 
 
@@ -209,14 +211,14 @@ class ConversationItemsDialog(wx.Dialog):
         self._announce = announce
         self._open_file = open_file
         layout = wx.BoxSizer(wx.VERTICAL)
-        layout.Add(wx.StaticText(self, label="&Filter:"), 0, wx.LEFT | wx.TOP, self.FromDIP(12))
+        layout.Add(wx.StaticText(self, label=tr("&Filter:")), 0, wx.LEFT | wx.TOP, self.FromDIP(12))
         self.filter = wx.TextCtrl(self)
         layout.Add(self.filter, 0, wx.EXPAND | wx.ALL, self.FromDIP(12))
-        layout.Add(wx.StaticText(self, label="&Items:"), 0, wx.LEFT, self.FromDIP(12))
+        layout.Add(wx.StaticText(self, label=tr("&Items:")), 0, wx.LEFT, self.FromDIP(12))
         self.list = wx.ListBox(self)
         self.list.SetMinSize(self.FromDIP(wx.Size(650, 220)))
         layout.Add(self.list, 1, wx.EXPAND | wx.ALL, self.FromDIP(12))
-        layout.Add(wx.StaticText(self, label="&Text:"), 0, wx.LEFT, self.FromDIP(12))
+        layout.Add(wx.StaticText(self, label=tr("&Text:")), 0, wx.LEFT, self.FromDIP(12))
         self.text = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP)
         self.text.SetMinSize(self.FromDIP(wx.Size(650, 140)))
         layout.Add(self.text, 1, wx.EXPAND | wx.ALL, self.FromDIP(12))
@@ -225,24 +227,24 @@ class ConversationItemsDialog(wx.Dialog):
         self.read_button.SetDefault()
         self.read_button.Bind(wx.EVT_BUTTON, self._on_read)
         buttons.Add(self.read_button, 0, wx.RIGHT, self.FromDIP(8))
-        self.copy_button = wx.Button(self, label="&Copy")
+        self.copy_button = wx.Button(self, label=tr("&Copy"))
         self.copy_button.Bind(wx.EVT_BUTTON, self._on_copy)
         buttons.Add(self.copy_button, 0, wx.RIGHT, self.FromDIP(8))
         self.open_button = None
         self.markdown_button = None
         self.folder_button = None
         if links:
-            self.open_button = wx.Button(self, label="&Open")
+            self.open_button = wx.Button(self, label=tr("&Open"))
             self.open_button.Bind(wx.EVT_BUTTON, self._on_open)
             buttons.Add(self.open_button, 0, wx.RIGHT, self.FromDIP(8))
             if open_file is not None:
-                self.folder_button = wx.Button(self, label="Open Containing &Folder")
+                self.folder_button = wx.Button(self, label=tr("Open Containing &Folder"))
                 self.folder_button.Bind(wx.EVT_BUTTON, self._on_open_folder)
                 buttons.Add(self.folder_button, 0, wx.RIGHT, self.FromDIP(8))
-            self.markdown_button = wx.Button(self, label="Copy as &Markdown")
+            self.markdown_button = wx.Button(self, label=tr("Copy as &Markdown"))
             self.markdown_button.Bind(wx.EVT_BUTTON, self._on_copy_markdown)
             buttons.Add(self.markdown_button, 0, wx.RIGHT, self.FromDIP(8))
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, label="Close"))
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, label=tr("Close")))
         layout.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, self.FromDIP(12))
         self.SetSizerAndFit(layout)
         self.SetMinSize(self.GetSize())
@@ -300,7 +302,9 @@ class ConversationItemsDialog(wx.Dialog):
         item = self._selected()
         if item:
             self._announce(
-                "Copied item" if self._copy(item.payload) else "Error: Could not access clipboard"
+                tr("Copied item")
+                if self._copy(item.payload)
+                else tr("Error: Could not access clipboard")
             )
 
     def _on_open(self, _event=None) -> None:
@@ -309,12 +313,12 @@ class ConversationItemsDialog(wx.Dialog):
             return
         if item.path and self._open_file is not None:
             if not can_open_file(item.path):
-                self._announce("This file is missing or runs code, so it is not opened")
+                self._announce(tr("This file is missing or runs code, so it is not opened"))
             elif not self._open_file(item.path):
-                self._announce(f"Error: Could not open {item.path}")
+                self._announce(tr("Error: Could not open {path}", path=item.path))
             return
         if can_open_link(item.payload) and not wx.LaunchDefaultBrowser(item.payload):
-            self._announce("Error: Could not open link")
+            self._announce(tr("Error: Could not open link"))
 
     def _on_open_folder(self, _event=None) -> None:
         item = self._selected()
@@ -322,15 +326,15 @@ class ConversationItemsDialog(wx.Dialog):
             return
         folder = Path(item.path).parent
         if not folder.is_dir() or not self._open_file(str(folder)):
-            self._announce(f"Error: Could not open {folder}")
+            self._announce(tr("Error: Could not open {folder}", folder=folder))
 
     def _on_copy_markdown(self, _event=None) -> None:
         item = self._selected()
         if item:
             self._announce(
-                "Copied Markdown link"
+                tr("Copied Markdown link")
                 if self._copy(markdown_link(item))
-                else "Error: Could not access clipboard"
+                else tr("Error: Could not access clipboard")
             )
 
     def _on_key(self, event: wx.KeyEvent) -> None:

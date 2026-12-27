@@ -9,6 +9,8 @@ from typing import Callable
 
 import wx
 
+from localization import tr
+
 from accessible_ai.models import (
     API_MODE_AUTO,
     API_MODE_CHAT,
@@ -206,7 +208,7 @@ class AccountEditorDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="Account Settings",
+            title=tr("Account Settings"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(EDITOR_SIZE))
@@ -225,15 +227,15 @@ class AccountEditorDialog(wx.Dialog):
 
         self.name = self._add_text(main_grid, panel, "Account name:", "Account name")
 
-        main_grid.Add(wx.StaticText(panel, label="Provider:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        main_grid.Add(wx.StaticText(panel, label=tr("Provider:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.provider = wx.Choice(panel, choices=[PROVIDER_LABELS[p] for p in PROVIDER_ORDER])
-        self.provider.SetName("Provider")
+        self.provider.SetName(tr("Provider"))
         main_grid.Add(self.provider, 1, wx.EXPAND)
 
-        self.api_key_label = wx.StaticText(panel, label="API key:")
+        self.api_key_label = wx.StaticText(panel, label=tr("API key:"))
         main_grid.Add(self.api_key_label, 0, wx.ALIGN_CENTER_VERTICAL)
         self.api_key = wx.TextCtrl(panel, style=wx.TE_PASSWORD)
-        self.api_key.SetName("API key")
+        self.api_key.SetName(tr("API key"))
         main_grid.Add(self.api_key, 1, wx.EXPAND)
         self.default_model = self._add_text(
             main_grid, panel, "Default model, optional:", "Default model"
@@ -245,24 +247,24 @@ class AccountEditorDialog(wx.Dialog):
             "Request timeout in seconds",
         )
 
-        main_grid.Add(wx.StaticText(panel, label="Streaming:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.streaming = wx.CheckBox(panel, label="Stream responses")
-        self.streaming.SetName("Stream responses")
+        main_grid.Add(wx.StaticText(panel, label=tr("Streaming:")), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.streaming = wx.CheckBox(panel, label=tr("Stream responses"))
+        self.streaming.SetName(tr("Stream responses"))
         main_grid.Add(self.streaming, 0, wx.ALIGN_LEFT)
 
         outer.Add(main_grid, 0, wx.EXPAND | wx.ALL, pad_dialog)
 
         self.provider_note = wx.StaticText(panel, label="")
-        self.provider_note.SetName("Provider connection information")
+        self.provider_note.SetName(tr("Provider connection information"))
         self.provider_note.Wrap(self.FromDIP(NOTE_WRAP))
         outer.Add(self.provider_note, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
 
         # Shown instead of the API key for a ChatGPT plan account.
         self.chatgpt_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.chatgpt_button = wx.Button(panel, label="&Continue with ChatGPT")
-        self.chatgpt_sign_out = wx.Button(panel, label="Sign &out of ChatGPT")
+        self.chatgpt_button = wx.Button(panel, label=tr("&Continue with ChatGPT"))
+        self.chatgpt_sign_out = wx.Button(panel, label=tr("Sign &out of ChatGPT"))
         self.chatgpt_status = wx.StaticText(panel, label="")
-        self.chatgpt_status.SetName("ChatGPT sign-in status")
+        self.chatgpt_status.SetName(tr("ChatGPT sign-in status"))
         self.chatgpt_row.Add(self.chatgpt_button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         self.chatgpt_row.Add(self.chatgpt_sign_out, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         self.chatgpt_row.Add(self.chatgpt_status, 1, wx.ALIGN_CENTER_VERTICAL)
@@ -289,20 +291,22 @@ class AccountEditorDialog(wx.Dialog):
         )
 
         compat_grid.Add(
-            wx.StaticText(compat_parent, label="API mode:"), 0, wx.ALIGN_CENTER_VERTICAL
+            wx.StaticText(compat_parent, label=tr("API mode:")), 0, wx.ALIGN_CENTER_VERTICAL
         )
         self.api_mode = wx.Choice(
             compat_parent, choices=[API_MODE_LABELS[m] for m in API_MODE_ORDER]
         )
-        self.api_mode.SetName("API mode")
+        self.api_mode.SetName(tr("API mode"))
         compat_grid.Add(self.api_mode, 1, wx.EXPAND)
         self.compat_box.Add(compat_grid, 0, wx.EXPAND | wx.ALL, pad)
 
         compat_note = wx.StaticText(
             compat_parent,
             label=(
-                "Only a custom OpenAI-compatible server needs a URL. Standard endpoint paths are "
-                "configured automatically as /models, /chat/completions, /responses, and /messages."
+                tr(
+                    "Only a custom OpenAI-compatible server needs a URL. Standard endpoint paths are "
+                    "configured automatically as /models, /chat/completions, /responses, and /messages."
+                )
             ),
         )
         compat_note.Wrap(self.FromDIP(COMPAT_NOTE_WRAP))
@@ -315,7 +319,7 @@ class AccountEditorDialog(wx.Dialog):
         advanced_grid.AddGrowableCol(1, 1)
 
         advanced_grid.Add(
-            wx.StaticText(advanced_parent, label="Custom HTTP headers, JSON object:"),
+            wx.StaticText(advanced_parent, label=tr("Custom HTTP headers, JSON object:")),
             0,
             wx.ALIGN_TOP,
         )
@@ -324,11 +328,11 @@ class AccountEditorDialog(wx.Dialog):
             style=wx.TE_MULTILINE,
             size=wx.Size(-1, panel.FromDIP(JSON_FIELD_HEIGHT)),
         )
-        self.custom_headers.SetName("Custom HTTP headers JSON")
+        self.custom_headers.SetName(tr("Custom HTTP headers JSON"))
         advanced_grid.Add(self.custom_headers, 1, wx.EXPAND)
 
         advanced_grid.Add(
-            wx.StaticText(advanced_parent, label="Custom request body fields, JSON object:"),
+            wx.StaticText(advanced_parent, label=tr("Custom request body fields, JSON object:")),
             0,
             wx.ALIGN_TOP,
         )
@@ -337,7 +341,7 @@ class AccountEditorDialog(wx.Dialog):
             style=wx.TE_MULTILINE,
             size=wx.Size(-1, panel.FromDIP(JSON_FIELD_HEIGHT)),
         )
-        self.custom_body.SetName("Custom request body fields JSON")
+        self.custom_body.SetName(tr("Custom request body fields JSON"))
         advanced_grid.Add(self.custom_body, 1, wx.EXPAND)
 
         advanced_box.Add(advanced_grid, 1, wx.EXPAND | wx.ALL, pad)
@@ -346,8 +350,10 @@ class AccountEditorDialog(wx.Dialog):
         note = wx.StaticText(
             panel,
             label=(
-                f"API keys are stored in {CREDENTIAL_STORE_NAME}. OpenRouter response caching is "
-                "always disabled and cached OpenRouter responses are rejected."
+                tr(
+                    "API keys are stored in {CREDENTIAL_STORE_NAME}. OpenRouter response caching is always disabled and cached OpenRouter responses are rejected.",
+                    CREDENTIAL_STORE_NAME=CREDENTIAL_STORE_NAME,
+                )
             ),
         )
         note.Wrap(self.FromDIP(NOTE_WRAP))
@@ -412,7 +418,7 @@ class AccountEditorDialog(wx.Dialog):
         elif self.account.id is not None:
             # An empty field on OK leaves the stored key as it is (see on_ok),
             # so the label has to say so; the field itself gives nothing away.
-            self.api_key_label.SetLabel("API key, blank keeps the stored key:")
+            self.api_key_label.SetLabel(tr("API key, blank keeps the stored key:"))
             try:
                 self.api_key.SetValue(self.credentials.get_api_key(int(self.account.id)))
             except CredentialStoreError:
@@ -472,7 +478,9 @@ class AccountEditorDialog(wx.Dialog):
         else:
             status = "Not signed in."
         self.chatgpt_status.SetLabel(status)
-        self.chatgpt_button.SetLabel("&Cancel sign-in" if running else "&Continue with ChatGPT")
+        self.chatgpt_button.SetLabel(
+            tr("&Cancel sign-in") if running else tr("&Continue with ChatGPT")
+        )
         self.chatgpt_sign_out.Enable(bool(session) and not running)
 
     def on_chatgpt_sign_in(self, event: wx.CommandEvent) -> None:
@@ -523,10 +531,11 @@ class AccountEditorDialog(wx.Dialog):
                 # Once, on this account's first sign-in, as OpenAI's guidelines ask.
                 dialog = wx.MessageDialog(
                     self,
-                    "Chats on this account now use your ChatGPT plan and count toward its usage "
-                    f"limits. You can review and manage that usage at {chatgpt.USAGE_URL}. "
-                    "Choose OK in Account Settings to keep this sign-in.",
-                    "You're using your ChatGPT plan",
+                    tr(
+                        "Chats on this account now use your ChatGPT plan and count toward its usage limits. You can review and manage that usage at {USAGE_URL}. Choose OK in Account Settings to keep this sign-in.",
+                        USAGE_URL=chatgpt.USAGE_URL,
+                    ),
+                    tr("You're using your ChatGPT plan"),
                     wx.OK | wx.ICON_INFORMATION,
                 )
                 dialog.SetOKLabel("&Got it")
@@ -534,7 +543,7 @@ class AccountEditorDialog(wx.Dialog):
                 dialog.Destroy()
         elif error is not None and getattr(error, "code", "") != "cancelled":
             logger.warning("ChatGPT sign-in failed: %s", error)
-            wx.MessageBox(str(error), "ChatGPT sign-in", wx.OK | wx.ICON_ERROR, self)
+            wx.MessageBox(str(error), tr("ChatGPT sign-in"), wx.OK | wx.ICON_ERROR, self)
 
     def on_chatgpt_sign_out(self, event: wx.CommandEvent) -> None:
         pending, self.chatgpt_pending = self.chatgpt_pending, None
@@ -596,7 +605,7 @@ class AccountEditorDialog(wx.Dialog):
         name = self.name.GetValue().strip()
         if not name:
             wx.MessageBox(
-                "Account name is required.", "Account Settings", wx.OK | wx.ICON_ERROR, self
+                tr("Account name is required."), tr("Account Settings"), wx.OK | wx.ICON_ERROR, self
             )
             self.name.SetFocus()
             return
@@ -609,8 +618,10 @@ class AccountEditorDialog(wx.Dialog):
             api_key = ""
             if not self._chatgpt_signed_in():
                 wx.MessageBox(
-                    "Choose Continue with ChatGPT and finish signing in before saving this account.",
-                    "Account Settings",
+                    tr(
+                        "Choose Continue with ChatGPT and finish signing in before saving this account."
+                    ),
+                    tr("Account Settings"),
                     wx.OK | wx.ICON_ERROR,
                     self,
                 )
@@ -619,7 +630,7 @@ class AccountEditorDialog(wx.Dialog):
         elif is_builtin_provider(provider) and not api_key and provider != PROVIDER_OLLAMA:
             wx.MessageBox(
                 f"An API key is required for {PROVIDER_LABELS[provider]}.",
-                "Account Settings",
+                tr("Account Settings"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -632,8 +643,8 @@ class AccountEditorDialog(wx.Dialog):
                 raise ValueError
         except ValueError:
             wx.MessageBox(
-                "Timeout must be a number greater than zero.",
-                "Account Settings",
+                tr("Timeout must be a number greater than zero."),
+                tr("Account Settings"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -648,7 +659,10 @@ class AccountEditorDialog(wx.Dialog):
             headers = {str(k): str(v) for k, v in headers.items()}
         except (json.JSONDecodeError, ValueError) as exc:
             wx.MessageBox(
-                f"Invalid custom JSON: {exc}", "Account Settings", wx.OK | wx.ICON_ERROR, self
+                tr("Invalid custom JSON: {exc}", exc=exc),
+                tr("Account Settings"),
+                wx.OK | wx.ICON_ERROR,
+                self,
             )
             return
 
@@ -667,8 +681,8 @@ class AccountEditorDialog(wx.Dialog):
             base_url = self.base_url.GetValue().strip()
             if not base_url:
                 wx.MessageBox(
-                    "A server base URL is required for a custom OpenAI-compatible account.",
-                    "Account Settings",
+                    tr("A server base URL is required for a custom OpenAI-compatible account."),
+                    tr("Account Settings"),
                     wx.OK | wx.ICON_ERROR,
                     self,
                 )
@@ -699,8 +713,8 @@ class AccountEditorDialog(wx.Dialog):
         except sqlite3.IntegrityError:
             logger.warning("Could not save account because its name is already in use: %s", name)
             wx.MessageBox(
-                "An account with that name already exists.",
-                "Account Settings",
+                tr("An account with that name already exists."),
+                tr("Account Settings"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -717,8 +731,12 @@ class AccountEditorDialog(wx.Dialog):
                         "Could not roll back new account metadata after credential storage failed"
                     )
             wx.MessageBox(
-                f"Could not store the API key in {CREDENTIAL_STORE_NAME}: {exc}",
-                "Account Settings",
+                tr(
+                    "Could not store the API key in {CREDENTIAL_STORE_NAME}: {exc}",
+                    CREDENTIAL_STORE_NAME=CREDENTIAL_STORE_NAME,
+                    exc=exc,
+                ),
+                tr("Account Settings"),
                 wx.OK | wx.ICON_ERROR,
                 self,
             )
@@ -740,7 +758,7 @@ class AccountsDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="Accounts",
+            title=tr("Accounts"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(LIST_DIALOG_SIZE))
@@ -761,19 +779,19 @@ class AccountsDialog(wx.Dialog):
         pad_dialog = panel.FromDIP(PAD_DIALOG)
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(
-            wx.StaticText(panel, label="Accounts:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
+            wx.StaticText(panel, label=tr("Accounts:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
         )
         self.listbox = wx.ListBox(panel)
-        self.listbox.SetName("Accounts")
+        self.listbox.SetName(tr("Accounts"))
         outer.Add(self.listbox, 1, wx.EXPAND | wx.ALL, pad_dialog)
 
         # Under the list rather than inside the editor, because it is a choice
         # about which of the accounts is the one, not a setting belonging to
         # any of them: arrow to an account, tick the box, and the tick moves
         # off whichever account had it.
-        self.default_check = wx.CheckBox(panel, label="Use as de&fault account")
-        self.default_check.SetName("Use as default account")
-        self.default_check.SetToolTip("Chat mode starts on this account")
+        self.default_check = wx.CheckBox(panel, label=tr("Use as de&fault account"))
+        self.default_check.SetName(tr("Use as default account"))
+        self.default_check.SetToolTip(tr("Chat mode starts on this account"))
         outer.Add(self.default_check, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
 
         # Which Account the Codex backend runs on, under the list for the same
@@ -782,12 +800,14 @@ class AccountsDialog(wx.Dialog):
         # Built here, between the checkbox and the buttons, so it takes its
         # place in the dialog's own Tab order rather than one of its own.
         codex_row = wx.BoxSizer(wx.HORIZONTAL)
-        codex_label = wx.StaticText(panel, label="Codex &backend account:")
+        codex_label = wx.StaticText(panel, label=tr("Codex &backend account:"))
         self.codex_account = wx.Choice(panel)
-        self.codex_account.SetName("Codex backend account")
+        self.codex_account.SetName(tr("Codex backend account"))
         self.codex_account.SetToolTip(
-            "The Account the Codex backend runs on. A ChatGPT plan Account is preferred; "
-            "Codex's own login is the fallback."
+            tr(
+                "The Account the Codex backend runs on. A ChatGPT plan Account is preferred; "
+                "Codex's own login is the fallback."
+            )
         )
         codex_row.Add(codex_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         codex_row.Add(self.codex_account, 1, wx.EXPAND)
@@ -799,8 +819,10 @@ class AccountsDialog(wx.Dialog):
         self.codex_note = wx.StaticText(
             panel,
             label=(
-                "A ChatGPT plan Account is used when one is connected. "
-                "Codex's own login is the fallback for anyone who does not use one."
+                tr(
+                    "A ChatGPT plan Account is used when one is connected. "
+                    "Codex's own login is the fallback for anyone who does not use one."
+                )
             ),
         )
         self.codex_note.Wrap(self.FromDIP(NOTE_WRAP))
@@ -809,11 +831,11 @@ class AccountsDialog(wx.Dialog):
         # One row. The actions sit on the left; Close goes through the
         # standard button sizer so it lands where the platform puts it.
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.add_button = wx.Button(panel, label="&Add")
-        self.edit_button = wx.Button(panel, label="&Edit")
-        self.delete_button = wx.Button(panel, label="&Delete")
-        self.test_button = wx.Button(panel, label="&Test account")
-        self.refresh_button = wx.Button(panel, label="Refresh &models")
+        self.add_button = wx.Button(panel, label=tr("&Add"))
+        self.edit_button = wx.Button(panel, label=tr("&Edit"))
+        self.delete_button = wx.Button(panel, label=tr("&Delete"))
+        self.test_button = wx.Button(panel, label=tr("&Test account"))
+        self.refresh_button = wx.Button(panel, label=tr("Refresh &models"))
         for button in [
             self.add_button,
             self.edit_button,
@@ -823,7 +845,7 @@ class AccountsDialog(wx.Dialog):
         ]:
             row.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         row.AddStretchSpacer()
-        self.close_button = wx.Button(panel, wx.ID_CLOSE, "Close")
+        self.close_button = wx.Button(panel, wx.ID_CLOSE, tr("Close"))
         buttons = wx.StdDialogButtonSizer()
         buttons.AddButton(self.close_button)
         buttons.Realize()
@@ -1031,8 +1053,8 @@ class AccountsDialog(wx.Dialog):
         if not account or account.id is None:
             return
         answer = wx.MessageBox(
-            f"Delete account '{account.name}'?",
-            "Delete Account",
+            tr("Delete account '{name}'?", name=account.name),
+            tr("Delete Account"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
         )
@@ -1105,14 +1127,19 @@ class AccountsDialog(wx.Dialog):
     def _model_action_done(self, message: str, is_error: bool = False) -> None:
         self._set_busy(False)
         wx.MessageBox(
-            message, "Accounts", wx.OK | (wx.ICON_ERROR if is_error else wx.ICON_INFORMATION), self
+            message,
+            tr("Accounts"),
+            wx.OK | (wx.ICON_ERROR if is_error else wx.ICON_INFORMATION),
+            self,
         )
 
     def on_close(self, event: wx.CloseEvent) -> None:
         if self.model_action_running:
             wx.MessageBox(
-                "Wait for the account test or model refresh to finish before closing this window.",
-                "Accounts",
+                tr(
+                    "Wait for the account test or model refresh to finish before closing this window."
+                ),
+                tr("Accounts"),
                 wx.OK | wx.ICON_INFORMATION,
                 self,
             )

@@ -12,10 +12,18 @@ from __future__ import annotations
 
 import contextlib
 
+import pytest
 import wx
 
 import blindpilot_app
 import chat_integration
+import localization
+
+
+@pytest.fixture(params=("en", "it"))
+def interface_language(request, monkeypatch):
+    monkeypatch.setattr(localization, "_catalog", {})
+    localization.configure_language(request.param)
 
 
 @contextlib.contextmanager
@@ -48,7 +56,7 @@ def _access_keys(menubar: wx.MenuBar) -> list[str]:
     return keys
 
 
-def test_every_menu_has_an_access_key_nobody_else_has(monkeypatch, tmp_path):
+def test_every_menu_has_an_access_key_nobody_else_has(monkeypatch, tmp_path, interface_language):
     """Two menus on one letter is one menu with no access key.
 
     Windows opens the first match and pressing the key again does not move on
@@ -80,7 +88,9 @@ def test_the_chat_menu_can_be_opened_by_keyboard(monkeypatch, tmp_path):
             frame.Destroy()
 
 
-def test_a_button_does_not_claim_a_letter_a_menu_has_taken(monkeypatch, tmp_path):
+def test_a_button_does_not_claim_a_letter_a_menu_has_taken(
+    monkeypatch, tmp_path, interface_language
+):
     """A menu takes an access key from a control rather than sharing it.
 
     So the buttons in the chat panel have to stay off the menu bar's letters,

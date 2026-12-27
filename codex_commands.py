@@ -18,6 +18,8 @@ from typing import Any, Callable
 
 import wx
 
+from localization import tr
+
 import agent_backends
 
 #: Config key paths whose values are never shown, at any depth.
@@ -353,25 +355,25 @@ class FeedbackDialog(wx.Dialog):
     def __init__(self, parent: Any):
         super().__init__(
             parent,
-            title="Send Feedback to OpenAI",
+            title=tr("Send Feedback to OpenAI"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.category = ""
         self.reason = ""
         self.include_logs = False
         note = wx.StaticText(
-            self, label="This feedback goes to OpenAI.", name="Feedback destination"
+            self, label=tr("This feedback goes to OpenAI."), name=tr("Feedback destination")
         )
-        category_label = wx.StaticText(self, label="&Category:")
-        self.category_choice = wx.Choice(self, choices=list(self.CATEGORIES), name="Category")
+        category_label = wx.StaticText(self, label=tr("&Category:"))
+        self.category_choice = wx.Choice(self, choices=list(self.CATEGORIES), name=tr("Category"))
         self.category_choice.SetSelection(0)
-        reason_label = wx.StaticText(self, label="&Description (optional):")
-        self.reason_text = wx.TextCtrl(self, style=wx.TE_MULTILINE, name="Description")
-        self.logs_check = wx.CheckBox(self, label="Include &logs", name="Include logs")
+        reason_label = wx.StaticText(self, label=tr("&Description (optional):"))
+        self.reason_text = wx.TextCtrl(self, style=wx.TE_MULTILINE, name=tr("Description"))
+        self.logs_check = wx.CheckBox(self, label=tr("Include &logs"), name=tr("Include logs"))
         self.logs_check.SetValue(False)
         buttons = wx.StdDialogButtonSizer()
-        ok = wx.Button(self, wx.ID_OK, "&Send")
-        cancel = wx.Button(self, wx.ID_CANCEL, "&Cancel")
+        ok = wx.Button(self, wx.ID_OK, tr("&Send"))
+        cancel = wx.Button(self, wx.ID_CANCEL, tr("&Cancel"))
         buttons.AddButton(ok)
         buttons.AddButton(cancel)
         buttons.Realize()
@@ -433,16 +435,16 @@ class PromptHistoryDialog(wx.Dialog):
 
     def __init__(self, parent: Any, prompts: list[str]):
         super().__init__(
-            parent, title="Prompt History", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("Prompt History"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self.prompts = prompts
         self.shown: list[str] = list(prompts)
         self.chosen = ""
-        filter_label = wx.StaticText(self, label="&Filter:")
-        self.filter = wx.TextCtrl(self, name="Filter")
-        list_label = wx.StaticText(self, label="&Prompts:")
-        self.list_box = wx.ListBox(self, name="Prompts")
-        close = wx.Button(self, wx.ID_CANCEL, "&Close")
+        filter_label = wx.StaticText(self, label=tr("&Filter:"))
+        self.filter = wx.TextCtrl(self, name=tr("Filter"))
+        list_label = wx.StaticText(self, label=tr("&Prompts:"))
+        self.list_box = wx.ListBox(self, name=tr("Prompts"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
         sizer = wx.BoxSizer(wx.VERTICAL)
         pad = self.FromDIP(6)
         sizer.Add(filter_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
@@ -549,8 +551,8 @@ def _show_experimental(panel: Any) -> None:
             return
         with wx.MultiChoiceDialog(
             panel,
-            "Beta experimental features. Changes apply to new conversations.",
-            "Experimental Features",
+            tr("Beta experimental features. Changes apply to new conversations."),
+            tr("Experimental Features"),
             [name for name, _on in rows],
         ) as dialog:
             dialog.SetSelections([i for i, (_n, on) in enumerate(rows) if on])
@@ -573,8 +575,8 @@ def _show_memories(panel: Any) -> None:
         rows = memory_rows(result)
         with wx.MultiChoiceDialog(
             panel,
-            "Codex memories for new conversations.",
-            "Memories",
+            tr("Codex memories for new conversations."),
+            tr("Memories"),
             [label for label, _path, _on in rows],
         ) as dialog:
             dialog.SetSelections([i for i, (_l, _p, on) in enumerate(rows) if on])
@@ -601,8 +603,8 @@ def _show_skills(panel: Any) -> None:
             return
         with wx.MultiChoiceDialog(
             panel,
-            "Skills Codex can use in this folder.",
-            "Skills",
+            tr("Skills Codex can use in this folder."),
+            tr("Skills"),
             [name for name, _path, _on in rows],
         ) as dialog:
             dialog.SetSelections([i for i, (_n, _p, on) in enumerate(rows) if on])
@@ -671,8 +673,8 @@ def _unarchive(panel: Any) -> None:
             return
         with wx.SingleChoiceDialog(
             panel,
-            "Choose the conversation to bring back.",
-            "Unarchive Conversation",
+            tr("Choose the conversation to bring back."),
+            tr("Unarchive Conversation"),
             [label for _id, label in rows],
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
@@ -740,8 +742,8 @@ def _setup_sandbox(panel: Any) -> None:
             _announce(panel, "The Windows sandbox is ready")
             return
         answer = wx.MessageBox(
-            "The Windows sandbox is not ready. Set it up now? It needs administrator approval.",
-            "Set Up Windows Sandbox",
+            tr("The Windows sandbox is not ready. Set it up now? It needs administrator approval."),
+            tr("Set Up Windows Sandbox"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
             panel,
         )
@@ -825,8 +827,8 @@ def dispatch(panel: Any, name: str, argument: str) -> bool:
             _announce(panel, "Opening this conversation in the Codex app")
     elif name == "/logout" and not argument:
         answer = wx.MessageBox(
-            "Sign out of Codex?",
-            "Sign Out",
+            tr("Sign out of Codex?"),
+            tr("Sign Out"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
             panel,
         )

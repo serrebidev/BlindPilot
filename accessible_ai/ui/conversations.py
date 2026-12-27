@@ -17,6 +17,8 @@ from typing import Callable
 
 import wx
 
+from localization import tr
+
 from dialog_tasks import TaskSlot
 
 from accessible_ai.models import ConversationSummary
@@ -62,7 +64,7 @@ class ConversationsDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title="Recent Conversations",
+            title=tr("Recent Conversations"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(LIST_DIALOG_SIZE))
@@ -83,33 +85,33 @@ class ConversationsDialog(wx.Dialog):
         outer = wx.BoxSizer(wx.VERTICAL)
 
         outer.Add(
-            wx.StaticText(panel, label="Con&versations:"),
+            wx.StaticText(panel, label=tr("Con&versations:")),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
             pad_dialog,
         )
         self.listbox = wx.ListBox(panel)
-        self.listbox.SetName("Conversations")
+        self.listbox.SetName(tr("Conversations"))
         outer.Add(self.listbox, 1, wx.EXPAND | wx.ALL, pad_dialog)
 
         outer.Add(
-            wx.StaticText(panel, label="&Search:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
+            wx.StaticText(panel, label=tr("&Search:")), 0, wx.LEFT | wx.RIGHT | wx.TOP, pad_dialog
         )
         self.filter_box = wx.TextCtrl(panel)
-        self.filter_box.SetName("Search conversations")
-        self.filter_box.SetHint("Type part of a conversation's first message")
+        self.filter_box.SetName(tr("Search conversations"))
+        self.filter_box.SetHint(tr("Type part of a conversation's first message"))
         outer.Add(self.filter_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad_dialog)
 
         self.summary = wx.StaticText(panel, label="")
-        self.summary.SetName("Summary")
+        self.summary.SetName(tr("Summary"))
         outer.Add(self.summary, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
 
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.open_button = wx.Button(panel, wx.ID_OK, "&Open")
-        self.rename_button = wx.Button(panel, label="&Rename…")
-        self.pin_button = wx.Button(panel, label="&Pin")
-        self.delete_button = wx.Button(panel, label="&Delete")
-        self.clear_all_button = wx.Button(panel, label="Clear &All…")
+        self.open_button = wx.Button(panel, wx.ID_OK, tr("&Open"))
+        self.rename_button = wx.Button(panel, label=tr("&Rename…"))
+        self.pin_button = wx.Button(panel, label=tr("&Pin"))
+        self.delete_button = wx.Button(panel, label=tr("&Delete"))
+        self.clear_all_button = wx.Button(panel, label=tr("Clear &All…"))
         for button in (
             self.open_button,
             self.rename_button,
@@ -119,7 +121,7 @@ class ConversationsDialog(wx.Dialog):
         ):
             row.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad)
         row.AddStretchSpacer()
-        self.close_button = wx.Button(panel, wx.ID_CLOSE, "Close")
+        self.close_button = wx.Button(panel, wx.ID_CLOSE, tr("Close"))
         buttons = wx.StdDialogButtonSizer()
         buttons.AddButton(self.close_button)
         buttons.Realize()
@@ -192,9 +194,9 @@ class ConversationsDialog(wx.Dialog):
         # Said in words rather than left to be counted: a filter that matches
         # nothing is otherwise a silent list.
         if not self.conversations:
-            self.summary.SetLabel("No conversations yet.")
+            self.summary.SetLabel(tr("No conversations yet."))
         elif not self.shown:
-            self.summary.SetLabel("No conversations match that search.")
+            self.summary.SetLabel(tr("No conversations match that search."))
         else:
             self.summary.SetLabel(f"{_plural(len(self.shown), 'conversation')} listed.")
         self._sync_buttons()
@@ -211,7 +213,7 @@ class ConversationsDialog(wx.Dialog):
         self.rename_button.Enable(has_one)
         self.pin_button.Enable(has_one)
         selected = self.selected()
-        self.pin_button.SetLabel("&Unpin" if selected and selected.pinned else "&Pin")
+        self.pin_button.SetLabel(tr("&Unpin") if selected and selected.pinned else tr("&Pin"))
         self.delete_button.Enable(has_one)
         # Every conversation, filtered out or not: the filter only narrows the list.
         self.clear_all_button.Enable(bool(self.conversations))
@@ -245,7 +247,9 @@ class ConversationsDialog(wx.Dialog):
                 return
             self.listbox.Enable()
             if error:
-                wx.MessageBox(error, "Could not update conversation", wx.OK | wx.ICON_ERROR, self)
+                wx.MessageBox(
+                    error, tr("Could not update conversation"), wx.OK | wx.ICON_ERROR, self
+                )
             else:
                 self.conversations = result
                 self._refresh(conversation.id)
@@ -261,7 +265,7 @@ class ConversationsDialog(wx.Dialog):
         if selected is None or not self.listbox.IsEnabled():
             return
         with wx.TextEntryDialog(
-            self, "Conversation name", "Rename conversation", selected.title
+            self, tr("Conversation name"), tr("Rename conversation"), selected.title
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
                 return
@@ -296,7 +300,7 @@ class ConversationsDialog(wx.Dialog):
         answer = wx.MessageBox(
             f"Delete all {_plural(len(self.conversations), 'conversation')} and their "
             f"{_plural(messages, 'message')}? This cannot be undone.",
-            "Clear All Conversations",
+            tr("Clear All Conversations"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
         )
@@ -315,7 +319,7 @@ class ConversationsDialog(wx.Dialog):
         answer = wx.MessageBox(
             f"Delete '{conversation.title}' and its "
             f"{_plural(conversation.message_count, 'message')}?",
-            "Delete Conversation",
+            tr("Delete Conversation"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
         )

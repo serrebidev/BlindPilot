@@ -13,6 +13,8 @@ Recent Conversations.
 
 from __future__ import annotations
 
+
+from localization import tr
 import json
 import os
 import tomllib
@@ -196,14 +198,18 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
     class ToolsDialog(wx.Dialog):
         def __init__(self):
             super().__init__(
-                parent, title="Connected Tools", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                parent,
+                title=tr("Connected Tools"),
+                style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             self.SetSize(self.FromDIP(wx.Size(680, 440)))
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            outer.Add(wx.StaticText(self, label="&Connected tools (MCP servers):"), 0, wx.ALL, pad)
+            outer.Add(
+                wx.StaticText(self, label=tr("&Connected tools (MCP servers):")), 0, wx.ALL, pad
+            )
             self.list = wx.ListBox(self)
-            self.list.SetName("Connected tools")
+            self.list.SetName(tr("Connected tools"))
             self.list.SetHelpText(
                 "Servers from the config files BlindPilot knows. Refresh reads "
                 "them again after you add one."
@@ -214,9 +220,11 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             outer.Add(
                 wx.StaticText(
                     self,
-                    label="Enabling, disabling and signing in stay with the backend that owns "
-                    "the file (for Claude Code, its /mcp command). Add a server to its config "
-                    "file, then Refresh. This list only reads.",
+                    label=tr(
+                        "Enabling, disabling and signing in stay with the backend that owns "
+                        "the file (for Claude Code, its /mcp command). Add a server to its config "
+                        "file, then Refresh. This list only reads."
+                    ),
                 ),
                 0,
                 wx.ALL,
@@ -225,9 +233,9 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             self.status = wx.StaticText(self, label="")
             outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            refresh = wx.Button(self, label="&Refresh")
-            reveal = wx.Button(self, label="&Open config folder")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            refresh = wx.Button(self, label=tr("&Refresh"))
+            reveal = wx.Button(self, label=tr("&Open config folder"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             row.Add(refresh, 0, wx.RIGHT, pad)
             row.Add(reveal, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -278,14 +286,14 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             self._fill(restore=True)
             count = self.list.GetCount()
             self.list.SetFocus()
-            speak(f"Connected tools refreshed. {count} rows.")
+            speak(tr("Connected tools refreshed. {count} rows.", count=count))
 
         def _reveal(self, _event) -> None:
             import blindpilot_app
 
             folder = self._folders[max(self.list.GetSelection(), 0)]
             if not blindpilot_app._open_path(folder):
-                speak(f"Could not open {folder}.")
+                speak(tr("Could not open {folder}.", folder=folder))
 
         def _close(self, _event) -> None:
             self.EndModal(wx.ID_CLOSE)
@@ -312,14 +320,14 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
     class SessionsDialog(wx.Dialog):
         def __init__(self):
             super().__init__(
-                parent, title="Open Sessions", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                parent, title=tr("Open Sessions"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
             )
             self.SetSize(self.FromDIP(wx.Size(640, 380)))
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            outer.Add(wx.StaticText(self, label="&Open sessions:"), 0, wx.ALL, pad)
+            outer.Add(wx.StaticText(self, label=tr("&Open sessions:")), 0, wx.ALL, pad)
             self.list = wx.ListBox(self, style=wx.LB_EXTENDED)
-            self.list.SetName("Open sessions")
+            self.list.SetName(tr("Open sessions"))
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             rows = open_session_rows(frame)
             if not rows:
@@ -331,14 +339,16 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
             outer.Add(
                 wx.StaticText(
                     self,
-                    label="A running or currently open conversation cannot be hidden here. "
-                    "Hiding lives in Recent Conversations.",
+                    label=tr(
+                        "A running or currently open conversation cannot be hidden here. "
+                        "Hiding lives in Recent Conversations."
+                    ),
                 ),
                 0,
                 wx.ALL,
                 pad,
             )
-            outer.Add(wx.Button(self, wx.ID_CANCEL, "&Close"), 0, wx.ALL | wx.ALIGN_RIGHT, pad)
+            outer.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0, wx.ALL | wx.ALIGN_RIGHT, pad)
             self.SetSizer(outer)
             self.list.SetFocus()
             self.CentreOnParent()

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import wx
 
+from localization import tr
+
 import agent_backends
 import claude_session
 import owned_process
@@ -87,7 +89,9 @@ def _start(frame, project: _Project) -> None:
     def update(status: str) -> None:
         if not project.stop.is_set() and frame and not frame.IsBeingDeleted():
             project.status = status
-            frame._announce_setting(f"Project Launcher, {project.folder.name}. {status}")
+            frame._announce_setting(
+                tr("Project Launcher, {name}. {status}", name=project.folder.name, status=status)
+            )
 
     def report(status: str) -> None:
         if not project.stop.is_set():
@@ -129,8 +133,10 @@ def show_settings(frame) -> None:
         choices.append(f"{action} {project.folder}. {project.status}")
     with wx.SingleChoiceDialog(
         frame,
-        "Launch projects from Code in the Claude app or claude.ai/code. "
-        "Keep BlindPilot open. Only add trusted folders.",
+        tr(
+            "Launch projects from Code in the Claude app or claude.ai/code. "
+            "Keep BlindPilot open. Only add trusted folders."
+        ),
         _TITLE,
         choices,
     ) as dialog:
@@ -145,28 +151,37 @@ def show_settings(frame) -> None:
             saved.remove(str(project.folder))
             if not blindpilot_app._save_config({_KEY: saved}):
                 project.status = "Stopping. Still set to start next time."
-                frame._announce_setting("Could not forget the folder. It will restart next time.")
+                frame._announce_setting(
+                    tr("Could not forget the folder. It will restart next time.")
+                )
                 return
         del frame._project_launchers[project.folder]
-        frame._announce_setting(f"Stopping Project Launcher for {project.folder.name}.")
+        frame._announce_setting(
+            tr("Stopping Project Launcher for {name}.", name=project.folder.name)
+        )
         return
-    with wx.DirDialog(frame, "Choose a trusted project folder", style=wx.DD_DIR_MUST_EXIST) as dlg:
+    with wx.DirDialog(
+        frame, tr("Choose a trusted project folder"), style=wx.DD_DIR_MUST_EXIST
+    ) as dlg:
         if dlg.ShowModal() != wx.ID_OK:
             return
         folder = Path(dlg.GetPath())
     if not folder.is_absolute() or not folder.name:
-        frame._announce_setting("Choose a project folder inside a drive.")
+        frame._announce_setting(tr("Choose a project folder inside a drive."))
         return
     if folder in frame._project_launchers:
-        frame._announce_setting("This folder is already listed. Stop it before adding it again.")
+        frame._announce_setting(
+            tr("This folder is already listed. Stop it before adding it again.")
+        )
         return
     when = "now and whenever BlindPilot starts" if index == 1 else "until BlindPilot closes"
     if (
         wx.MessageBox(
-            f"Enable Claude Remote Control for {folder} {when}? "
-            "Anyone signed in to your Claude account can start sessions on this computer, "
-            "run commands and approve changes. The folder is a starting location, not a sandbox. "
-            "Conversations are copied to claude.ai and stay there after you stop.",
+            tr(
+                "Enable Claude Remote Control for {folder} {when}? Anyone signed in to your Claude account can start sessions on this computer, run commands and approve changes. The folder is a starting location, not a sandbox. Conversations are copied to claude.ai and stay there after you stop.",
+                folder=folder,
+                when=when,
+            ),
             _TITLE,
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             frame,
@@ -175,6 +190,6 @@ def show_settings(frame) -> None:
     ):
         return
     if index == 1 and not blindpilot_app._save_config({_KEY: [*saved, str(folder)]}):
-        frame._announce_setting("Could not save the folder. Project Launcher did not start.")
+        frame._announce_setting(tr("Could not save the folder. Project Launcher did not start."))
         return
     _start(frame, _Project(folder, index == 1))

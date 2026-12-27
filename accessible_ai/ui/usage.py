@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from localization import tr
 from threading import Event
 from typing import Callable
 
@@ -17,7 +19,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
 
     class UsageDialog(wx.Dialog):
         def __init__(self):
-            super().__init__(parent, title="Usage Report", style=wx.DEFAULT_DIALOG_STYLE)
+            super().__init__(parent, title=tr("Usage Report"), style=wx.DEFAULT_DIALOG_STYLE)
             self._tasks = TaskSlot(wx.CallAfter)
             self._cancel = Event()
             outer = wx.BoxSizer(wx.VERTICAL)
@@ -30,11 +32,11 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
                 size=self.FromDIP(wx.Size(460, 160)),
                 style=wx.TE_MULTILINE | wx.TE_READONLY,
             )
-            self.report.SetName("Usage report")
+            self.report.SetName(tr("Usage report"))
             outer.Add(self.report, 1, wx.EXPAND | wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.refresh = wx.Button(self, label="&Refresh")
-            close = wx.Button(self, wx.ID_CANCEL, "&Close")
+            self.refresh = wx.Button(self, label=tr("&Refresh"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
             row.Add(self.refresh, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
@@ -57,7 +59,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
         def _shown(self, text, error) -> None:
             if error:
                 self.report.SetValue(f"Could not check usage: {error}")
-                speak(f"Could not check usage: {error}")
+                speak(tr("Could not check usage: {error}", error=error))
                 return
             self.report.SetValue(str(text))
             self.report.SetFocus()

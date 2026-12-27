@@ -18,6 +18,8 @@ from typing import Callable, Optional
 
 import wx
 
+from localization import menu_label, tr
+
 import agent_backends
 import diagnostics
 import museai_backend
@@ -273,7 +275,7 @@ def toggle(frame) -> None:
     """Call Muse, or hang up."""
     call = getattr(frame, "_muse_call", None)
     if call is not None:
-        frame._announce_setting("Hanging up.")
+        frame._announce_setting(tr("Hanging up."))
         call.hang_up()
         return
     # Dictation would type both sides of the call into a prompt.
@@ -290,20 +292,22 @@ def toggle(frame) -> None:
             return
         if state == "ended":
             frame._muse_call = None
-            frame._muse_call_item.SetItemLabel(f"Call M&use\t{SHORTCUT}")
+            frame._muse_call_item.SetItemLabel(menu_label(f"Call M&use\t{SHORTCUT}"))
             frame._announce_setting(message)
         elif state == "installing":
             installed = True
-            frame._announce_setting("Installing voice support. This can take a few minutes.")
+            frame._announce_setting(tr("Installing voice support. This can take a few minutes."))
         elif state == "active":
             keys = SHORTCUT.replace("Ctrl", "Command") if sys.platform == "darwin" else SHORTCUT
-            frame._announce_setting(f"Connected to Muse. {keys} hangs up.")
+            frame._announce_setting(tr("Connected to Muse. {keys} hangs up.", keys=keys))
         elif installed:
-            frame._announce_setting("Voice support installed. Calling Muse.")
+            frame._announce_setting(tr("Voice support installed. Calling Muse."))
 
     call = frame._muse_call = MuseCall(changed)
-    frame._muse_call_item.SetItemLabel(f"Hang &Up Muse\t{SHORTCUT}")
-    frame._announce_setting("Voice Input off. Calling Muse." if listening else "Calling Muse.")
+    frame._muse_call_item.SetItemLabel(menu_label(f"Hang &Up Muse\t{SHORTCUT}"))
+    frame._announce_setting(
+        tr("Voice Input off. Calling Muse.") if listening else tr("Calling Muse.")
+    )
     call.start()
 
 

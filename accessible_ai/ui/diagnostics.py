@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import wx
 
+from localization import tr
+
 from accessible_ai.logging_setup import log_path
 
 # Sizer borders in device independent pixels. Every one goes through FromDIP.
@@ -15,7 +17,7 @@ class DiagnosticsDialog(wx.Dialog):
     def __init__(self, parent: wx.Window):
         super().__init__(
             parent,
-            title="Diagnostics",
+            title=tr("Diagnostics"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.SetSize(self.FromDIP(DIALOG_SIZE))
@@ -29,7 +31,7 @@ class DiagnosticsDialog(wx.Dialog):
             pad_dialog,
         )
         self.text = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-        self.text.SetName("Diagnostic log")
+        self.text.SetName(tr("Diagnostic log"))
         # Log lines are column aligned. This is the one control in the
         # application that wants a fixed width font; everything else keeps
         # the system font.
@@ -37,10 +39,10 @@ class DiagnosticsDialog(wx.Dialog):
         self.text.SetFont(wx.Font(wx.FontInfo(point_size).Family(wx.FONTFAMILY_TELETYPE)))
         outer.Add(self.text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
         row = wx.BoxSizer(wx.HORIZONTAL)
-        refresh = wx.Button(panel, label="&Refresh")
+        refresh = wx.Button(panel, label=tr("&Refresh"))
         row.Add(refresh, 0, wx.ALIGN_CENTER_VERTICAL)
         row.AddStretchSpacer()
-        close = wx.Button(panel, wx.ID_CLOSE, "Close")
+        close = wx.Button(panel, wx.ID_CLOSE, tr("Close"))
         buttons = wx.StdDialogButtonSizer()
         buttons.AddButton(close)
         buttons.Realize()

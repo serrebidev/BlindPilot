@@ -3,8 +3,10 @@
 from collections.abc import Mapping
 from typing import Final
 
+from localization_it import ITALIAN
+
 DEFAULT_LANGUAGE: Final = "en"
-CATALOGS: dict[str, Mapping[str, str]] = {}
+CATALOGS: dict[str, Mapping[str, str]] = {"it": ITALIAN}
 _catalog: Mapping[str, str] = {}
 
 

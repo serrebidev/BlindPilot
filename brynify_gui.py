@@ -32,6 +32,8 @@ from typing import Any, Callable, Iterator, Optional
 
 import wx
 
+from localization import tr
+
 import remote_protocol as rp
 from brynify import BrynifyClient, BrynifyResult
 from remote_protocol import HostView
@@ -685,35 +687,37 @@ class BrynifyService:
 class _SignInDialog(wx.Dialog):
     def __init__(self, parent: Any) -> None:
         super().__init__(
-            parent, title="Sign in to BlindPilot remote", style=wx.DEFAULT_DIALOG_STYLE
+            parent, title=tr("Sign in to BlindPilot remote"), style=wx.DEFAULT_DIALOG_STYLE
         )
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
         intro = wx.StaticText(
             self,
             label=(
-                "A Brynify account lets this computer and your other computers "
-                "see and drive each other's BlindPilot conversations. "
-                "New account: account.brynify.me/register"
+                tr(
+                    "A Brynify account lets this computer and your other computers "
+                    "see and drive each other's BlindPilot conversations. "
+                    "New account: account.brynify.me/register"
+                )
             ),
         )
         intro.Wrap(self.FromDIP(480))
         sizer.Add(intro, 0, wx.ALL, pad)
         form = wx.FlexGridSizer(cols=2, vgap=pad, hgap=pad)
-        form.Add(wx.StaticText(self, label="&Username:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        form.Add(wx.StaticText(self, label=tr("&Username:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self._user = wx.TextCtrl(self)
-        self._user.SetName("Username")
+        self._user.SetName(tr("Username"))
         form.Add(self._user, 1, wx.EXPAND)
-        form.Add(wx.StaticText(self, label="&Password:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        form.Add(wx.StaticText(self, label=tr("&Password:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self._password = wx.TextCtrl(self, style=wx.TE_PASSWORD | wx.TE_PROCESS_ENTER)
-        self._password.SetName("Password")
+        self._password.SetName(tr("Password"))
         form.Add(self._password, 1, wx.EXPAND)
         form.AddGrowableCol(1, 1)
         sizer.Add(form, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         ok = self.FindWindowById(wx.ID_OK)
         if isinstance(ok, wx.Button):
-            ok.SetLabel("&Sign in")
+            ok.SetLabel(tr("&Sign in"))
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -729,7 +733,7 @@ class _DevicesDialog(wx.Dialog):
     def __init__(self, parent: Any, service: BrynifyService) -> None:
         super().__init__(
             parent,
-            title="BlindPilot remote devices and sharing",
+            title=tr("BlindPilot remote devices and sharing"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._service = service
@@ -747,54 +751,54 @@ class _DevicesDialog(wx.Dialog):
         intro.Wrap(self.FromDIP(520))
         sizer.Add(intro, 0, wx.ALL, pad)
         self._list = wx.ListBox(self)
-        self._list.SetName("Devices")
+        self._list.SetName(tr("Devices"))
         sizer.Add(self._list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
 
         register_row = wx.BoxSizer(wx.HORIZONTAL)
         register_row.Add(
-            wx.StaticText(self, label="This computer's &name:"),
+            wx.StaticText(self, label=tr("This computer's &name:")),
             0,
             wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
             pad,
         )
         self._name = wx.TextCtrl(self, value=_default_device_name())
-        self._name.SetName("This computer's name")
+        self._name.SetName(tr("This computer's name"))
         register_row.Add(self._name, 1, wx.EXPAND | wx.RIGHT, pad)
-        register = wx.Button(self, label="&Register this computer")
+        register = wx.Button(self, label=tr("&Register this computer"))
         register.Bind(wx.EVT_BUTTON, self._on_register)
         register_row.Add(register, 0)
         sizer.Add(register_row, 0, wx.EXPAND | wx.ALL, pad)
 
         share_row = wx.BoxSizer(wx.HORIZONTAL)
         share_row.Add(
-            wx.StaticText(self, label="Share with &username:"),
+            wx.StaticText(self, label=tr("Share with &username:")),
             0,
             wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
             pad,
         )
         self._share_user = wx.TextCtrl(self)
-        self._share_user.SetName("Share with username")
+        self._share_user.SetName(tr("Share with username"))
         share_row.Add(self._share_user, 1, wx.EXPAND | wx.RIGHT, pad)
-        self._access = wx.Choice(self, choices=["View only", "Control"])
-        self._access.SetName("Access")
+        self._access = wx.Choice(self, choices=[tr("View only"), tr("Control")])
+        self._access.SetName(tr("Access"))
         self._access.SetSelection(0)
         share_row.Add(self._access, 0, wx.RIGHT, pad)
-        share_button = wx.Button(self, label="&Share")
+        share_button = wx.Button(self, label=tr("&Share"))
         share_button.Bind(wx.EVT_BUTTON, self._on_share)
         share_row.Add(share_button, 0, wx.RIGHT, pad)
-        change_button = wx.Button(self, label="Change &access")
+        change_button = wx.Button(self, label=tr("Change &access"))
         change_button.Bind(wx.EVT_BUTTON, self._on_change_access)
         share_row.Add(change_button, 0, wx.RIGHT, pad)
-        stop_button = wx.Button(self, label="Stop &sharing")
+        stop_button = wx.Button(self, label=tr("Stop &sharing"))
         stop_button.Bind(wx.EVT_BUTTON, self._on_unshare)
         share_row.Add(stop_button, 0)
         sizer.Add(share_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        refresh = wx.Button(self, label="&Refresh")
+        refresh = wx.Button(self, label=tr("&Refresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _event: self._refresh())
         buttons.Add(refresh, 0, wx.RIGHT, pad)
-        close = wx.Button(self, wx.ID_CLOSE, label="&Close")
+        close = wx.Button(self, wx.ID_CLOSE, label=tr("&Close"))
         close.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_OK))
         buttons.Add(close, 0)
         sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
@@ -821,7 +825,7 @@ class _DevicesDialog(wx.Dialog):
         def work() -> str:
             result = self._service.client().devices()
             if not result.ok:
-                wx.CallAfter(self._service._announce, f"Devices: {result.error}")
+                wx.CallAfter(self._service._announce, tr("Devices: {error}", error=result.error))
                 return "Devices could not be loaded."
             from brynify_controller import parse_devices
 
@@ -880,12 +884,14 @@ class _DevicesDialog(wx.Dialog):
     def _own_selected(self) -> Optional[dict]:
         device = self._selected()
         if device is None:
-            wx.CallAfter(self._service._announce, "Select a device first.")
+            wx.CallAfter(self._service._announce, tr("Select a device first."))
             return None
         if not device["this_device"]:
             wx.CallAfter(
                 self._service._announce,
-                "That is not this computer; sharing applies to this computer's own device entry.",
+                tr(
+                    "That is not this computer; sharing applies to this computer's own device entry."
+                ),
             )
             return None
         return device
@@ -896,7 +902,7 @@ class _DevicesDialog(wx.Dialog):
         if device is None:
             return
         if not user:
-            wx.CallAfter(self._service._announce, "Type the username to share with first.")
+            wx.CallAfter(self._service._announce, tr("Type the username to share with first."))
             return
         access = self._access_value()
 
@@ -914,7 +920,9 @@ class _DevicesDialog(wx.Dialog):
         if device is None:
             return
         if not user:
-            wx.CallAfter(self._service._announce, "Type the username whose access changes first.")
+            wx.CallAfter(
+                self._service._announce, tr("Type the username whose access changes first.")
+            )
             return
         access = self._access_value()
 
@@ -932,7 +940,9 @@ class _DevicesDialog(wx.Dialog):
         if device is None:
             return
         if not user:
-            wx.CallAfter(self._service._announce, "Type the username to stop sharing with first.")
+            wx.CallAfter(
+                self._service._announce, tr("Type the username to stop sharing with first.")
+            )
             return
 
         def work() -> str:
@@ -950,7 +960,7 @@ class _RemotePermissionDialog(wx.Dialog):
     def __init__(self, parent: Any, prompt: dict) -> None:
         super().__init__(
             parent,
-            title="Another computer is asking",
+            title=tr("Another computer is asking"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._choice = "deny"
@@ -962,17 +972,17 @@ class _RemotePermissionDialog(wx.Dialog):
             value=str(prompt.get("text") or ""),
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2,
         )
-        text.SetName("Request")
+        text.SetName(tr("Request"))
         text.SetMinSize(self.FromDIP(wx.Size(560, 220)))
         sizer.Add(text, 1, wx.EXPAND | wx.ALL, pad)
         sizer.Add(
-            wx.StaticText(self, label="Reason, if you &deny (optional):"),
+            wx.StaticText(self, label=tr("Reason, if you &deny (optional):")),
             0,
             wx.LEFT | wx.RIGHT,
             pad,
         )
         self._reason = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_RICH2)
-        self._reason.SetName("Reason")
+        self._reason.SetName(tr("Reason"))
         sizer.Add(self._reason, 0, wx.EXPAND | wx.ALL, pad)
         if plan:
             choices: list[tuple[str, str]] = [
@@ -1030,7 +1040,7 @@ class RemoteWindow(wx.Frame):
     def __init__(self, parent: Any, service: BrynifyService) -> None:
         super().__init__(
             parent,
-            title="BlindPilot remote",
+            title=tr("BlindPilot remote"),
             style=wx.DEFAULT_FRAME_STYLE | wx.RESIZE_BORDER,
         )
         self._service = service
@@ -1047,53 +1057,55 @@ class RemoteWindow(wx.Frame):
 
         device_row = wx.BoxSizer(wx.HORIZONTAL)
         device_row.Add(
-            wx.StaticText(self, label="&Computer:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
+            wx.StaticText(self, label=tr("&Computer:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, pad
         )
         self._device_choice = wx.Choice(self)
-        self._device_choice.SetName("Computer")
+        self._device_choice.SetName(tr("Computer"))
         self._device_choice.Bind(wx.EVT_CHOICE, self._on_device_choice)
         device_row.Add(self._device_choice, 1, wx.EXPAND | wx.RIGHT, pad)
-        refresh = wx.Button(self, label="&Refresh computers")
+        refresh = wx.Button(self, label=tr("&Refresh computers"))
         refresh.Bind(wx.EVT_BUTTON, lambda _event: self.refresh_devices())
         device_row.Add(refresh, 0)
         sizer.Add(device_row, 0, wx.EXPAND | wx.ALL, pad)
 
         list_row = wx.BoxSizer(wx.HORIZONTAL)
         self._conversation_list = wx.ListBox(self)
-        self._conversation_list.SetName("Conversations on that computer")
+        self._conversation_list.SetName(tr("Conversations on that computer"))
         list_row.Add(self._conversation_list, 1, wx.EXPAND | wx.RIGHT, pad)
-        open_button = wx.Button(self, label="&Open")
+        open_button = wx.Button(self, label=tr("&Open"))
         open_button.Bind(wx.EVT_BUTTON, lambda _event: self._open_selected())
         list_row.Add(open_button, 0, wx.ALIGN_TOP)
         sizer.Add(list_row, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
 
-        self._status = wx.StaticText(self, label="Choose a computer, then a conversation to open.")
+        self._status = wx.StaticText(
+            self, label=tr("Choose a computer, then a conversation to open.")
+        )
         self._status.Wrap(self.FromDIP(700))
         sizer.Add(self._status, 0, wx.EXPAND | wx.ALL, pad)
 
         self._messages = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-        self._messages.SetName("Messages")
+        self._messages.SetName(tr("Messages"))
         sizer.Add(self._messages, 2, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         self._composer = wx.TextCtrl(self, style=wx.TE_MULTILINE)
-        self._composer.SetName("Message to send there")
+        self._composer.SetName(tr("Message to send there"))
         self._composer.SetMinSize(self.FromDIP(wx.Size(-1, 70)))
         sizer.Add(self._composer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         actions = wx.BoxSizer(wx.HORIZONTAL)
-        send = wx.Button(self, label="&Send there")
+        send = wx.Button(self, label=tr("&Send there"))
         send.Bind(wx.EVT_BUTTON, lambda _event: self._on_send())
         actions.Add(send, 0, wx.RIGHT, pad)
-        stop = wx.Button(self, label="St&op there")
+        stop = wx.Button(self, label=tr("St&op there"))
         stop.Bind(wx.EVT_BUTTON, lambda _event: self._on_stop())
         actions.Add(stop, 0, wx.RIGHT, pad)
-        new = wx.Button(self, label="&New conversation there")
+        new = wx.Button(self, label=tr("&New conversation there"))
         new.Bind(wx.EVT_BUTTON, lambda _event: self._on_new())
         actions.Add(new, 0, wx.RIGHT, pad)
         # Right-align by stretch: wx.ALIGN_RIGHT is not a valid flag in a
         # horizontal sizer (wx asserts and the window never gets its sizer).
         actions.AddStretchSpacer(1)
-        close = wx.Button(self, label="&Close")
+        close = wx.Button(self, label=tr("&Close"))
         close.Bind(wx.EVT_BUTTON, lambda _event: self.close_from_app())
         actions.Add(close, 0)
         sizer.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
@@ -1142,7 +1154,7 @@ class RemoteWindow(wx.Frame):
         def work() -> None:
             result = self._service.client().devices()
             if not result.ok:
-                wx.CallAfter(self._service._announce, f"Computers: {result.error}")
+                wx.CallAfter(self._service._announce, tr("Computers: {error}", error=result.error))
                 return
             from brynify_controller import parse_devices
 
@@ -1190,7 +1202,9 @@ class RemoteWindow(wx.Frame):
         def work() -> None:
             result = self._ask(rp.ACTION_LIST, {})
             if not result.ok:
-                wx.CallAfter(self._service._announce, f"Conversations there: {result.error}")
+                wx.CallAfter(
+                    self._service._announce, tr("Conversations there: {error}", error=result.error)
+                )
                 return
             from brynify_controller import parse_conversations
 
@@ -1215,7 +1229,7 @@ class RemoteWindow(wx.Frame):
     def _open_selected(self) -> None:
         index = self._conversation_list.GetSelection()
         if index == wx.NOT_FOUND or not (0 <= index < len(self._conversations)):
-            wx.CallAfter(self._service._announce, "Select a conversation there first.")
+            wx.CallAfter(self._service._announce, tr("Select a conversation there first."))
             return
         self._open(self._conversations[index]["id"])
 
@@ -1248,12 +1262,15 @@ class RemoteWindow(wx.Frame):
                     if result.signed_out:
                         wx.CallAfter(
                             self._service._announce,
-                            "BlindPilot remote sign-in expired. Sign in again.",
+                            tr("BlindPilot remote sign-in expired. Sign in again."),
                         )
                         return
                     if result.error != last_error:
                         last_error = result.error
-                        wx.CallAfter(self._service._announce, f"Watching there: {result.error}")
+                        wx.CallAfter(
+                            self._service._announce,
+                            tr("Watching there: {error}", error=result.error),
+                        )
                     if result.code == "refused":
                         return  # It answered no; asking again changes nothing.
                     self._cancel.wait(3)
@@ -1292,7 +1309,9 @@ class RemoteWindow(wx.Frame):
             return  # left for whoever is at that computer
         result = self._ask(rp.ACTION_ANSWER, {"conversation": conversation_id, **payload})
         if not result.ok:
-            wx.CallAfter(self._service._announce, f"Answering there: {result.error}")
+            wx.CallAfter(
+                self._service._announce, tr("Answering there: {error}", error=result.error)
+            )
 
     def _show_prompt_dialog(self, prompt: dict) -> Optional[dict]:
         kind = str(prompt.get("kind") or "")
@@ -1381,11 +1400,11 @@ class RemoteWindow(wx.Frame):
 
     def _on_send(self) -> None:
         if self._remote is None or self._device is None:
-            self._service._announce("Open a conversation there first.")
+            self._service._announce(tr("Open a conversation there first."))
             return
         text = self._composer.GetValue().strip()
         if not text:
-            self._service._announce("Type a message first.")
+            self._service._announce(tr("Type a message first."))
             return
         self._composer.SetValue("")
         conversation_id = self._remote.conversation_id
@@ -1393,9 +1412,11 @@ class RemoteWindow(wx.Frame):
         def work() -> None:
             result = self._ask(rp.ACTION_SEND, {"conversation": conversation_id, "text": text})
             if result.ok:
-                wx.CallAfter(self._service._announce, "Sent there.")
+                wx.CallAfter(self._service._announce, tr("Sent there."))
                 return
-            wx.CallAfter(self._service._announce, f"Sending there failed. {result.error}")
+            wx.CallAfter(
+                self._service._announce, tr("Sending there failed. {error}", error=result.error)
+            )
 
             def restore() -> None:
                 if not self:
@@ -1410,7 +1431,7 @@ class RemoteWindow(wx.Frame):
 
     def _on_stop(self) -> None:
         if self._remote is None or self._device is None:
-            self._service._announce("Open a conversation there first.")
+            self._service._announce(tr("Open a conversation there first."))
             return
         conversation_id = self._remote.conversation_id
 
@@ -1423,10 +1444,12 @@ class RemoteWindow(wx.Frame):
 
     def _on_new(self) -> None:
         if self._device is None:
-            self._service._announce("Choose a computer first.")
+            self._service._announce(tr("Choose a computer first."))
             return
         title_dlg = wx.TextEntryDialog(
-            self, "Title for the new conversation there (may be blank):", "New conversation there"
+            self,
+            tr("Title for the new conversation there (may be blank):"),
+            tr("New conversation there"),
         )
         try:
             if title_dlg.ShowModal() != wx.ID_OK:
@@ -1436,8 +1459,8 @@ class RemoteWindow(wx.Frame):
             title_dlg.Destroy()
         folder_dlg = wx.TextEntryDialog(
             self,
-            "Folder on that computer to work in (blank: its usual projects folder):",
-            "New conversation there",
+            tr("Folder on that computer to work in (blank: its usual projects folder):"),
+            tr("New conversation there"),
         )
         try:
             if folder_dlg.ShowModal() != wx.ID_OK:
@@ -1449,12 +1472,15 @@ class RemoteWindow(wx.Frame):
         def work() -> None:
             result = self._ask(rp.ACTION_NEW, {"title": title, "folder": folder})
             if not result.ok:
-                wx.CallAfter(self._service._announce, f"New conversation there: {result.error}")
+                wx.CallAfter(
+                    self._service._announce,
+                    tr("New conversation there: {error}", error=result.error),
+                )
                 return
             new_id = ""
             if isinstance(result.data, dict):
                 new_id = str(result.data.get("conversation") or "")
-            wx.CallAfter(self._service._announce, "New conversation started there.")
+            wx.CallAfter(self._service._announce, tr("New conversation started there."))
 
             def show() -> None:
                 if not self:
