@@ -67,14 +67,15 @@ class QuestionDialog(wx.Dialog):
         announce: Callable[[str], None],
         ended_turn: bool = False,
     ):
-        plural = "s" if len(questions) > 1 else ""
+        multiple_questions = len(questions) > 1
+        title = (
+            tr("{backend} questions", backend=backend_display_name)
+            if multiple_questions
+            else tr("{backend} question", backend=backend_display_name)
+        )
         super().__init__(
             parent,
-            title=tr(
-                "{backend_display_name} question{plural}",
-                backend_display_name=backend_display_name,
-                plural=plural,
-            ),
+            title=title,
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._announce = announce
@@ -107,26 +108,48 @@ class QuestionDialog(wx.Dialog):
         # because the turn is already over. Saying "paused" for the second
         # would be telling somebody their turn is still running when it has
         # finished, and the answer they type starts a new one.
-        opening = (
-            f"{backend_display_name} ended this turn by asking"
-            if ended_turn
-            else f"{backend_display_name} has paused this turn to ask"
-        )
-        intro = wx.StaticText(
-            self,
-            label=(f"{opening} {'you these questions' if plural else 'you a question'}."),
-        )
+        if ended_turn:
+            opening = (
+                tr(
+                    "{backend} ended this turn by asking you these questions.",
+                    backend=backend_display_name,
+                )
+                if multiple_questions
+                else tr(
+                    "{backend} ended this turn by asking you a question.",
+                    backend=backend_display_name,
+                )
+            )
+        else:
+            opening = (
+                tr(
+                    "{backend} has paused this turn to ask you these questions.",
+                    backend=backend_display_name,
+                )
+                if multiple_questions
+                else tr(
+                    "{backend} has paused this turn to ask you a question.",
+                    backend=backend_display_name,
+                )
+            )
+        intro = wx.StaticText(self, label=opening)
+        intro.Wrap(wrap)
         sizer.Add(intro, 0, wx.ALL, pad)
 
         for index, question in enumerate(questions):
             title = question.question
-            if len(questions) > 1:
-                title = f"{index + 1} of {len(questions)}. {title}"
+            if multiple_questions:
+                title = tr(
+                    "{index} of {count}. {question}",
+                    index=index + 1,
+                    count=len(questions),
+                    question=title,
+                )
             if question.header:
                 title = f"{title} ({question.header})"
             choices = [_question_choice(option) for option in question.options]
             if question.allow_custom:
-                choices.append(self.OTHER)
+                choices.append(tr(self.OTHER))
             picker: Optional[wx.Window]
             if not question.options:
                 # Nothing to pick from, so no picker. A RadioBox with "Other" as
@@ -218,7 +241,7 @@ class QuestionDialog(wx.Dialog):
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         ok = self.FindWindowById(wx.ID_OK)
         if isinstance(ok, wx.Button):
-            ok.SetLabel(tr("&Send answers") if plural else tr("&Send answer"))
+            ok.SetLabel(tr("&Send answers") if multiple_questions else tr("&Send answer"))
         cancel = self.FindWindowById(wx.ID_CANCEL)
         if isinstance(cancel, wx.Button):
             cancel.SetLabel(tr("&Do not answer"))
