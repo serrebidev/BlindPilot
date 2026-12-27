@@ -7,12 +7,24 @@ test environment otherwise hides, and a dialog that asserts never opens.
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 wx = pytest.importorskip("wx")
 
 import blindpilot_app  # noqa: E402
 from blindpilot_app import NewSessionDialog, SendToTabDialog  # noqa: E402
+
+
+def _until(done, seconds=10):
+    """Deliver what the folder checks post back from their workers."""
+    deadline = time.monotonic() + seconds
+    while not done() and time.monotonic() < deadline:
+        wx.GetApp().ProcessPendingEvents()
+        time.sleep(0.01)
+    assert done()
 
 
 @pytest.fixture
@@ -39,11 +51,9 @@ def refusals(monkeypatch):
 
 
 def _ok(dlg):
-    event = wx.CommandEvent(wx.wxEVT_BUTTON, wx.ID_OK)
-    skipped: list[bool] = []
-    event.Skip = lambda skip=True: skipped.append(skip)  # type: ignore[method-assign]
-    dlg._on_ok(event)
-    return bool(skipped)
+    dlg._on_ok(wx.CommandEvent(wx.wxEVT_BUTTON, wx.ID_OK))
+    _until(lambda: dlg._folder_check is None)
+    return bool(dlg.path)
 
 
 def test_the_newest_recent_folder_is_filled_in(frame, tmp_path, monkeypatch):
@@ -58,6 +68,8 @@ def test_the_newest_recent_folder_is_filled_in(frame, tmp_path, monkeypatch):
     try:
         assert dlg.folder_box.GetValue() == str(newer)
         # A folder that no longer exists is not offered.
+        _until(lambda: dlg.folder_box.GetCount() == 2)
+        assert dlg.folder_box.GetValue() == str(newer)
         assert dlg.folder_box.GetStrings() == [str(newer), str(older)]
     finally:
         dlg.Destroy()
@@ -205,3 +217,75 @@ def test_a_model_picked_for_a_worktree_session_is_used(monkeypatch):
     blindpilot_app.MainFrame._worktree_ready(stub, "C:/proj-fix", "", "fix", "", "opus")
 
     assert picked == [("opus", "")]
+
+
+def test_a_newest_folder_that_is_gone_makes_way_for_the_next(frame, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        blindpilot_app, "_recent_folders", lambda: [str(tmp_path / "gone"), str(tmp_path)]
+    )
+    dlg = NewSessionDialog(frame)
+    try:
+        _until(lambda: dlg.folder_box.GetValue() == str(tmp_path))
+        assert dlg.folder_box.GetStrings() == [str(tmp_path)]
+    finally:
+        dlg.Destroy()
+
+
+@pytest.fixture
+def stalled_drive(monkeypatch):
+    """A drive that answers only when told to."""
+    answer = threading.Event()
+    real = blindpilot_app.os.path.isdir
+
+    def isdir(path):
+        if "stalled" not in str(path):
+            return real(path)
+        assert threading.current_thread() is not threading.main_thread(), "asked on the GUI thread"
+        return answer.wait(10)
+
+    monkeypatch.setattr(blindpilot_app.os.path, "isdir", isdir)
+    yield answer
+    answer.set()
+
+
+def test_a_stalled_drive_does_not_hold_up_new_session(frame, monkeypatch, refusals, stalled_drive):
+    monkeypatch.setattr(blindpilot_app, "_recent_folders", lambda: ["Z:/stalled"])
+    dlg = NewSessionDialog(frame)
+    try:
+        dlg._on_ok(wx.CommandEvent(wx.wxEVT_BUTTON, wx.ID_OK))
+        assert dlg.path == "" and refusals == []
+        stalled_drive.set()
+        _until(lambda: dlg.path)
+    finally:
+        dlg.Destroy()
+
+
+def test_a_folder_edited_during_the_check_is_not_accepted(
+    frame, tmp_path, monkeypatch, refusals, stalled_drive
+):
+    monkeypatch.setattr(blindpilot_app, "_recent_folders", list)
+    dlg = NewSessionDialog(frame)
+    try:
+        dlg.folder_box.SetValue("Z:/stalled")
+        dlg._on_ok(wx.CommandEvent(wx.wxEVT_BUTTON, wx.ID_OK))
+        dlg.folder_box.SetValue(str(tmp_path))
+        stalled_drive.set()
+        _until(lambda: dlg._folder_check is None)
+        assert dlg.path == "" and refusals == []
+    finally:
+        dlg.Destroy()
+
+
+def test_ok_closes_the_open_dialog_once_the_folder_is_checked(frame, tmp_path, monkeypatch):
+    monkeypatch.setattr(blindpilot_app, "_recent_folders", list)
+    dlg = NewSessionDialog(frame)
+    try:
+        dlg.folder_box.SetValue(str(tmp_path))
+        press = wx.CommandEvent(wx.wxEVT_BUTTON, wx.ID_OK)
+        wx.CallAfter(lambda: dlg.FindWindow(wx.ID_OK).ProcessWindowEvent(press))
+        giving_up = wx.CallLater(10_000, lambda: dlg.EndModal(wx.ID_CANCEL))
+        assert dlg.ShowModal() == wx.ID_OK
+        giving_up.Stop()
+        assert dlg.path == str(tmp_path)
+    finally:
+        dlg.Destroy()

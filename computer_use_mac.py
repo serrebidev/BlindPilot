@@ -83,6 +83,7 @@ def _foundation() -> ctypes.CDLL:
             "CFArrayGetValueAtIndex": ([_P, ctypes.c_long], _P),
             "CFGetTypeID": ([_P], ctypes.c_ulong),
             "CFStringGetTypeID": ([], ctypes.c_ulong),
+            "CFBooleanGetValue": ([_P], ctypes.c_bool),
             "CFStringGetLength": ([_P], ctypes.c_long),
             "CFStringGetCString": (
                 [_P, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32],
@@ -202,6 +203,13 @@ class _Element:
         finally:
             _cf_release(value)
 
+    def flag(self, name: str) -> bool:
+        value = self._copy(name)
+        try:
+            return bool(value) and _foundation().CFBooleanGetValue(value)
+        finally:
+            _cf_release(value)
+
     def elements(self, name: str) -> list[_Element]:
         """An attribute holding an array of elements, each retained."""
         array = self._copy(name)
@@ -255,6 +263,20 @@ class _Element:
             )
         finally:
             _cf_release(value)
+
+
+def _bring_forward(app: _Element) -> None:
+    """Make the app the front one. AXRaise only orders windows within their own app."""
+    services, name = _services(), _cf_string("AXFrontmost")
+    services.AXUIElementSetAttributeValue(
+        app.handle, name, _P.in_dll(_foundation(), "kCFBooleanTrue").value
+    )
+    deadline = time.monotonic() + 2
+    while not app.flag("AXFrontmost"):
+        if time.monotonic() > deadline:
+            raise ComputerUseError("The target window could not be brought forward.")
+        time.sleep(0.05)
+    time.sleep(0.2)  # The window is drawn in front a moment after the app is.
 
 
 def _explain(error: int) -> str:
@@ -407,6 +429,15 @@ class MacAXSession:
             raise ComputerUseError("The target window is minimized or has no size.")
         return round(left), round(top), round(width), round(height)
 
+    def _box_in_front(self) -> tuple[int, int, int, int]:
+        self.window_box()  # Refuses a missing or minimized window before taking focus.
+        with self._lock:
+            app = self._app
+        if app is None:
+            raise ComputerUseError("No target window is open for this conversation.")
+        _bring_forward(app)
+        return self.window_box()
+
     def control_point(self, number: int) -> tuple[int, int]:
         """The centre of a numbered control, in screen points."""
         left, top, width, height = self._control(number).box()
@@ -415,8 +446,8 @@ class MacAXSession:
         return round(left + width / 2), round(top + height / 2)
 
     def capture(self) -> bytes:
-        """A PNG of the target window, from screencapture, scaled down by sips."""
-        left, top, width, height = self.window_box()
+        """A PNG of the target window, brought to the front first, scaled down by sips."""
+        left, top, width, height = self._box_in_front()
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "window.png")
             done = subprocess.run(
@@ -451,6 +482,7 @@ class MacAXSession:
         left, top, width, height = self.window_box()
         if not (left <= x < left + width and top <= y < top + height):
             raise ComputerUseError("That point is outside the target window.")
+        self._box_in_front()
         services = _services()
         system = services.AXUIElementCreateSystemWide()
         hit = _P(0)

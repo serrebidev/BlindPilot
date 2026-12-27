@@ -9,6 +9,7 @@ suites here do.
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
@@ -70,6 +71,15 @@ _REFUSALS: list[list[str]] = []
 def refusals(never_open_a_modal_box) -> list[str]:
     """What the dialog refused, in order."""
     return never_open_a_modal_box
+
+
+def _until(done, seconds=10):
+    """Deliver what the folder checks post back from their workers."""
+    deadline = time.monotonic() + seconds
+    while not done() and time.monotonic() < deadline:
+        wx.GetApp().ProcessPendingEvents()
+        time.sleep(0.01)
+    assert done()
 
 
 def _open(frame, **kwargs) -> NewSessionDialog:
@@ -230,8 +240,9 @@ def test_local_mode_still_refuses_a_folder_that_does_not_exist(frame, refusals) 
         dlg.folder_box.SetValue(os.path.join(os.sep, "definitely", "not", "here"))
         event = wx.CommandEvent(wx.EVT_BUTTON.typeId, wx.ID_OK)
         dlg._on_ok(event)
-        assert refusals, "a missing local folder was accepted"
         assert not event.GetSkipped()
+        _until(lambda: refusals)
+        assert dlg.path == ""
     finally:
         dlg.Destroy()
 
@@ -244,6 +255,7 @@ def test_local_mode_accepts_a_name_too(frame, tmp_path) -> None:
         dlg.folder_box.SetValue(str(tmp_path))
         dlg.name_box.SetValue("Nightly build")
         dlg._on_ok(wx.CommandEvent(wx.EVT_BUTTON.typeId, wx.ID_OK))
+        _until(lambda: dlg.path)
         assert dlg.title_text == "Nightly build"
         assert dlg.path == str(tmp_path)
     finally:

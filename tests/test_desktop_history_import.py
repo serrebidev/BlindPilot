@@ -140,7 +140,9 @@ def test_approval_sends_reviewed_context_to_new_selected_backend_session(
 
         monkeypatch.setattr(app.DesktopImportDialog, "ShowModal", review)
         try:
-            frame._import_desktop_history(_entry(saved_folder), _turns())
+            frame._import_desktop_history(
+                _entry(saved_folder), _turns(), folder=app._saved_folder(saved_folder)
+            )
             assert len(requests) == 1
             backend, request = requests[0]
             assert backend == "codex"
@@ -171,7 +173,9 @@ def test_cancelling_review_opens_no_tab_and_sends_nothing(monkeypatch, tmp_path,
         monkeypatch.setattr(app, "announce", lambda *_a, **_k: None)
         monkeypatch.setattr(app.DesktopImportDialog, "ShowModal", lambda _dialog: wx.ID_CANCEL)
         try:
-            frame._import_desktop_history(_entry(str(tmp_path)), _turns(), partial=partial)
+            frame._import_desktop_history(
+                _entry(str(tmp_path)), _turns(), partial=partial, folder=str(tmp_path)
+            )
             assert frame.notebook.GetPageCount() == 1
             assert sent == []
         finally:

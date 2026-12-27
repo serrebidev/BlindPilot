@@ -502,7 +502,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.81.8"
+APP_VERSION = "0.81.9"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2059,6 +2059,23 @@ def _recent_folders() -> list[str]:
     """Folders New Session has opened, newest first."""
     found = _load_config().get("recent_folders")
     return [f for f in found if isinstance(f, str) and f] if isinstance(found, list) else []
+
+
+def _usable_folder(typed: str, default: str) -> str:
+    """The folder typed, or `default`. For a worker: a dead drive answers after many seconds."""
+    folder = os.path.expanduser(typed)
+    return os.path.abspath(folder) if typed and os.path.isdir(folder) else default
+
+
+def _saved_folder(path: str) -> str:
+    """A past conversation's folder as this computer opens it, or "". For a worker."""
+    if not path or os.path.isdir(path):
+        return path
+    # A Hermes in WSL records its own form of the path, which Windows cannot
+    # open. Translate it back before giving up, otherwise a resumed
+    # conversation quietly reopens in whatever folder happened to be current.
+    translated = wsl_path_to_windows(path)
+    return translated if translated and os.path.isdir(translated) else ""
 
 
 def _remember_folder(path: str) -> None:
@@ -6586,6 +6603,7 @@ class NewSessionDialog(wx.Dialog):
         self.worktree: Optional[tuple[str, str]] = None
         self.worktree_box: Optional[wx.CheckBox] = None
         self.branch_box: Optional[wx.TextCtrl] = None
+        self._folder_check: object = None
         self._github_serial = 0
         self._github_cancel = threading.Event()
         self._github_cancel.set()
@@ -6628,10 +6646,12 @@ class NewSessionDialog(wx.Dialog):
         else:
             # Folders used before, newest first: Up and Down walk them, and
             # the newest is filled in, because it is usually the one wanted.
-            recent = [f for f in _recent_folders() if os.path.isdir(f)]
+            recent = _recent_folders()
             self.folder_box = wx.ComboBox(
                 self, value=recent[0] if recent else "", choices=recent, style=wx.CB_DROPDOWN
             )
+            if recent:
+                threading.Thread(target=self._check_recent, args=(recent,), daemon=True).start()
         self.folder_box.SetName(
             "Folder on the remote computer, optional"
             if self._remote_label
@@ -6729,18 +6749,51 @@ class NewSessionDialog(wx.Dialog):
         """
         return self.name_box if self._remote_label else self.folder_box
 
+    def _check_recent(self, folders: list[str]) -> None:
+        for folder in folders:
+            if not os.path.isdir(folder):
+                _call_after_alive(self._drop_recent, folder)
+
+    def _drop_recent(self, folder: str) -> None:
+        """Stop offering a folder that is gone."""
+        if not self:
+            return
+        box = cast(wx.ComboBox, self.folder_box)
+        typed = box.GetValue()
+        index = box.FindString(folder, True)
+        if index != wx.NOT_FOUND:
+            box.Delete(index)
+        if typed == folder:
+            typed = box.GetString(0) if box.GetCount() else ""
+        if box.GetValue() != typed:
+            box.SetValue(typed)
+
+    def _when_checked(self, folder: str, done: Callable[[bool], None]) -> None:
+        """Tell `done` whether the folder exists, unless a newer check replaced this one."""
+        check = self._folder_check = object()
+
+        def current() -> bool:
+            return bool(self) and self._folder_check is check
+
+        def work() -> None:
+            _call_after_alive(answered, os.path.isdir(folder))
+
+        def answered(found: bool) -> None:
+            if current():
+                self._folder_check = None
+                done(found)
+
+        threading.Thread(target=work, daemon=True).start()
+        wx.CallLater(1000, lambda: announce("Checking the folder") if current() else None)
+
     def _about_models(self) -> None:
         """About the models the new session's backend offers, probed off-thread."""
         backend = self._backend_id or BACKEND_CLAUDE
         typed = self.folder_box.GetValue().strip().strip('"')
-        cwd = (
-            os.path.abspath(os.path.expanduser(typed))
-            if typed and os.path.isdir(os.path.expanduser(typed))
-            else self._default_dir
-        )
         announce(f"Reading the model list from {self._backend_name or 'the backend'}…")
 
         def work() -> None:
+            cwd = _usable_folder(typed, self._default_dir)
             options = probe_model_options(cwd, backend=backend)
             _call_after_alive(self._show_about_models, options)
 
@@ -6768,13 +6821,9 @@ class NewSessionDialog(wx.Dialog):
         backend = self._backend_id or BACKEND_CLAUDE
         invalidate_model_options(backend)
         typed = self.folder_box.GetValue().strip().strip('"')
-        cwd = (
-            os.path.abspath(os.path.expanduser(typed))
-            if typed and os.path.isdir(os.path.expanduser(typed))
-            else self._default_dir
-        )
 
         def work() -> None:
+            cwd = _usable_folder(typed, self._default_dir)
             options = probe_model_options(cwd, backend=backend)
             _call_after_alive(self._about_refreshed, dialog, options)
 
@@ -6790,12 +6839,17 @@ class NewSessionDialog(wx.Dialog):
         announce(f"Model set to {model} for the new session.")
 
     def _browse(self) -> None:
-        typed = self.folder_box.GetValue().strip().strip('"')
-        start = typed if typed and os.path.isdir(os.path.expanduser(typed)) else self._default_dir
+        typed = os.path.expanduser(self.folder_box.GetValue().strip().strip('"'))
+        if typed:
+            self._when_checked(typed, lambda found: self._browse_from(typed if found else ""))
+        else:
+            self._browse_from("")
+
+    def _browse_from(self, start: str) -> None:
         with wx.DirDialog(
             self,
             "Choose a folder for the new session",
-            defaultPath=os.path.expanduser(start),
+            defaultPath=os.path.expanduser(start or self._default_dir),
             style=wx.DD_DEFAULT_STYLE,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
@@ -6943,12 +6997,12 @@ class NewSessionDialog(wx.Dialog):
             self._reject(f"Not a repository name: {repo}")
             return
         target = os.path.join(os.path.expanduser(self._default_dir), repo.split("/")[1])
-        if os.path.isdir(target):
-            self._github_cloned(serial, repo, target, None, "")
-            return
         serial, cancelled = self._start_github(f"Cloning {repo}...")
 
         def work() -> None:
+            if os.path.isdir(target):  # Cloned before.
+                _call_after_alive(self._github_cloned, serial, repo, target, None, "")
+                return
             # Into a folder of its own first: a clone that is cancelled or cut off
             # would otherwise be taken for a finished one the next time.
             parent, name = os.path.split(target)
@@ -6980,8 +7034,7 @@ class NewSessionDialog(wx.Dialog):
     ) -> None:
         if not self or serial != self._github_serial:
             return
-        if cloned is not None or error:
-            self._finish_github()
+        self._finish_github()
         if error:
             self._reject(f"Cloning {repo} failed: {error}")
             return
@@ -7023,7 +7076,17 @@ class NewSessionDialog(wx.Dialog):
             self._reject("Type a folder path, or use the Browse button.")
             return
         path = os.path.abspath(os.path.expanduser(os.path.expandvars(typed)))
-        if not os.path.isdir(path):
+        before = self.folder_box.GetValue()
+
+        def checked(found: bool) -> None:
+            # Edited while a slow drive answered: OK is asked again for the new one.
+            if self.folder_box.GetValue() == before:
+                self._accept_folder(path, found)
+
+        self._when_checked(path, checked)
+
+    def _accept_folder(self, path: str, found: bool) -> None:
+        if not found:
             self._reject(f"That folder does not exist:\n{path}")
             return
         if self.worktree_box is not None and self.worktree_box.IsChecked():
@@ -7037,7 +7100,8 @@ class NewSessionDialog(wx.Dialog):
             self.worktree = (path, branch)
         self.path = path
         self._stop_github()
-        event.Skip()
+        if self.IsModal():
+            self.EndModal(wx.ID_OK)
 
     def _reject(self, message: str) -> None:
         # The modal below announces the message itself when it opens, so an
@@ -11624,7 +11688,11 @@ class SessionPanel(wx.Panel):
         in the mailbox. `_worker` is cleared on this thread when `done`
         drains, so it agrees with the rest of the state these handlers read.
         """
-        return self._worker is not None or getattr(self, "_codex_thread_changing", False)
+        return (
+            self._worker is not None
+            or getattr(self, "_codex_thread_changing", False)
+            or getattr(self, "_console_running", False)
+        )
 
     def send_now(self) -> None:
         """Public entry point so the frame can fire a seeded side-chat prompt."""
@@ -11846,16 +11914,29 @@ class SessionPanel(wx.Panel):
                 + (", ".join(getattr(self, "_additional_dirs", ())) or "none")
             )
             return
-        directory = Path(argument.strip('"')).expanduser()
-        if not directory.is_absolute():
-            directory = Path(self.cwd) / directory
-        if not directory.is_dir():
-            self._announce(f"Error: Directory does not exist: {directory}")
-            return
-        self._additional_dirs = tuple(
-            dict.fromkeys((*getattr(self, "_additional_dirs", ()), str(directory.resolve())))
-        )
-        self._announce(f"Added directory for subsequent messages: {directory}")
+        base = self.cwd
+
+        def work() -> None:
+            directory = Path(argument.strip('"'))
+            try:
+                directory = Path(base) / directory.expanduser()
+                found = str(directory.resolve()) if directory.is_dir() else ""
+            except (OSError, RuntimeError, ValueError):
+                found = ""
+            _call_after_alive(done, directory, found)
+
+        def done(directory: Path, found: str) -> None:
+            if not self:
+                return
+            if not found:
+                self._announce(f"Error: Directory does not exist: {directory}")
+                return
+            self._additional_dirs = tuple(
+                dict.fromkeys((*getattr(self, "_additional_dirs", ()), found))
+            )
+            self._announce(f"Added directory for subsequent messages: {directory}")
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _commandcode_command(self, raw: str) -> bool:
         """Dispatch Command Code equivalents without sending terminal commands as prompts."""
@@ -12715,6 +12796,9 @@ class SessionPanel(wx.Panel):
         if self._run_in_progress():
             self._announce(f"Error: Wait for this turn to finish, then run {command}")
             return
+        # The console resumes this conversation, so a turn beside it would write
+        # to the same one. Messages sent meanwhile wait in the queue.
+        self._console_running = True
         self._announce(f"Running {command} in Command Code's console")
         self._earcons.start_progress()
         cwd, session = self.cwd, self._session_id or ""
@@ -12733,6 +12817,7 @@ class SessionPanel(wx.Panel):
     def _commandcode_console_done(self, command: str, text: str) -> None:
         if not self:
             return
+        self._console_running = False
         self._earcons.stop_progress()
         self._response_count += 1
         number = self._response_count
@@ -12744,6 +12829,7 @@ class SessionPanel(wx.Panel):
         self._refresh_list()
         first = next((line for line in text.splitlines() if line.strip()), "")
         self._announce(f"{command}: {first}" if first else f"{command} finished")
+        self._send_queued_message()
 
     def _on_send(
         self,
@@ -13404,6 +13490,9 @@ class SessionPanel(wx.Panel):
                 return
             if speech_cancel is not None:
                 self._announce("Speech stopped")
+                return
+            if getattr(self, "_console_running", False):
+                self._announce("Command Code's console command ends by itself within a minute")
                 return
             self._announce("Error: Nothing is running to stop")
             return
@@ -18187,7 +18276,9 @@ class MainFrame(wx.Frame):
         self.chat_book: Optional[wx.Simplebook] = None
         self.chat_panel: Any = None
         pf = cfg.get("projects_folder")
-        self._projects_folder: Optional[str] = pf if pf and os.path.isdir(pf) else None
+        self._projects_folder: Optional[str] = pf or None
+        if pf:
+            threading.Thread(target=self._check_projects_folder, args=(pf,), daemon=True).start()
 
         # ----- Menu bar (gives us standard Cmd+T / Cmd+W on Mac) -----
         # Items that act on the visible session tab. Greyed out in Chat mode,
@@ -22382,6 +22473,7 @@ class MainFrame(wx.Frame):
                 error = ""
             except Exception as exc:
                 turns, partial, error = [], False, str(exc)
+            folder = _saved_folder(entry.cwd)
             _call_after_alive(
                 self._history_open_loaded,
                 serial,
@@ -22392,6 +22484,7 @@ class MainFrame(wx.Frame):
                 on_open,
                 import_desktop,
                 partial,
+                folder,
             )
 
         threading.Thread(target=work, daemon=True).start()
@@ -22449,7 +22542,16 @@ class MainFrame(wx.Frame):
             self._history_open_cancel_button.Disable()
 
     def _history_open_loaded(
-        self, serial, cancel, entry, turns, error, on_open, import_desktop=False, partial=False
+        self,
+        serial,
+        cancel,
+        entry,
+        turns,
+        error,
+        on_open,
+        import_desktop=False,
+        partial=False,
+        folder="",
     ) -> None:
         if not self or serial != self._history_open_serial:
             return
@@ -22471,7 +22573,7 @@ class MainFrame(wx.Frame):
             announce(f"Error: {entry.title} could not be read back")
             return
         if import_desktop and not entry.resumable:
-            self._import_desktop_history(entry, turns, partial=partial)
+            self._import_desktop_history(entry, turns, partial=partial, folder=folder)
             return
         if not entry.resumable:
             text = "\n\n".join(
@@ -22486,18 +22588,7 @@ class MainFrame(wx.Frame):
             finally:
                 dialog.Destroy()
             return
-        cwd = self._history_cwd()
-        if entry.cwd:
-            candidate = entry.cwd
-            if not os.path.isdir(candidate):
-                # A Hermes in WSL records its own form of the path, which
-                # Windows cannot open. Translate it back before giving up,
-                # otherwise a resumed conversation quietly reopens in whatever
-                # folder happened to be current.
-                translated = wsl_path_to_windows(candidate)
-                candidate = translated if os.path.isdir(translated) else ""
-            if candidate:
-                cwd = candidate
+        cwd = folder or self._history_cwd()
         panel = self._add_session(cwd, open_main_chat=False)
         # restore_history reports the conversation's name, which is what
         # renames the tab: that title is what tells this conversation apart
@@ -22514,14 +22605,19 @@ class MainFrame(wx.Frame):
             on_open(panel)
 
     def _import_desktop_history(
-        self, entry: HistoryEntry, turns: List[HistoryTurn], *, partial: bool = False
+        self,
+        entry: HistoryEntry,
+        turns: List[HistoryTurn],
+        *,
+        partial: bool = False,
+        folder: str = "",
     ) -> None:
         """Ask for approval, then send reviewed context to a new session."""
         target_backend = self.current_backend()
         current_cwd = self._history_cwd()
         saved_cwd = entry.cwd
-        fallback = not saved_cwd or not os.path.isdir(saved_cwd)
-        cwd = saved_cwd if saved_cwd and not fallback else current_cwd
+        fallback = not folder
+        cwd = folder or current_cwd
         if fallback:
             reason = (
                 f"Saved project folder unavailable: {saved_cwd}"
@@ -22932,6 +23028,14 @@ class MainFrame(wx.Frame):
             item.SetHelp(
                 f"{backend_label(self._backend)} cannot compact. Start a new conversation instead."
             )
+
+    def _check_projects_folder(self, folder: str) -> None:
+        def gone() -> None:
+            if self and self._projects_folder == folder:
+                self._projects_folder = None
+
+        if not os.path.isdir(folder):
+            _call_after_alive(gone)
 
     def _set_projects_folder(self) -> Optional[str]:
         """Choose and remember the parent folder that holds the projects."""

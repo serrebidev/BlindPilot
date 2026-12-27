@@ -233,3 +233,30 @@ def test_linux_clicks_only_once_the_target_window_is_in_front(monkeypatch, comes
         with pytest.raises(ComputerUseError, match="did not come to the front"):
             session.click(20, 30)
         assert mice == []
+
+
+@pytest.mark.parametrize("comes_forward", [True, False])
+def test_mac_brings_the_app_forward_before_a_picture(monkeypatch, comes_forward):
+    """AXRaise left the app behind Finder, so the picture showed Finder."""
+    import computer_use_mac as mac
+    from computer_use import ComputerUseError
+
+    asked = []
+    clock = count()
+    monkeypatch.setattr(mac.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mac.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(mac, "_cf_string", lambda name: name)
+    monkeypatch.setattr(mac, "_foundation", lambda: None)
+    monkeypatch.setattr(mac, "_P", SimpleNamespace(in_dll=lambda *_a: SimpleNamespace(value=1)))
+    services = SimpleNamespace(AXUIElementSetAttributeValue=lambda *call: asked.append(call))
+    monkeypatch.setattr(mac, "_services", lambda: services)
+    session = mac.MacAXSession()
+    session._app = SimpleNamespace(handle=5, flag=lambda _name: comes_forward)
+    monkeypatch.setattr(session, "window_box", lambda: (0, 0, 10, 10))
+    run = Mock(side_effect=RuntimeError("picture taken"))
+    monkeypatch.setattr(mac.subprocess, "run", run)
+    error = RuntimeError if comes_forward else ComputerUseError
+    with pytest.raises(error, match="picture taken" if comes_forward else "brought forward"):
+        session.capture()
+    assert asked == [(5, "AXFrontmost", 1)]
+    assert run.called is comes_forward

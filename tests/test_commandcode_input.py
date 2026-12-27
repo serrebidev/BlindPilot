@@ -1,5 +1,6 @@
 """Queue and steering use the GUI's drained turn boundary, including late Enter."""
 
+import queue
 import threading
 from types import MethodType, SimpleNamespace
 
@@ -219,12 +220,27 @@ def test_effort_is_applied_and_invalid_effort_preserves_input():
     assert len(choices) == 1
 
 
-def test_add_dir_is_passed_to_next_turn_without_splitting_spaces(tmp_path):
+@pytest.fixture
+def answers(monkeypatch):
+    """What workers hand back to the window, run when the test says so."""
+    waiting = queue.Queue()
+    monkeypatch.setattr(app, "_call_after_alive", lambda *call: waiting.put(call))
+    monkeypatch.setattr(app.wx, "CallAfter", lambda *call: waiting.put(call))
+
+    def deliver():
+        function, *args = waiting.get(timeout=10)
+        function(*args)
+
+    return deliver
+
+
+def test_add_dir_is_passed_to_next_turn_without_splitting_spaces(tmp_path, answers):
     tab = panel()
     directory = tmp_path / "shared project"
     directory.mkdir()
     tab.prompt.SetValue(f'/add-dir "{directory}"')
     tab._on_send()
+    answers()
     tab.prompt.SetValue("read shared files")
     tab._on_send()
     finish(tab)
@@ -360,3 +376,29 @@ def test_stop_silences_the_independent_voice_after_the_turn():
     app.SessionPanel._on_stop(tab)
     assert silenced.wait(2)
     assert tab.announced[-1] == "Speech stopped"
+
+
+def test_a_message_sent_during_a_console_command_waits_for_it(monkeypatch, answers):
+    """The console resumes the same conversation, so a turn must not run beside it."""
+    tab = panel()
+    tab._worker = None
+    tab._rows = []
+    tab._refresh_list = lambda: None
+    release = threading.Event()
+
+    def console(_command, _cwd, _session):
+        release.wait(10)
+        return "Context: 10%"
+
+    monkeypatch.setattr(commandcode_backend, "commandcode_console_command", console)
+    tab._run_in_progress = MethodType(app.SessionPanel._run_in_progress, tab)
+    tab._commandcode_console_done = MethodType(app.SessionPanel._commandcode_console_done, tab)
+    app.SessionPanel._run_commandcode_console(tab, "/context")
+    tab.prompt.SetValue("hello")
+    tab._on_send()
+    assert tab.sent == [] and len(tab._pending_messages) == 1
+    app.SessionPanel._run_commandcode_console(tab, "/usage")
+    assert "Wait for this turn to finish" in tab.announced[-1]
+    release.set()
+    answers()
+    assert [sent[0] for sent in tab.sent] == ["hello"]

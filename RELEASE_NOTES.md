@@ -1,3 +1,9 @@
+# BlindPilot 0.81.9
+
+- **Computer use on Mac:** the app being used now comes to the front before a picture or a click. Before, the picture could show another app's window.
+- **Network drives:** a folder on a drive that does not answer no longer freezes BlindPilot in New Session, at startup, in `/add-dir`, or when you open a past conversation. If a check in New Session takes more than a second, you hear "Checking the folder".
+- **Command Code:** a message you send while a console command such as `/context` is running now waits in the queue and goes out when the command ends.
+
 # BlindPilot 0.81.8
 
 This release fixes problems found by reading the rest of BlindPilot's code.

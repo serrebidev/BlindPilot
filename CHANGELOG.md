@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.81.9 - 2026-12-26
+
+On macOS, computer use raised the target window without bringing its app forward, so a picture could show whatever covered it. The app is now made the front one before a picture or a click, and the action is refused if it does not come forward.
+
+Whether a folder exists is now asked away from the window's thread: in New Session, at startup, in `/add-dir`, and when a past conversation is opened. A network drive that did not answer used to freeze BlindPilot for as long as it took.
+
+While a Command Code console command runs, a message sent in that tab waits in the queue. Before, a turn could start beside it on the same conversation.
+
 ## v0.81.8 - 2026-12-26
 
 The rest of the code was read for bugs. In the setup wizard, a sign-in you stopped still reported its result on whichever agent was selected next. A Copilot turn was reported as failed after an error Copilot had recovered from. Claude Code errors whose request ID contained 401 were taken for a sign-in problem. Computer use said a window had disappeared when it was not responding.
