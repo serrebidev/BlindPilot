@@ -302,6 +302,9 @@ class BrynifyHost:
                         "A file for this message did not arrive; send it again.",
                     )
                     return
+                if len(attachments) >= 5 or path.stat().st_size > rp.MAX_UPLOAD:
+                    self._reply_error(request_id, "Send at most five files of up to 20 MB each.")
+                    return
                 attachments.append((name, path.read_bytes()))
                 used.append(path)
         sent, queued, error = self._backend.send(conversation, text, attachments)
@@ -419,6 +422,9 @@ class BrynifyHost:
                 request_id,
                 f"Send that file again from where it stopped ({have} bytes received).",
             )
+            return
+        if size > rp.MAX_UPLOAD or have + len(piece) > rp.MAX_UPLOAD:
+            self._reply_error(request_id, "Files must be at most 20 MB each.")
             return
         if size and have + len(piece) > size:
             self._reply_error(request_id, "That file is not the size it said it was.")

@@ -205,3 +205,74 @@ def test_chat_speech_modes_do_not_queue_full_documents(chat, monkeypatch):
     chat._queue_response_announcement("quiet")
     chat._flush_response_announcement()
     assert len(spoken) == 1
+
+
+def test_chat_followups_keep_order_and_preserve_draft(chat, monkeypatch):
+    account = chat.selected_account()
+    model = chat.model_combo.GetStringSelection()
+    chat._ensure_conversation("question", account, model)
+    chat.generating = True
+    for text in ("one", "two", "three"):
+        chat.message_input.SetValue(text)
+        chat.on_send(None)
+    chat.message_input.SetValue("draft")
+    chat._return_followups(last_only=True)
+    sent = []
+    monkeypatch.setattr(chat, "_start_generation", lambda *a, **kw: sent.append(True))
+    chat.assistant_buffer = "answer"
+    chat._generation_finished(None)
+    assert sent == [True]
+    assert chat.db.last_message(chat.current_conversation_id).content == "one"
+    assert chat.message_input.GetValue() == "three\n\ndraft"
+    chat.model_combo.SetSelection(1)
+    chat._send_next_followup()
+    assert chat.message_input.GetValue() == "two\n\nthree\n\ndraft"
+    assert sent == [True]
+
+
+def test_chat_delete_is_scoped_and_removes_attachments(chat):
+    from accessible_ai.models import MessageAttachment
+
+    db = chat.db
+    first = db.create_conversation(Conversation(title="A"))
+    other = db.create_conversation(Conversation(title="B"))
+    ids = [
+        db.add_message(
+            Message(
+                conversation_id=c,
+                role="user",
+                content=str(i),
+                attachments=[MessageAttachment(filename="a", data=b"a")],
+            )
+        )
+        for i, c in enumerate((first, first, other, first))
+    ]
+    with pytest.raises(ValueError):
+        db.delete_message(first, ids[2], following=True)
+    db.delete_message(first, ids[0], following=False)
+    assert [m.id for m in db.list_messages(first)] == [ids[1], ids[3]]
+    db.delete_message(first, ids[1], following=True)
+    assert not db.list_messages(first)
+    assert db.list_messages(other)[0].attachments[0].data == b"a"
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM message_attachments").fetchone()[0] == 1
+
+
+def test_percentage_compaction_and_list_times(chat, monkeypatch):
+    from session_history import message_time
+
+    chat._context_threshold = 100
+    chat.history_entries = [Message(content="a" * 49) for _ in range(8)]
+    assert not chat._should_compact()
+    chat.current_system_prompt = "a" * 8
+    assert chat._should_compact()
+    chat.history_entries.pop()
+    assert not chat._should_compact()
+    row = _rows("test")[0]
+    assert not message_time(0, "relative")
+    monkeypatch.setattr(app.SETTINGS, "message_times", "relative")
+    assert app._list_row(row).label.endswith("just now")
+    chat.message_times = "absolute"
+    assert chat._history_list_label(chat.history_entries[0]).endswith(
+        message_time(chat.history_entries[0].timestamp, "absolute")
+    )

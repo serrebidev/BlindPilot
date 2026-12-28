@@ -226,6 +226,7 @@ from session_history import (
     HistoryTurn,
     claude_project_slug,
     describe_age,
+    message_time,
     list_history,
     load_desktop_import,
     load_turns,
@@ -503,7 +504,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.83.1"
+APP_VERSION = "0.83.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -2860,7 +2861,7 @@ def _flatten(text: str) -> str:
 
 
 def _list_row(row: Row) -> Row:
-    label = message_preview(row.label)
+    label = message_preview(row.label) + message_time(row.timestamp, SETTINGS.message_times)
     return row if label is row.label else replace(row, label=label)
 
 
@@ -3215,6 +3216,8 @@ class _Settings:
     def __init__(self) -> None:
         cfg = _load_config()
         self.live_rows = bool(cfg.get("live_rows", True))
+        times = cfg.get("message_times")
+        self.message_times = times if times in ("relative", "absolute") else "off"
         detail = cfg.get("tool_detail")
         self.tool_detail = detail if isinstance(detail, str) and detail in TOOL_DETAIL else "all"
         self.speak_live = bool(cfg.get("speak_live", True))
@@ -3310,6 +3313,7 @@ class _Settings:
         cfg = _load_config()
         cfg["live_rows"] = self.live_rows
         cfg["tool_detail"] = self.tool_detail
+        cfg["message_times"] = self.message_times
         cfg["speak_live"] = self.speak_live
         cfg["sounds_enabled"] = self.sounds_enabled
         cfg["narration"] = self.narration
@@ -6713,7 +6717,7 @@ class NewSessionDialog(wx.Dialog):
             self.folder_box = wx.ComboBox(
                 self, value=recent[0] if recent else "", choices=recent, style=wx.CB_DROPDOWN
             )
-            if recent:
+            if recent or backend_id in (BACKEND_CODEX, BACKEND_ANTIGRAVITY):
                 threading.Thread(target=self._check_recent, args=(recent,), daemon=True).start()
         self.folder_box.SetName(
             tr("Folder on the remote computer, optional")
@@ -6816,6 +6820,23 @@ class NewSessionDialog(wx.Dialog):
         for folder in folders:
             if not os.path.isdir(folder):
                 _call_after_alive(self._drop_recent, folder)
+
+        if self._backend_id in (BACKEND_CODEX, BACKEND_ANTIGRAVITY):
+            seen = {os.path.normcase(os.path.normpath(path)) for path in folders}
+            extra = []
+            for entry in list_history(self._backend_id, limit=1000):
+                path = entry.cwd
+                key = os.path.normcase(os.path.normpath(path))
+                if key not in seen and os.path.isabs(path):
+                    seen.add(key)
+                    if os.path.isdir(path):
+                        extra.append(path)
+            if extra:
+                _call_after_alive(self._append_workspaces, extra)
+
+    def _append_workspaces(self, folders: list[str]) -> None:
+        if self:
+            cast(wx.ComboBox, self.folder_box).AppendItems(folders)
 
     def _drop_recent(self, folder: str) -> None:
         """Stop offering a folder that is gone."""
@@ -7663,6 +7684,8 @@ class HistoryDialog(wx.Dialog):
         # Names, groups and hiding are BlindPilot's own: no backend's files change.
         add("Rena&me…\tF2", self._rename, chosen)
         add("&Groups…\tCtrl+G", self._edit_groups, chosen)
+        pinned = entry is not None and _history_key(entry) in self._pinned
+        add("Un&pin\tCtrl+P" if pinned else "&Pin\tCtrl+P", self._toggle_pin, chosen)
         hidden = entry is not None and _history_key(entry) in self._hidden()
         add("&Bring Back\tDelete" if hidden else "Hi&de\tDelete", self._toggle_hidden, chosen)
         menu.AppendSeparator()
@@ -7736,6 +7759,10 @@ class HistoryDialog(wx.Dialog):
         cfg = _load_config()
         names = cfg.get("conversation_names")
         hidden = cfg.get("hidden_conversations")
+        pins = cfg.get("pinned_conversations")
+        self._pinned = (
+            {key for key in pins if isinstance(key, str)} if isinstance(pins, list) else set()
+        )
         self._names = dict(names) if isinstance(names, dict) else {}
         self._hidden_keys = set(hidden) if isinstance(hidden, list) else set()
         self._groups = conversation_groups(cfg)
@@ -7765,6 +7792,8 @@ class HistoryDialog(wx.Dialog):
         parts = [self._title(entry) or "(untitled)", describe_age(entry.modified)]
         if not entry.resumable:
             parts.append("FreeBuff Desktop, read only")
+        if _history_key(entry) in getattr(self, "_pinned", ()):
+            parts.append(tr("pinned"))
         if _history_key(entry) in self._hidden():
             parts.append("hidden")
         groups = getattr(self, "_groups", {}).get(_history_key(entry))
@@ -7876,6 +7905,8 @@ class HistoryDialog(wx.Dialog):
         ]
         order = _HISTORY_SORTS[max(0, self.sort_picker.GetSelection())]
         self._shown = sort_history(matching, order, self._title)
+        if self._pinned:
+            self._shown.sort(key=lambda entry: _history_key(entry) not in self._pinned)
         self.list_box.Set([self._label_for(entry) for entry in self._shown])
         if self._shown:
             self.list_box.SetSelection(self._shown.index(keep) if keep in self._shown else 0)
@@ -8065,6 +8096,18 @@ class HistoryDialog(wx.Dialog):
         )
         self.list_box.SetFocus()
 
+    def _toggle_pin(self) -> None:
+        entry = self._current()
+        if entry is None:
+            return
+        key = _history_key(entry)
+        pins = self._pinned ^ {key}
+        if not _save_config({**_load_config(), "pinned_conversations": sorted(pins)}):
+            announce(_SAVE_FAILED)
+            return
+        self._refresh(entry)
+        announce(tr("Pinned.") if key in pins else tr("Unpinned."))
+
     def _toggle_hidden(self) -> None:
         """Delete: hide this conversation from the list, or bring it back."""
         entry = self._current()
@@ -8121,6 +8164,9 @@ class HistoryDialog(wx.Dialog):
                 event.Skip()
                 return
             self._accept()
+            return
+        if self.list_box.HasFocus() and key == ord("P") and event.CmdDown():
+            self._toggle_pin()
             return
         if self.list_box.HasFocus() and key == wx.WXK_F2:
             self._rename()
@@ -13066,7 +13112,7 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue("")
             self.clear_conversation()
             return
-        if low == "/compact":
+        if low == "/compact" and worker_extra is None:
             self.prompt.SetValue("")
             self.compact_conversation()
             return
@@ -13943,6 +13989,8 @@ class SessionPanel(wx.Panel):
                     )
                 )
             self._rows.extend(parse_response(turn.response, number))
+        for row in self._rows:
+            row.timestamp = 0
         self._refresh_list()
 
     def restore_history(self, entry: HistoryEntry, turns: List[HistoryTurn]) -> None:
@@ -14024,6 +14072,9 @@ class SessionPanel(wx.Panel):
                 self._stream_response = number
                 self._on_decision(json.dumps(turn.decision), refresh=False, speak=False)
                 self._stream_response = None
+        # Most agent transcripts have no per-message clock. Never date them at reopen.
+        for row in self._rows:
+            row.timestamp = 0
         self._refresh_list()
         self._on_title(self, entry.title)
         # Picks up the restored session: relabels the backend line, and gives
@@ -18649,14 +18700,6 @@ class MainFrame(wx.Frame):
                 "so only its actions and its answer are shown"
             ),
         )
-        self._text_view_item = options_menu.AppendCheckItem(
-            wx.ID_ANY,
-            menu_label("Responses as a read-only te&xt field"),
-            tr(
-                "Show the responses as a read-only edit field, one row per line, "
-                "so NVDA can review and select across them"
-            ),
-        )
         silent_response_item = options_menu.Append(
             wx.ID_ANY,
             menu_label("Silen&t until the response mode"),
@@ -18674,6 +18717,29 @@ class MainFrame(wx.Frame):
                 self._set_tool_detail(chosen)
 
             self.Bind(wx.EVT_MENU, _gui_work(label, choose_detail), item)
+        detail_menu.AppendSeparator()
+        self._text_view_item = detail_menu.AppendCheckItem(
+            wx.ID_ANY,
+            menu_label("Responses as a read-only te&xt field"),
+            tr(
+                "Show the responses as a read-only edit field, one row per line, "
+                "so NVDA can review and select across them"
+            ),
+        )
+        times_menu = wx.Menu()
+        for mode, caption in (
+            ("off", "Off"),
+            ("relative", "Relative time"),
+            ("absolute", "Date and time"),
+        ):
+            time_item = times_menu.AppendRadioItem(wx.ID_ANY, tr(caption))
+            time_item.Check(SETTINGS.message_times == mode)
+
+            def change_time(_event: wx.CommandEvent, value: str = mode) -> None:
+                self._set_message_times(value)
+
+            self.Bind(wx.EVT_MENU, _gui_work(caption, change_time), time_item)
+        options_menu.AppendSubMenu(times_menu, tr("Message times in lists"))
         options_menu.AppendSubMenu(
             detail_menu,
             menu_label("Answer &Detail"),
@@ -19388,7 +19454,7 @@ class MainFrame(wx.Frame):
                 return
         event.Skip()
 
-    def _ensure_chat_panel(self):
+    def _ensure_chat_panel(self, *, background: bool = False):
         if self.chat_panel is not None:
             return self.chat_panel
         book = self.chat_book
@@ -19402,7 +19468,7 @@ class MainFrame(wx.Frame):
             book.Hide()
         try:
             self.chat_book = book
-            return self._add_chat_tab()
+            return self._add_chat_tab(background=background)
         except Exception:
             if book.GetPageCount() == 0:
                 self._root_sizer.Detach(book)
@@ -19410,7 +19476,7 @@ class MainFrame(wx.Frame):
                 self.chat_book = None
             raise
 
-    def _add_chat_tab(self):
+    def _add_chat_tab(self, *, background: bool = False):
         """Open one more Chat conversation as a tab and show it."""
         from chat_integration import create_chat_panel
 
@@ -19421,16 +19487,19 @@ class MainFrame(wx.Frame):
             self._set_status_text,
             announce,
             model_order=self._chat_model_order,
+            background=background,
         )
         panel.refresh_models_item = self._chat_refresh_item
         panel.history_list_view_item = self._chat_history_list_item
         panel.history_text_view_item = self._chat_history_text_item
+        panel.message_times = SETTINGS.message_times
         panel.on_title_changed = lambda p=panel: self._relabel_chat_tab(p)
         panel.send_with_ctrl_enter = lambda: SETTINGS.send_with_ctrl_enter
-        self.chat_panel = panel
+        if not background or self.chat_panel is None:
+            self.chat_panel = panel
         self._changing_chat_tabs = True
         try:
-            book.AddPage(panel, _chat_tab_label(panel), select=True)
+            book.AddPage(panel, _chat_tab_label(panel), select=not background)
         finally:
             self._changing_chat_tabs = False
         self._sync_tab_switcher()
@@ -22436,6 +22505,23 @@ class MainFrame(wx.Frame):
                         page._select_row(position)
                         break
 
+    def _set_message_times(self, mode: str) -> None:
+        SETTINGS.message_times = mode
+        if not SETTINGS.save():
+            announce(_SAVE_FAILED)
+        if not SETTINGS.text_view:
+            for page in self._session_panels():
+                selected = page._selected_row()
+                page.responses.Set([_list_row(row) for row in page._displayed])
+                if selected >= 0:
+                    page._select_row(selected)
+        if self.chat_book:
+            for index in range(self.chat_book.GetPageCount()):
+                chat: Any = self.chat_book.GetPage(index)
+                chat.message_times = mode
+                if chat.history_entries:
+                    chat._switch_history_view(0)
+
     def _set_tool_detail(self, mode: str) -> None:
         SETTINGS.tool_detail = mode
         self._apply_tool_detail()
@@ -23967,6 +24053,12 @@ def take_handed_links() -> list[str]:
     return links
 
 
+def _announce_background_launch(frame: MainFrame) -> None:
+    # wx.App.IsActive() starts true even when Windows never activated the frame.
+    if frame and wx.GetActiveWindow() is None:
+        announce(tr("BlindPilot is open in the background. Press Alt+Tab to switch to it."))
+
+
 def _raise_running_copy() -> bool:
     """Bring the BlindPilot that is already running to the front (Windows).
 
@@ -23990,8 +24082,7 @@ def _raise_running_copy() -> bool:
         if hwnd:
             if user32.IsIconic(hwnd):
                 user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(hwnd)
-            return True
+            return bool(user32.SetForegroundWindow(hwnd))
     return False
 
 
@@ -24007,7 +24098,7 @@ Ctrl+0: Express, every Agent tab in one list: Enter switches, Shift+Enter reads 
 Ctrl+Shift+4 (Cmd+Option+4 on a Mac): Usage Limits and Spending, how much of each agent's limit is used and left, when it resets, and what API credits have cost.
 Ctrl+Shift+G: call Muse (muse.ai), or hang up.
 Ctrl+S: new muse.ai side chat in its own tab, in a muse.ai session.
-Ctrl+O or Ctrl+Shift+H: Recent Conversations, in Agent or Chat mode. It opens on the list: Enter opens one, and Tab goes to Search. In the Agent list, F2 renames, Delete hides, Ctrl+G sets groups, Ctrl+Shift+V filters, and the Applications key has every action.
+Ctrl+O or Ctrl+Shift+H: Recent Conversations, in Agent or Chat mode. It opens on the list: Enter opens one, and Tab goes to Search. In the Agent list, F2 renames, Ctrl+P pins or unpins, Delete hides, Ctrl+G sets groups, Ctrl+Shift+V filters, and the Applications key has every action.
 Ctrl+G: Hermes conversations, when Hermes is the backend.
 Ctrl+Shift+E: model and effort. Ctrl+Shift+M: cycle permission modes.
 Ctrl+Shift+T: turn status. Ctrl+Shift+J: task list. Ctrl+Shift+D: changed files.
@@ -24050,6 +24141,8 @@ Applications key: the row's actions.
 Left and Right in a list: switch message groups. Enter reads the full message.
 Ctrl+Shift+F: attach files. In Chat, Alt+N focuses attachments and Delete removes selected files.
 In Chat Recent Conversations, F2 renames and Ctrl+P pins or unpins.
+In Chat, send during a reply to queue text. Ctrl+Shift+Backspace in the message box takes the last queued message back. Escape stops and returns queued text.
+In Chat History, Delete removes one saved message. Shift+Delete removes that message and everything after it. Both ask first.
 With Linda on Linux, letters and numbers here need First-letter navigation off in Linda's keyboard settings, or Options, Responses as a read-only text field.
 C: copy the response, without your message. Shift+C: copy the row. Ctrl+Shift+C: copy its last code block.
 Ctrl+F: search. F3, Shift+F3: next and previous match.
@@ -24180,7 +24273,11 @@ def main() -> int:
             hand_over_link(link)
         if not _raise_running_copy():
             wx.MessageBox(
-                tr("BlindPilot is already running."), APP_NAME, wx.OK | wx.ICON_INFORMATION
+                tr("BlindPilot is already running. Press Alt+Tab to switch to it.")
+                if platform.system() == "Windows"
+                else tr("BlindPilot is already running."),
+                APP_NAME,
+                wx.OK | wx.ICON_INFORMATION,
             )
         return 0
 
@@ -24265,6 +24362,8 @@ def main() -> int:
                 announce,
                 tr("BlindPilot {APP_VERSION} is installed and open.", APP_VERSION=APP_VERSION),
             )
+        elif platform.system() == "Windows":
+            wx.CallLater(1200, _announce_background_launch, frame)
         if frame.automatic_update_check_enabled():
             wx.CallLater(frame.startup_update_delay(), frame.check_for_updates_silently)
         # Abandoned downloads are tens of megabytes each.

@@ -502,3 +502,8 @@ def frame(wx_app):
         yield window
     finally:
         window.Destroy()
+
+
+@pytest.fixture(autouse=True)
+def no_personal_antigravity_history(monkeypatch):
+    monkeypatch.setattr("google_worker.read_antigravity_history", lambda *args: ([], []))

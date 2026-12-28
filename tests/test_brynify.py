@@ -248,3 +248,13 @@ def test_a_connection_cut_mid_answer_is_an_error_not_a_crash():
 
     result = BrynifyClient(token="t", transport=cut).inbox(1)
     assert not result.ok and "Could not reach" in result.error
+
+
+def test_remove_another_device_signs_it_out_and_handles_already_removed():
+    transport = ScriptedTransport([_json({"error": "not_found"}, status=404)])
+    client = _client(transport, device_id="here")
+    assert not client.remove_other_device("here").ok
+    assert not client.remove_other_device("").ok
+    assert client.remove_other_device("other/pc").ok
+    assert transport.calls[0]["method"] == "DELETE"
+    assert transport.calls[0]["url"].endswith("/devices/other%2Fpc?sign_out=true")

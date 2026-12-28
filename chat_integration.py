@@ -107,6 +107,7 @@ def create_chat_panel(
     set_status: Callable[[str], None],
     speak: Callable[[str], None],
     model_order: str = "newest",
+    background: bool = False,
 ) -> ChatPanel:
     _configure_chat_logging()
     path = database_path()
@@ -122,6 +123,7 @@ def create_chat_panel(
         set_status,
         speak,
         model_order=model_order,
+        background=background,
     )
     global _IMPORT_REPORTED
     if imported is not None and not _IMPORT_REPORTED:

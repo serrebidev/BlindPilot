@@ -1588,3 +1588,25 @@ def test_a_folders_older_hermes_conversation_survives_many_newer_elsewhere(home:
     ]
     _write_hermes(home, [{"id": "here", "title": "Here"}, *elsewhere], [])
     assert [entry.title for entry in list_history("hermes", HERMES_CWD)] == ["Here"]
+
+
+def test_antigravity_history_filters_workspaces_and_joins_chunks(monkeypatch, tmp_path):
+    def history(*args):
+        if args:
+            assert args == ("first", str(tmp_path))
+            return [], [(True, "Q"), (True, "1"), (False, "A"), (False, "1"), (True, "Q2")]
+        return [
+            {
+                "sessionId": "first",
+                "cwd": str(tmp_path),
+                "updatedAt": "2026-10-12T10:00:00Z",
+                "title": "Test",
+            },
+            {"sessionId": "other", "cwd": str(tmp_path / "other")},
+            {},
+        ], []
+
+    monkeypatch.setattr("google_worker.read_antigravity_history", history)
+    entries = list_history("antigravity", str(tmp_path))
+    assert len(entries) == 1 and entries[0].modified > 0
+    assert [(t.prompt, t.response) for t in load_turns(entries[0])] == [("Q1", "A1"), ("Q2", "")]

@@ -109,3 +109,15 @@ def test_the_first_conversation_is_said_when_the_list_fills_under_focus(dialog, 
     monkeypatch.setattr(dialog.list_box, "HasFocus", lambda: False)
     dialog._history_loaded(dialog._load_serial, [ONE, TWO], "")
     assert dialog.said[-1] == "2 conversations"
+
+
+def test_agent_pin_stays_first_and_keeps_selection(dialog):
+    dialog.list_box.SetSelection(dialog._shown.index(TWO))
+    dialog._toggle_pin()
+    dialog._refresh()
+    assert dialog._shown == [TWO, ONE]
+    assert dialog._current() == TWO
+    assert "Unpin" in _actions(dialog)
+    dialog._toggle_pin()
+    assert dialog._shown == [ONE, TWO]
+    assert dialog._current() == TWO

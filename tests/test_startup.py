@@ -322,3 +322,36 @@ def test_the_configured_appearance_is_applied_before_any_window_exists(monkeypat
     assert blindpilot_app.main() == 0
     assert ("appearance", appearance_enum.Dark) in events
     assert events.index(("appearance", appearance_enum.Dark)) < events.index("frame")
+
+
+def test_windows_reports_denied_foreground_request(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    import blindpilot_app as app
+
+    user32 = SimpleNamespace(
+        FindWindowW=lambda *_: 123,
+        IsIconic=lambda hwnd: False,
+        SetForegroundWindow=lambda hwnd: 0,
+    )
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    monkeypatch.setattr(app.platform, "system", lambda: "Windows")
+    assert not app._raise_running_copy()
+    user32.SetForegroundWindow = lambda hwnd: 1
+    assert app._raise_running_copy()
+
+
+def test_background_launch_cue_only_for_a_live_inactive_app(monkeypatch):
+    import blindpilot_app as app
+
+    heard = []
+    monkeypatch.setattr(app, "announce", heard.append)
+    monkeypatch.setattr(app.wx, "GetActiveWindow", lambda: active)
+    active = object()
+    app._announce_background_launch(active)
+    active = None
+    app._announce_background_launch(None)
+    assert not heard
+    app._announce_background_launch(object())
+    assert len(heard) == 1 and "Alt+Tab" in heard[0]

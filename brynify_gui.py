@@ -21,7 +21,10 @@ SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import mimetypes
+import uuid
 import itertools
 import shutil
 import tempfile
@@ -65,7 +68,11 @@ def _borrowed_prompt(panel: Any, text: str, files: list[str]) -> Iterator[None]:
 class BrynifyGuiBackend:
     """HostBackend over the frame's session tabs (see brynify_host)."""
 
-    def __init__(self, frame: Any, staging_dir: Path) -> None:
+    def __init__(
+        self, frame: Any, staging_dir: Path, share_chats: Callable[[], bool] = lambda: False
+    ) -> None:
+        self._share_chats = share_chats
+        self._chat_database: Any = None
         self._frame = frame
         self._staging = staging_dir
         self._panels: dict[str, Any] = {}
@@ -129,6 +136,117 @@ class BrynifyGuiBackend:
 
     # -- conversations ----------------------------------------------------------
 
+    def _chat_db(self) -> Any:
+        if self._chat_database is None:
+            from chat_integration import Database, database_path
+
+            self._chat_database = Database(database_path())
+        return self._chat_database
+
+    def _chat_id(self, conversation: str) -> int:
+        value = conversation.removeprefix("chat-")
+        if (
+            not conversation.startswith("chat-")
+            or not self._share_chats()
+            or not value.isascii()
+            or not value.isdecimal()
+            or len(value) > 18
+        ):
+            raise _GuiFailed("That chat is unavailable.")
+        return int(value)
+
+    def _open_chats(self) -> dict[int, Any]:
+        book = getattr(self._frame, "chat_book", None)
+        if book is None:
+            return {}
+        chats = {}
+        for index in range(book.GetPageCount()):
+            page = book.GetPage(index)
+            key = page.current_conversation_id
+            if key is not None and (key not in chats or page.generating):
+                chats[key] = page
+        return chats
+
+    def _chat_view(self, conversation: str) -> HostView:
+        key = self._chat_id(conversation)
+        db = self._chat_db()
+        chat = db.get_conversation(key)
+        if not chat:
+            raise _GuiFailed("That chat is unavailable.")
+        messages = db.list_messages(key, include_attachments=False)
+
+        def live() -> tuple[bool, str, str]:
+            page = self._open_chats().get(key)
+            if page and page.generating:
+                return True, page.assistant_buffer, page.assistant_reasoning
+            return False, "", ""
+
+        running, text, reasoning = self._call_gui(live)
+        self._chat_id(conversation)
+        return HostView(
+            title=chat.title,
+            model=chat.model,
+            provider_kind="chat",
+            running=running,
+            text=text,
+            reasoning=reasoning,
+            stream_name=chat.model,
+            turn=len(messages),
+            generation=len(messages),
+            messages=[{"id": m.id, "role": m.role, "content": m.content} for m in messages],
+        )
+
+    def _send_chat(
+        self, conversation: str, text: str, attachments: list[tuple[str, bytes]]
+    ) -> tuple[bool, bool, str]:
+        from accessible_ai.models import MessageAttachment
+
+        files = [
+            MessageAttachment(
+                filename=Path(name).name,
+                data=data,
+                mime_type=mimetypes.guess_type(name)[0] or "application/octet-stream",
+            )
+            for name, data in attachments
+        ]
+        key = self._chat_id(conversation)
+        db = self._chat_db()
+        chat = db.get_conversation(key)
+        if not chat or not chat.account_id or not chat.model or not text.strip():
+            raise _GuiFailed("Choose a saved chat with an account and model and type a message.")
+        account = db.get_account(chat.account_id)
+        if not account:
+            raise _GuiFailed("The saved Chat account is unavailable.")
+        profile = db.get_profile(chat.profile_id) if chat.profile_id else None
+        messages = db.list_messages(key)
+        models = db.get_cached_models(chat.account_id)
+
+        def send() -> None:
+            self._chat_id(conversation)
+            page = self._open_chats().get(key)
+            if not page:
+                if self._frame.chat_book is None:
+                    page = self._frame._ensure_chat_panel(background=True)
+                else:
+                    page = self._frame._add_chat_tab(background=True)
+                page._show_conversation(chat, profile, messages, models, background=True)
+            if page.generating or page._recovery_busy or page.closing:
+                raise _GuiFailed("Wait for this chat to finish.")
+            computer = page._computer_sessions.get(key)
+            if computer and not computer.stopped.is_set():
+                raise _GuiFailed("End local computer use before sending remotely.")
+            selected = page.selected_account()
+            if (
+                not selected
+                or selected.id != account.id
+                or page.model_combo.GetStringSelection() != chat.model
+            ):
+                raise _GuiFailed("The open chat no longer matches its saved account and model.")
+            page._send_message(account, chat.model, text, queued=True, remote_files=files)
+
+        self._call_gui(send)
+        return True, False, ""
+
     def conversations(self) -> list[dict]:
         def work() -> list[dict]:
             out: list[dict] = []
@@ -144,7 +262,23 @@ class BrynifyGuiBackend:
             return out
 
         try:
-            return self._call_gui(work)
+            entries = self._call_gui(work)
+            if self._share_chats():
+                running = self._call_gui(
+                    lambda: {k for k, p in self._open_chats().items() if p.generating}
+                )
+                chats = self._chat_db().list_conversations()
+                if self._share_chats():
+                    entries.extend(
+                        {
+                            "id": f"chat-{c.id}",
+                            "title": f"Chat: {c.title}",
+                            "folder": "",
+                            "running": c.id in running,
+                        }
+                        for c in chats
+                    )
+            return entries
         except _GuiFailed:
             return []
 
@@ -228,6 +362,8 @@ class BrynifyGuiBackend:
             )
 
         try:
+            if conversation.startswith("chat-"):
+                return self._chat_view(conversation), None
             return self._call_gui(work), None
         except _GuiFailed as exc:
             return None, str(exc)
@@ -246,6 +382,11 @@ class BrynifyGuiBackend:
     def send(
         self, conversation: str, text: str, attachments: list[tuple[str, bytes]]
     ) -> tuple[bool, bool, str]:
+        if conversation.startswith("chat-"):
+            try:
+                return self._send_chat(conversation, text, attachments)
+            except _GuiFailed as exc:
+                return False, False, str(exc)
         # Stage attachment bytes on disk first: workers take file paths,
         # and they read them during the turn, or later when it is queued. Each
         # message has a folder of its own; the constructor clears them.
@@ -279,6 +420,12 @@ class BrynifyGuiBackend:
 
     def stop(self, conversation: str) -> bool:
         def work() -> bool:
+            if conversation.startswith("chat-"):
+                page = self._open_chats().get(self._chat_id(conversation))
+                if page and page.generating:
+                    page.on_stop(None)
+                    return True
+                return False
             panel = self._panel_for(conversation)
             if panel._run_in_progress():
                 panel._on_stop()
@@ -356,6 +503,14 @@ class BrynifyGuiBackend:
         return ""
 
     def message_text(self, conversation: str, message_id: int) -> Optional[str]:
+        if conversation.startswith("chat-"):
+            view, _ = self.view(conversation)
+            return (
+                next((m["content"] for m in view.messages if m["id"] == message_id), None)
+                if view
+                else None
+            )
+
         def work() -> Optional[str]:
             panel = self._panel_for(conversation)
             for message, _index in self._messages_of(panel):
@@ -371,6 +526,22 @@ class BrynifyGuiBackend:
     # -- creating and changing conversations -------------------------------------------
 
     def new_conversation(self, data: dict) -> tuple[Optional[str], str]:
+        if data.get("kind") == "chat":
+            from accessible_ai.models import Conversation
+
+            if not self._share_chats():
+                return None, "Chat sharing is off on that computer."
+            db = self._chat_db()
+            account = db.default_account()
+            if not account or not account.default_model:
+                return None, "Choose a default Chat account and model on that computer first."
+            chat = Conversation(
+                title=str(data.get("title") or "").strip() or "New conversation",
+                account_id=account.id,
+                model=account.default_model,
+            )
+            return f"chat-{db.create_conversation(chat)}", ""
+
         def work() -> str:
             folder = str(data.get("folder") or "").strip()
             if not folder:
@@ -421,6 +592,23 @@ class BrynifyGuiBackend:
             return {"error": str(exc)}
 
     def set_conversation(self, conversation: str, data: dict) -> str:
+        if conversation.startswith("chat-"):
+            try:
+                key = self._chat_id(conversation)
+                db = self._chat_db()
+                if not db.get_conversation(key):
+                    return "That chat is unavailable."
+                name = str(data.get("name") or "").strip()
+                if name:
+                    db.rename_conversation(key, name)
+                elif isinstance(data.get("pinned"), bool):
+                    db.pin_conversation(key, data["pinned"])
+                else:
+                    return "Choose Rename, Pin or Unpin for a saved chat."
+                return ""
+            except _GuiFailed as exc:
+                return str(exc)
+
         def work() -> str:
             panel = self._panel_for(conversation)
             if "systemPrompt" in data:
@@ -454,7 +642,12 @@ class BrynifyGuiBackend:
                 return "Wait for the response in that conversation to finish first."
             op = str(data.get("op") or "")
             if op == "compact":
-                panel.compact_conversation()
+                from agent_backends import compaction_request
+
+                if not compaction_request(panel.selected_backend()) or not panel._session_id:
+                    return "This session cannot be compacted."
+                with _borrowed_prompt(panel, "", []):
+                    panel.compact_conversation()
                 return ""
             turns = list(panel._turns)
             if op == "regenerate":
@@ -559,6 +752,7 @@ class BrynifyService:
         self._announce = announce
         self._app_version = app_version
         self._client: Optional[BrynifyClient] = None
+        self._share_chats = self.settings().get("share_chats") is True
         self._host: Any = None
         self._window: Optional["RemoteWindow"] = None
 
@@ -601,9 +795,14 @@ class BrynifyService:
             return f"Already listening as {self._device_label()}."
         from brynify_host import BrynifyHost
 
-        backend = BrynifyGuiBackend(self._frame, _staging_dir())
-        self._host = BrynifyHost(
-            self.client(),
+        client = self.client()
+        backend = BrynifyGuiBackend(
+            self._frame,
+            _staging_dir(),
+            lambda: self._share_chats and self._client is client and self._host is host,
+        )
+        self._host = host = BrynifyHost(
+            client,
             backend,
             _staging_dir(),
             on_status=lambda text: wx.CallAfter(self._announce, text),
@@ -659,7 +858,8 @@ class BrynifyService:
                 # any client() rebuild: client() compares against the
                 # saved (still empty) token and would hand back a fresh
                 # signed-out client here, storing "" after a good login.
-                self._store(token=client.token, username=user)
+                self._share_chats = False
+                self._store(token=client.token, username=user, share_chats=False)
                 self._client = None
                 message = (
                     f"Signed in to BlindPilot remote as {user}. Open Devices and sharing "
@@ -752,7 +952,15 @@ class _DevicesDialog(wx.Dialog):
         sizer.Add(intro, 0, wx.ALL, pad)
         self._list = wx.ListBox(self)
         self._list.SetName(tr("Devices"))
+        self._list.Bind(wx.EVT_KEY_DOWN, self._device_key)
         sizer.Add(self._list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
+
+        self._chat_access = wx.CheckBox(
+            self, label=tr("Include all saved C&hat conversations in remote access")
+        )
+        self._chat_access.SetValue(getattr(service, "_share_chats", False))
+        self._chat_access.Bind(wx.EVT_CHECKBOX, self._toggle_chat_access)
+        sizer.Add(self._chat_access, 0, wx.ALL, pad)
 
         register_row = wx.BoxSizer(wx.HORIZONTAL)
         register_row.Add(
@@ -798,6 +1006,9 @@ class _DevicesDialog(wx.Dialog):
         refresh = wx.Button(self, label=tr("&Refresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _event: self._refresh())
         buttons.Add(refresh, 0, wx.RIGHT, pad)
+        remove = wx.Button(self, label=tr("Re&move computer..."))
+        remove.Bind(wx.EVT_BUTTON, self._remove_device)
+        buttons.Add(remove, 0, wx.RIGHT, pad)
         close = wx.Button(self, wx.ID_CLOSE, label=tr("&Close"))
         close.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_OK))
         buttons.Add(close, 0)
@@ -857,6 +1068,69 @@ class _DevicesDialog(wx.Dialog):
         if index == wx.NOT_FOUND or not (0 <= index < len(self._devices)):
             return None
         return self._devices[index]
+
+    def _toggle_chat_access(self, event: wx.CommandEvent) -> None:
+        enabled = self._chat_access.IsChecked()
+        if (
+            enabled
+            and wx.MessageBox(
+                tr(
+                    "Anyone with access to this computer through BlindPilot remote can read all past and future saved Chat messages. Control users can also rename and pin chats, send messages using your saved accounts and stop replies. This can use credits. Allow access?"
+                ),
+                tr("Share all saved chats"),
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+                self,
+            )
+            != wx.YES
+        ):
+            self._chat_access.SetValue(False)
+            return
+        service = self._service
+        if service._save({**service.settings(), "share_chats": enabled}):
+            service._share_chats = enabled
+        else:
+            self._chat_access.SetValue(service._share_chats)
+            service.announce(tr("Could not save Chat sharing settings."))
+
+    def _device_key(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_DELETE and not event.HasAnyModifiers():
+            self._remove_device(event)
+        else:
+            event.Skip()
+
+    def _remove_device(self, _event: Any) -> None:
+        device = self._selected()
+        if not device or device["shared"] or device["this_device"]:
+            self._service.announce(tr("Select another computer you own."))
+            return
+        client = self._service.client()
+        if (
+            wx.MessageBox(
+                tr(
+                    "Remove {name} from your account? This signs it out and ends sharing. Its conversations stay on that computer.",
+                    name=device["name"],
+                ),
+                tr("Remove computer"),
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+                self,
+            )
+            != wx.YES
+        ):
+            return
+
+        def work() -> str:
+            result = client.remove_other_device(device["id"])
+            if not result.ok:
+                return tr("Could not remove computer. {error}", error=result.error)
+
+            def refresh() -> None:
+                if self:
+                    self._refresh()
+
+            wx.CallAfter(refresh)
+            return tr("Removed {name}.", name=device["name"])
+
+        self._run(work)
 
     def _access_value(self) -> str:
         return "control" if self._access.GetSelection() == 1 else "view"
@@ -1074,7 +1348,12 @@ class RemoteWindow(wx.Frame):
         list_row.Add(self._conversation_list, 1, wx.EXPAND | wx.RIGHT, pad)
         open_button = wx.Button(self, label=tr("&Open"))
         open_button.Bind(wx.EVT_BUTTON, lambda _event: self._open_selected())
-        list_row.Add(open_button, 0, wx.ALIGN_TOP)
+        list_row.Add(open_button, 0, wx.ALIGN_TOP | wx.RIGHT, pad)
+        actions_button = wx.Button(self, label=tr("&Actions…"))
+        actions_button.Bind(wx.EVT_BUTTON, lambda _: self._conversation_action())
+        list_row.Add(actions_button, 0, wx.ALIGN_TOP)
+        self._conversation_list.Bind(wx.EVT_KEY_DOWN, self._conversation_key)
+        self._conversation_list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _: self._open_selected())
         sizer.Add(list_row, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
 
         self._status = wx.StaticText(
@@ -1096,6 +1375,9 @@ class RemoteWindow(wx.Frame):
         send = wx.Button(self, label=tr("&Send there"))
         send.Bind(wx.EVT_BUTTON, lambda _event: self._on_send())
         actions.Add(send, 0, wx.RIGHT, pad)
+        files = wx.Button(self, label=tr("Send with &files..."))
+        files.Bind(wx.EVT_BUTTON, lambda _: self._on_send(with_files=True))
+        actions.Add(files, 0, wx.RIGHT, pad)
         stop = wx.Button(self, label=tr("St&op there"))
         stop.Bind(wx.EVT_BUTTON, lambda _event: self._on_stop())
         actions.Add(stop, 0, wx.RIGHT, pad)
@@ -1226,12 +1508,136 @@ class RemoteWindow(wx.Frame):
 
         self._thread(work)
 
+    def _conversation_key(self, event: wx.KeyEvent) -> None:
+        key = event.GetKeyCode()
+        if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self._open_selected()
+        elif key == wx.WXK_F2:
+            self._conversation_action("name")
+        else:
+            event.Skip()
+
+    def _conversation_action(self, field: str = "") -> None:
+        index = self._conversation_list.GetSelection()
+        device = self._device
+        if not device or not 0 <= index < len(self._conversations):
+            self._service._announce(tr("Select a conversation there first."))
+            return
+        if device.get("shared") and device.get("access") != "control":
+            self._service._announce(tr("View only"))
+            return
+        entry = self._conversations[index]
+        labels = {
+            "name": tr("Rename conversation"),
+            "model": tr("Change model"),
+            "effort": tr("Change reasoning effort"),
+            "compact": tr("Compact conversation"),
+            "regenerate": tr("Regenerate last response"),
+        }
+        is_chat = entry["id"].startswith("chat-")
+        if is_chat:
+            labels = {
+                "name": labels["name"],
+                "pin": tr("Pin conversation"),
+                "unpin": tr("Unpin conversation"),
+            }
+        if not field:
+            with wx.SingleChoiceDialog(
+                self, entry["title"], tr("Conversation actions"), list(labels.values())
+            ) as choices:
+                if choices.ShowModal() != wx.ID_OK:
+                    return
+                field = list(labels)[choices.GetSelection()]
+        data: dict[str, Any] = {"conversation": entry["id"]}
+        if field in ("pin", "unpin"):
+            action = rp.ACTION_SET
+            data["pinned"] = field == "pin"
+        elif field in ("compact", "regenerate"):
+            if (
+                wx.MessageBox(
+                    tr(
+                        "Run this action on {computer} in {title}? This may use credits.",
+                        computer=device["name"],
+                        title=entry["title"],
+                    ),
+                    labels[field],
+                    wx.YES_NO | wx.NO_DEFAULT,
+                    self,
+                )
+                != wx.YES
+            ):
+                return
+            action = rp.ACTION_EDIT
+            data["op"] = field
+        else:
+            with wx.TextEntryDialog(
+                self,
+                labels[field],
+                entry["title"],
+                entry["title"].removeprefix("Chat: ")
+                if field == "name" and is_chat
+                else entry["title"]
+                if field == "name"
+                else "",
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK or not dialog.GetValue().strip():
+                    return
+                data[field] = dialog.GetValue().strip()
+            action = rp.ACTION_SET
+        client = self._service.client()
+
+        def work() -> None:
+            result = client.ask(
+                device["id"], action, data, cancel=self._cancel, owner=device.get("owner", "")
+            )
+
+            def done() -> None:
+                if not self or device is not self._device:
+                    return
+                if not result.ok:
+                    self._service._announce(result.error)
+                    return
+                if (
+                    field == "name"
+                    and index < len(self._conversations)
+                    and self._conversations[index] is entry
+                ):
+                    entry["title"] = ("Chat: " if is_chat else "") + data["name"]
+                    self._conversation_list.SetString(index, entry["title"])
+                self._service._announce(tr("Remote action accepted."))
+
+            wx.CallAfter(done)
+
+        self._thread(work)
+
     def _open_selected(self) -> None:
         index = self._conversation_list.GetSelection()
         if index == wx.NOT_FOUND or not (0 <= index < len(self._conversations)):
             wx.CallAfter(self._service._announce, tr("Select a conversation there first."))
             return
         self._open(self._conversations[index]["id"])
+
+    def _expand_message(self, conversation: str, message: dict, generation: int) -> None:
+        offset = 0
+        chunks = []
+        while generation == self._generation and not self._cancel.is_set():
+            result = self._ask(
+                rp.ACTION_MESSAGE,
+                {"conversation": conversation, "id": message["id"], "offset": offset},
+            )
+            data = result.data
+            if not result.ok or not isinstance(data, dict) or data.get("id") != message["id"]:
+                return
+            text = data.get("text")
+            if not isinstance(text, str) or not text:
+                return
+            offset += len(text.encode("utf-8"))
+            if offset != data.get("offset") or offset > 16 * 1024 * 1024:
+                return
+            chunks.append(text)
+            if not data.get("more"):
+                message.update(content="".join(chunks), cut=False)
+                return
 
     def _open(self, conversation_id: str) -> None:
         from brynify_controller import RemoteConversation
@@ -1276,6 +1682,16 @@ class RemoteWindow(wx.Frame):
                     self._cancel.wait(3)
                     continue
                 last_error = ""
+                if isinstance(result.data, dict) and isinstance(result.data.get("messages"), list):
+                    for message in result.data["messages"]:
+                        if (
+                            isinstance(message, dict)
+                            and message.get("cut")
+                            and isinstance(message.get("id"), int)
+                        ):
+                            self._expand_message(conversation_id, message, generation)
+                if generation != self._generation or self._cancel.is_set():
+                    return
                 remote.apply_watch(result.data)
                 wx.CallAfter(self._render)
                 if isinstance(result.data, dict) and result.data.get("hasMore"):
@@ -1398,7 +1814,7 @@ class RemoteWindow(wx.Frame):
 
     # -- sending --------------------------------------------------------------------
 
-    def _on_send(self) -> None:
+    def _on_send(self, *, with_files: bool = False) -> None:
         if self._remote is None or self._device is None:
             self._service._announce(tr("Open a conversation there first."))
             return
@@ -1406,11 +1822,68 @@ class RemoteWindow(wx.Frame):
         if not text:
             self._service._announce(tr("Type a message first."))
             return
-        self._composer.SetValue("")
+        paths = []
+        device = self._device
         conversation_id = self._remote.conversation_id
+        if with_files:
+            with wx.FileDialog(
+                self,
+                tr("Send up to five files, 20 MB each"),
+                style=wx.FD_OPEN | wx.FD_MULTIPLE | wx.FD_FILE_MUST_EXIST,
+            ) as picker:
+                if picker.ShowModal() != wx.ID_OK:
+                    return
+                paths = picker.GetPaths()
+                if not 1 <= len(paths) <= 5:
+                    self._service._announce(tr("Choose up to five files."))
+                    return
+        client = self._service.client()
+        self._composer.SetValue("")
+
+        def ask(action: str, data: dict) -> BrynifyResult:
+            return client.ask(
+                device["id"], action, data, owner=device.get("owner", ""), cancel=self._cancel
+            )
+
+        def deliver() -> BrynifyResult:
+            attachments = []
+            for filename in paths:
+                path = Path(filename)
+                if not path.is_file():
+                    return BrynifyResult(error=tr("Choose a regular file."))
+                with path.open("rb") as source:
+                    content = source.read(rp.MAX_UPLOAD + 1)
+                if len(content) > rp.MAX_UPLOAD:
+                    return BrynifyResult(error=tr("Files must be at most 20 MB each."))
+                upload = uuid.uuid4().hex
+                for offset in range(0, max(1, len(content)), rp.UPLOAD_PIECE):
+                    piece = content[offset : offset + rp.UPLOAD_PIECE]
+                    reply = ask(
+                        rp.ACTION_UPLOAD,
+                        {
+                            "upload": upload,
+                            "size": len(content),
+                            "offset": offset,
+                            "data": base64.b64encode(piece).decode("ascii"),
+                        },
+                    )
+                    if not reply.ok:
+                        return reply
+                    if not isinstance(reply.data, dict) or reply.data.get(
+                        "received"
+                    ) != offset + len(piece):
+                        return BrynifyResult(error=tr("The file did not arrive intact."))
+                attachments.append({"upload": upload, "name": path.name})
+            return ask(
+                rp.ACTION_SEND,
+                {"conversation": conversation_id, "text": text, "attachments": attachments},
+            )
 
         def work() -> None:
-            result = self._ask(rp.ACTION_SEND, {"conversation": conversation_id, "text": text})
+            try:
+                result = deliver()
+            except OSError as exc:
+                result = BrynifyResult(error=str(exc))
             if result.ok:
                 wx.CallAfter(self._service._announce, tr("Sent there."))
                 return
@@ -1457,20 +1930,36 @@ class RemoteWindow(wx.Frame):
             title = title_dlg.GetValue()
         finally:
             title_dlg.Destroy()
-        folder_dlg = wx.TextEntryDialog(
+        with wx.SingleChoiceDialog(
             self,
-            tr("Folder on that computer to work in (blank: its usual projects folder):"),
+            tr("Conversation type"),
             tr("New conversation there"),
-        )
-        try:
-            if folder_dlg.ShowModal() != wx.ID_OK:
+            [tr("Agent"), tr("Chat with the default account and model")],
+        ) as kind:
+            if kind.ShowModal() != wx.ID_OK:
                 return
-            folder = folder_dlg.GetValue().strip()
-        finally:
-            folder_dlg.Destroy()
+            chat = kind.GetSelection() == 1
+        data = {"title": title, "kind": "chat" if chat else "agent"}
+        if not chat:
+            with wx.TextEntryDialog(
+                self,
+                tr("Folder on that computer to work in (blank: its usual projects folder):"),
+                tr("New conversation there"),
+            ) as folder_dlg:
+                if folder_dlg.ShowModal() != wx.ID_OK:
+                    return
+                data["folder"] = folder_dlg.GetValue().strip()
+        device = self._device
+        client = self._service.client()
 
         def work() -> None:
-            result = self._ask(rp.ACTION_NEW, {"title": title, "folder": folder})
+            result = client.ask(
+                device["id"],
+                rp.ACTION_NEW,
+                data,
+                owner=device.get("owner", ""),
+                cancel=self._cancel,
+            )
             if not result.ok:
                 wx.CallAfter(
                     self._service._announce,
@@ -1483,7 +1972,7 @@ class RemoteWindow(wx.Frame):
             wx.CallAfter(self._service._announce, tr("New conversation started there."))
 
             def show() -> None:
-                if not self:
+                if not self or self._device is not device:
                     return
                 self._on_device_choice(None)
                 if new_id:

@@ -411,7 +411,7 @@ BACKENDS = {
         True,
         True,
         True,
-        supports_compaction=False,
+        supports_compaction=True,
         login_needs_terminal=True,
         login_watch_until_signed_in=True,
     ),
@@ -472,6 +472,7 @@ BACKEND_PITCH_ORDER = tuple(BACKENDS)
 _COMPACTION_REQUESTS: dict[str, tuple[str, dict]] = {
     BACKEND_CLAUDE: ("/compact", {}),
     BACKEND_FREEBUFF: ("/compact", {}),
+    BACKEND_ANTIGRAVITY: ("/compact", {}),
     BACKEND_CODEX: ("/compact", {"compact": True}),
     BACKEND_OPENCODE: ("/compact", {"compact": True}),
     # Hermes compacts through a request of its own, like Codex. Its own name

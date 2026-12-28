@@ -131,6 +131,7 @@ class ChatPanel(wx.Panel):
         set_status,
         speak,
         model_order: str = "newest",
+        background: bool = False,
     ):
         super().__init__(parent)
         self.db = db
@@ -140,6 +141,8 @@ class ChatPanel(wx.Panel):
         self._set_status = set_status
         self._speak = speak
         self.model_order = model_order
+        self.message_times = "off"
+        self._context_threshold = 0
 
         self.accounts: list[Account] = []
         self.profiles: list[Profile] = []
@@ -147,7 +150,7 @@ class ChatPanel(wx.Panel):
         # The conversation title BlindPilot names this chat's tab after, and
         # who to tell when it changes.
         self.tab_title = ""
-        self.on_title_changed = None
+        self.on_title_changed: Callable[[], None] | None = None
         # The app's "Send with Ctrl+Enter" preference, read at each Enter so a
         # change in Preferences applies at once. BlindPilot sets it per tab.
         self.send_with_ctrl_enter: Callable[[], bool] = lambda: False
@@ -160,6 +163,7 @@ class ChatPanel(wx.Panel):
         # the temperature from the profile as it is now.
         self.current_profile: Profile | None = None
         self.generation_cancel: Event | None = None
+        self._followups: list[tuple[int, int, str, str]] = []
         self.generating = False
         self.assistant_buffer = ""
         # The thinking a reasoning model does, kept apart from its answer, and
@@ -190,9 +194,9 @@ class ChatPanel(wx.Panel):
         self._recovery_busy = False
         self._computer_sessions: dict[int, Any] = {}
 
-        self.refresh_models_item = _ActionState()
-        self.history_list_view_item = _ActionState()
-        self.history_text_view_item = _ActionState()
+        self.refresh_models_item: _ActionState | wx.MenuItem = _ActionState()
+        self.history_list_view_item: _ActionState | wx.MenuItem = _ActionState()
+        self.history_text_view_item: _ActionState | wx.MenuItem = _ActionState()
         self._build_ui()
         # A window that opens on a conversation nobody has started yet never
         # renders one, so the empty-list row has to be put in here rather than
@@ -206,7 +210,8 @@ class ChatPanel(wx.Panel):
         # of every session runs on an account its profile does not name.
         self.apply_selected_profile()
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char_hook)
-        self.message_input.SetFocus()
+        if not background:
+            self.message_input.SetFocus()
 
     def _set_tab_title(self, title: str) -> None:
         if title == self.tab_title:
@@ -376,6 +381,11 @@ class ChatPanel(wx.Panel):
         return f"{entry.content}{self._attachment_display_lines(entry.attachments)}".strip()
 
     def _history_list_label(self, entry: Message) -> str:
+        from session_history import message_time
+
+        return self._history_preview(entry) + message_time(entry.timestamp, self.message_times)
+
+    def _history_preview(self, entry: Message) -> str:
         label = self._history_role_label(entry.role)
         if entry.role != "thinking" and len(entry.content) > PREVIEW_LIMIT:
             preview = message_preview(entry.content)
@@ -563,6 +573,8 @@ class ChatPanel(wx.Panel):
         read_item = menu.Append(wx.ID_ANY, menu_label("&Read full message…"))
         copy_item = menu.Append(wx.ID_COPY, menu_label("&Copy"))
         edit_item = menu.Append(wx.ID_EDIT, menu_label("&Edit..."))
+        delete_item = menu.Append(wx.ID_DELETE, menu_label("&Delete message...\tDelete"))
+        tail_item = menu.Append(wx.ID_ANY, menu_label("Delete from &here...\tShift+Delete"))
         branch_item = menu.Append(wx.ID_ANY, menu_label("&Branch from Here"))
         retry_item = menu.Append(wx.ID_ANY, menu_label("&Retry from Here"))
         compact_item = menu.Append(wx.ID_ANY, menu_label("&Compact Conversation...\tCtrl+K"))
@@ -571,6 +583,11 @@ class ChatPanel(wx.Panel):
             menu_label("Automatically compact this chat after 100 messages (uses API credits)"),
         )
         auto.Check(self._auto_compact)
+        threshold = menu.AppendCheckItem(
+            wx.ID_ANY, tr("Compact at a percentage of estimated context (uses API credits)...")
+        )
+        threshold.Check(bool(self._context_threshold))
+        menu.Bind(wx.EVT_MENU, self._set_context_threshold, threshold)
         speech = wx.Menu()
         for mode in ("Live", "On completion", "Off"):
             item = speech.AppendRadioItem(wx.ID_ANY, mode)
@@ -581,6 +598,10 @@ class ChatPanel(wx.Panel):
         _, entry = selected
         edit_item.Enable(entry.id is not None and entry.role != "status" and not self.generating)
         can_recover = entry.id is not None and not self.generating and not self._recovery_busy
+        delete_item.Enable(can_recover)
+        tail_item.Enable(can_recover)
+        menu.Bind(wx.EVT_MENU, lambda _: self._delete_selected(False), delete_item)
+        menu.Bind(wx.EVT_MENU, lambda _: self._delete_selected(True), tail_item)
         branch_item.Enable(can_recover and entry.role in {"user", "assistant"})
         retry_item.Enable(can_recover and entry.role == "user")
         compact_item.Enable(
@@ -594,9 +615,7 @@ class ChatPanel(wx.Panel):
         menu.Bind(wx.EVT_MENU, self.on_edit_history_item, edit_item)
         menu.Bind(wx.EVT_MENU, self.on_branch_history_item, branch_item)
         menu.Bind(wx.EVT_MENU, self.on_retry_history_item, retry_item)
-        menu.Bind(
-            wx.EVT_MENU, lambda _event: setattr(self, "_auto_compact", auto.IsChecked()), auto
-        )
+        menu.Bind(wx.EVT_MENU, self._set_message_threshold, auto)
         menu.Bind(wx.EVT_MENU, self.on_compact_history_item, compact_item)
         menu.Bind(wx.EVT_MENU, self.on_computer_use_item, computer_item)
         try:
@@ -636,6 +655,54 @@ class ChatPanel(wx.Panel):
         if drive is not None:
             self._computer_sessions[conversation_id] = drive
             self.SetStatusText(tr("Computer use is on for this conversation."))
+
+    def _set_message_threshold(self, event: wx.CommandEvent) -> None:
+        self._auto_compact = event.IsChecked()
+        self._context_threshold = 0
+
+    def _set_context_threshold(self, event: wx.CommandEvent) -> None:
+        if not event.IsChecked():
+            self._context_threshold = 0
+            return
+        title = tr("Automatic compaction")
+        size = wx.GetNumberFromUser(
+            tr("Enter your model’s context window in tokens."),
+            tr("Tokens"),
+            title,
+            128000,
+            1000,
+            10000000,
+            self,
+        )
+        if size < 0:
+            return
+        percent = wx.GetNumberFromUser(
+            tr(
+                "Estimate text at four characters per token, excluding attachments. Summaries use credits."
+            ),
+            tr("Percent full"),
+            title,
+            80,
+            1,
+            100,
+            self,
+        )
+        if percent > 0:
+            self._context_threshold = size * percent // 100
+            self._auto_compact = False
+
+    def _should_compact(self) -> bool:
+        if self._context_threshold:
+            # Keep the six most recent entries and reduce the rest to a summary.
+            if len(self.history_entries) <= 7:
+                return False
+            characters = len(self.current_system_prompt) + sum(
+                len(entry.content)
+                for entry in self.history_entries
+                if entry.role in ("assistant", "user")
+            )
+            return characters >= 4 * self._context_threshold
+        return self._auto_compact and len(self.history_entries) >= 100
 
     def on_compact_history_item(self, event: wx.CommandEvent | None) -> None:
         """Summarize older messages, keep the last few, preserve the original."""
@@ -717,9 +784,14 @@ class ChatPanel(wx.Panel):
                 )
             else:
                 conversation, new_messages, models = result
-                auto, mode = self._auto_compact, self._speech_mode
+                auto, mode, threshold = (
+                    self._auto_compact,
+                    self._speech_mode,
+                    self._context_threshold,
+                )
                 self._show_conversation(conversation, profile, new_messages, models)
                 self._auto_compact = auto
+                self._context_threshold = threshold
                 self._set_speech_mode(mode)
                 text = "Compacted conversation ready. The original is unchanged."
             self.SetStatusText(text)
@@ -824,7 +896,60 @@ class ChatPanel(wx.Panel):
         self._keep_history_selection_on_focus = True
         self.history_list.SetFocus()
 
+    def _delete_selected(self, following: bool) -> None:
+        selected = self._selected_history_entry()
+        conversation = self.current_conversation_id
+        if (
+            not selected
+            or selected[1].id is None
+            or conversation is None
+            or self.generating
+            or self._recovery_busy
+        ):
+            self._speak(tr("Select a saved message when the chat is idle."))
+            return
+        message_id = selected[1].id
+        question = (
+            tr("Permanently delete this message and all later messages, including attachments?")
+            if following
+            else tr("Permanently delete this message and its attachments?")
+        )
+        if (
+            wx.MessageBox(
+                question, tr("Delete message"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING, self
+            )
+            != wx.YES
+        ):
+            return
+        self._recovery_busy = True
+        self.send_button.Disable()
+
+        def work():
+            self.db.delete_message(conversation, message_id, following=following)
+            return self.db.list_messages(conversation)
+
+        def done(messages, error):
+            if self.closing:
+                return
+            self._recovery_busy = False
+            self.send_button.Enable(not self.generating)
+            if error:
+                self._speak(tr("Could not update history. {error}", error=error))
+                return
+            if self.current_conversation_id == conversation:
+                self._render_conversation(messages=messages)
+                self.regenerate_button.Enable(bool(messages and messages[-1].role == "assistant"))
+            self._speak(tr("Messages deleted.") if following else tr("Message deleted."))
+
+        self._recovery_tasks.start(work, done)
+
     def on_history_list_key_down(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_DELETE and event.GetModifiers() in (
+            wx.MOD_NONE,
+            wx.MOD_SHIFT,
+        ):
+            self._delete_selected(event.ShiftDown())
+            return
         if event.GetKeyCode() in (wx.WXK_LEFT, wx.WXK_RIGHT) and not event.GetModifiers():
             self._switch_history_view(1 if event.GetKeyCode() == wx.WXK_RIGHT else -1)
             return
@@ -1294,8 +1419,11 @@ class ChatPanel(wx.Panel):
         profile: Profile | None,
         messages: list[Message],
         models: list[str],
+        *,
+        background: bool = False,
     ) -> None:
         self._auto_compact = False
+        self._context_threshold = 0
         self._set_speech_mode("Live")
         self.current_conversation_id = conversation.id
         self._set_tab_title(conversation.title)
@@ -1324,6 +1452,8 @@ class ChatPanel(wx.Panel):
         self.message_input.Clear()
         self._render_conversation(messages=messages)
         self.regenerate_button.Enable(bool(messages and messages[-1].role == "assistant"))
+        if background:
+            return
         said = conversation.title or "conversation"
         self.SetStatusText(tr("Opened: {said}", said=said))
         self._speak(f"Opened {said}")
@@ -1403,6 +1533,7 @@ class ChatPanel(wx.Panel):
 
     def _forget_conversation(self) -> None:
         self._auto_compact = False
+        self._context_threshold = 0
         self._set_speech_mode("Live")
         self.current_conversation_id = None
         self._set_tab_title("")
@@ -1620,11 +1751,23 @@ class ChatPanel(wx.Panel):
             self.generating,
         )
         if self.generating:
-            message = "A response is already being generated."
+            if (
+                account is None
+                or account.id is None
+                or not model
+                or not user_text
+                or self.pending_attachments
+                or self.current_conversation_id is None
+            ):
+                message = tr("Only text can be queued while a response is running.")
+            else:
+                self._followups.append((self.current_conversation_id, account.id, model, user_text))
+                self.message_input.Clear()
+                message = tr(
+                    "Queued messages: {count}. Ctrl+Shift+Backspace takes the last one back.",
+                    count=len(self._followups),
+                )
             self.SetStatusText(message)
-            # The status bar is visual only. Every other refusal in this file
-            # speaks, and a message that silently goes nowhere is the worst case
-            # for someone who cannot see that nothing happened.
             self._speak(message)
             return
         if not account:
@@ -1647,9 +1790,47 @@ class ChatPanel(wx.Panel):
             )
             self.message_input.SetFocus()
             return
+        self._send_message(account, model, user_text, queued=False)
+
+    def _return_followups(self, *, last_only: bool = False) -> None:
+        if not self._followups:
+            return
+        start = -1 if last_only else 0
+        messages = [item[3] for item in self._followups[start:]]
+        del self._followups[start:]
+        draft = self.message_input.GetValue()
+        if draft:
+            messages.append(draft)
+        self.message_input.ChangeValue("\n\n".join(messages))
+        self.message_input.SetInsertionPointEnd()
+        self._speak(tr("Queued text returned to the message box."))
+
+    def _send_next_followup(self) -> None:
+        conversation, account_id, model, text = self._followups[0]
+        account = self.selected_account()
+        if (
+            conversation != self.current_conversation_id
+            or not account
+            or account.id != account_id
+            or model != self.model_combo.GetStringSelection().strip()
+        ):
+            self._return_followups()
+            return
+        self._followups.pop(0)
+        self._send_message(account, model, text, queued=True)
+
+    def _send_message(
+        self,
+        account: Account,
+        model: str,
+        user_text: str,
+        *,
+        queued: bool,
+        remote_files: list[MessageAttachment] | None = None,
+    ) -> None:
         self._ensure_conversation(user_text, account, model)
         assert self.current_conversation_id is not None
-        attachments = list(self.pending_attachments)
+        attachments = (remote_files or []) if queued else list(self.pending_attachments)
         user_message = Message(
             conversation_id=self.current_conversation_id,
             role="user",
@@ -1672,13 +1853,17 @@ class ChatPanel(wx.Panel):
                 content="",
             )
         )
-        self.message_input.Clear()
-        self.pending_attachments.clear()
-        self._refresh_attachment_list()
+        if not queued:
+            self.message_input.Clear()
+            self.pending_attachments.clear()
+            self._refresh_attachment_list()
         self.regenerating_message_id = None
         self._start_generation(account, model, settings, regenerating=False)
 
     def on_regenerate(self, event: wx.CommandEvent | None) -> None:
+        if self._recovery_busy:
+            self._speak(tr("Wait for the history update to finish."))
+            return
         if self.generating:
             message = "A response is already being generated."
             self.SetStatusText(message)
@@ -2052,12 +2237,15 @@ class ChatPanel(wx.Panel):
             self.SetStatusText(tr("Response regenerated with a fresh, non-cached result."))
         else:
             self.SetStatusText(tr("Response complete"))
-        if not error and not was_cancelled:
+        if error or was_cancelled:
+            self._return_followups()
+        else:
             if self._speech_mode == "On completion" and self._response_announcements_allowed():
                 self._speak(message_preview(self.assistant_buffer, "More in History."))
-            if (
-                self._auto_compact
-                and len(self.history_entries) >= 100
+            if self._followups:
+                self._send_next_followup()
+            elif (
+                self._should_compact()
                 and not self.pending_attachments
                 and not self.message_input.GetValue()
             ):
@@ -2072,6 +2260,14 @@ class ChatPanel(wx.Panel):
     def on_char_hook(self, event: wx.KeyEvent) -> None:
         key = event.GetKeyCode()
         modifiers = event.GetModifiers()
+        if (
+            modifiers == wx.MOD_CONTROL | wx.MOD_SHIFT
+            and key == wx.WXK_BACK
+            and self._followups
+            and self.message_input.HasFocus()
+        ):
+            self._return_followups(last_only=True)
+            return
         if modifiers == wx.MOD_CONTROL and key == ord("K"):
             self.on_compact_history_item(None)
             return

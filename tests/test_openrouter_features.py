@@ -629,6 +629,8 @@ def test_the_thinking_line_says_how_much_there_is_rather_than_reading_it():
     from types import SimpleNamespace
 
     panel = SimpleNamespace()
+    panel.message_times = "off"
+    panel._history_preview = ChatPanel._history_preview.__get__(panel)
     panel._history_role_label = ChatPanel._history_role_label
     panel._history_entry_copy_text = lambda entry: entry.content
     label = ChatPanel._history_list_label(

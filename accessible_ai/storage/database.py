@@ -388,6 +388,24 @@ class Database:
             )
         return int(message.id)
 
+    def delete_message(self, conversation_id: int, message_id: int, *, following: bool) -> None:
+        with self.connect() as conn:
+            deleted = conn.execute(
+                "DELETE FROM messages WHERE conversation_id = ? AND id = ?",
+                (conversation_id, message_id),
+            )
+            if not deleted.rowcount:
+                raise ValueError("The selected message no longer exists.")
+            if following:
+                conn.execute(
+                    "DELETE FROM messages WHERE conversation_id = ? AND id > ?",
+                    (conversation_id, message_id),
+                )
+            conn.execute(
+                "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (conversation_id,),
+            )
+
     def update_message_content(self, message_id: int, content: str) -> None:
         with self.connect() as conn:
             row = conn.execute(
@@ -600,10 +618,12 @@ class Database:
             content=row["content"],
         )
 
-    def list_messages(self, conversation_id: int) -> list[Message]:
+    def list_messages(
+        self, conversation_id: int, *, include_attachments: bool = True
+    ) -> list[Message]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id",
+                "SELECT *, strftime('%s', created_at) AS stamp FROM messages WHERE conversation_id = ? ORDER BY id",
                 (conversation_id,),
             ).fetchall()
         messages = [
@@ -612,10 +632,11 @@ class Database:
                 conversation_id=row["conversation_id"],
                 role=row["role"],
                 content=row["content"],
+                timestamp=float(row["stamp"] or 0),
             )
             for row in rows
         ]
-        if not messages:
+        if not messages or not include_attachments:
             return messages
 
         message_ids = [int(message.id) for message in messages if message.id is not None]

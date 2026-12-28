@@ -272,3 +272,166 @@ def test_a_remote_resend_keeps_the_draft_and_files_here(tmp_path, monkeypatch):
     )
     assert panel.sent == [["sent.txt"]] and panel._pending_messages == ["new"]
     assert (panel.text, panel._attachments) == ("my draft", ["mine.txt"])
+
+
+def test_remote_action_checks_access_and_targets_selected_conversation(wx_app, monkeypatch):
+    import types
+    import wx
+    from brynify import BrynifyResult
+
+    calls = []
+
+    def ask(*args, **kwargs):
+        calls.append(args)
+        return BrynifyResult(ok=True)
+
+    service = types.SimpleNamespace(
+        client=lambda: types.SimpleNamespace(ask=ask), _announce=lambda text: None
+    )
+    window = brynify_gui.RemoteWindow(None, service)
+    try:
+        window._device = {"id": "d", "name": "PC", "shared": True, "access": "view"}
+        window._conversations = [{"id": "c", "title": "Example"}]
+        window._conversation_list.Append("Example")
+        window._conversation_list.SetSelection(0)
+        monkeypatch.setattr(wx, "MessageBox", lambda *args: wx.YES)
+        window._thread = lambda work: work()
+        window._conversation_action("compact")
+        assert not calls
+        window._device["access"] = "control"
+        window._conversation_action("compact")
+        wx_app.ProcessPendingEvents()
+        assert calls == [("d", "blindpilot.edit", {"conversation": "c", "op": "compact"})]
+    finally:
+        window.Destroy()
+
+
+def test_saved_chats_are_private_until_enabled_and_revocation_blocks_direct_ids(
+    tmp_path, monkeypatch
+):
+    from accessible_ai.models import Conversation, Message, MessageAttachment
+    from test_chat_conversations import _seeded
+
+    db, account, _ = _seeded(tmp_path)
+    cid = db.create_conversation(
+        Conversation(
+            title="Private", account_id=account.id, model="a/one", system_prompt_snapshot="secret"
+        )
+    )
+    mid = db.add_message(
+        Message(
+            conversation_id=cid,
+            role="user",
+            content="hello",
+            attachments=[MessageAttachment(filename="private.txt", data=b"hidden")],
+        )
+    )
+    backend = _backend(tmp_path, monkeypatch, [])
+    backend._chat_database = db
+    key = f"chat-{cid}"
+    assert not backend.conversations()
+    assert backend.view(key)[0] is None
+    assert not backend.send(key, "test", [])[0]
+    backend._share_chats = lambda: True
+    assert backend.conversations()[0]["id"] == key
+    view, error = backend.view(key)
+    assert not error and view.messages == [{"id": mid, "role": "user", "content": "hello"}]
+    assert backend.message_text(key, mid) == "hello"
+    backend._share_chats = lambda: False
+    assert backend.message_text(key, mid) is None
+    assert not backend.stop(key)
+    assert backend.new_conversation({"kind": "chat"})[0] is None
+    db.set_default_account(account.id)
+    backend._share_chats = lambda: True
+    other, error = backend.new_conversation({"kind": "chat", "title": "New"})
+    assert not error and other != key
+    assert backend.view(other)[0].title == "New"
+    assert not backend.set_conversation(other, {"name": "Renamed"})
+    assert not backend.set_conversation(other, {"pinned": True})
+    assert db.list_conversations()[0].title == "Renamed"
+
+
+def test_remote_chat_send_opens_background_tab_and_preserves_local_draft(
+    wx_app, tmp_path, monkeypatch
+):
+    from accessible_ai.models import Conversation
+    from accessible_ai.ui.chat_panel import ChatPanel
+    from test_chat_startup_focus import _frame
+    from test_chat_conversations import _seeded
+
+    db, account, _ = _seeded(tmp_path)
+    cid = db.create_conversation(Conversation(title="Other", account_id=account.id, model="a/one"))
+    frame = _frame(monkeypatch, tmp_path, "chat")
+    try:
+        original = frame.chat_panel
+        original.message_input.SetValue("local")
+        backend = brynify_gui.BrynifyGuiBackend(frame, tmp_path / "stage", lambda: True)
+        backend._call_gui = lambda fn: fn()
+        started = []
+        monkeypatch.setattr(
+            ChatPanel, "_start_generation", lambda self, *a, **kw: started.append(self)
+        )
+        assert backend.send(f"chat-{cid}", "remote", []) == (True, False, "")
+        assert original is frame.chat_panel and original.message_input.GetValue() == "local"
+        assert started[0].current_conversation_id == cid
+        assert db.last_message(cid).content == "remote"
+        started[0].message_input.SetValue("local draft")
+        assert backend.send(f"chat-{cid}", "another", [("sample.txt", b"upload")])[0]
+        assert db.list_messages(cid)[-1].attachments[0].data == b"upload"
+        assert started[0].message_input.GetValue() == "local draft"
+    finally:
+        frame.Destroy()
+        wx_app.ProcessPendingEvents()
+
+
+def test_remote_text_expansion_uses_byte_offsets(wx_app):
+    from types import SimpleNamespace
+    from brynify import BrynifyResult
+
+    window = brynify_gui.RemoteWindow(None, SimpleNamespace(_window=None))
+    try:
+        parts = {0: ("é", 2, True), 2: ("end", 5, False)}
+
+        def ask(action, request):
+            assert action == "blindpilot.message"
+            text, offset, more = parts[request["offset"]]
+            return BrynifyResult(
+                ok=True, data={"id": 7, "text": text, "offset": offset, "more": more}
+            )
+
+        window._ask = ask
+        message = {"id": 7, "cut": True}
+        window._expand_message("chat-1", message, window._generation)
+        assert message == {"id": 7, "cut": False, "content": "éend"}
+    finally:
+        window.Destroy()
+
+
+def test_chat_access_requires_consent_and_a_successful_save(wx_app, monkeypatch):
+    import wx
+
+    saved = {}
+    service = brynify_gui.BrynifyService(
+        None, lambda: saved, lambda cfg: saved.update(cfg) or True, lambda text: None, "test"
+    )
+    monkeypatch.setattr(brynify_gui._DevicesDialog, "_refresh", lambda self: None)
+    with brynify_gui._DevicesDialog(None, service) as dialog:
+        assert not dialog._chat_access.IsChecked()
+
+        def confirm(*args):
+            assert args[2] & wx.NO_DEFAULT
+            return answer
+
+        monkeypatch.setattr(wx, "MessageBox", confirm)
+        for answer in (wx.NO, wx.YES):
+            dialog._chat_access.SetValue(True)
+            dialog._toggle_chat_access(None)
+            assert service._share_chats == (answer == wx.YES)
+        assert saved["share_chats"]
+        dialog._chat_access.SetValue(False)
+        dialog._toggle_chat_access(None)
+        assert not service._share_chats and not saved["share_chats"]
+        service._save = lambda cfg: False
+        dialog._chat_access.SetValue(True)
+        dialog._toggle_chat_access(None)
+        assert not service._share_chats and not dialog._chat_access.IsChecked()

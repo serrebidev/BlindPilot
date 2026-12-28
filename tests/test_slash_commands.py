@@ -395,3 +395,21 @@ def test_a_probe_failure_is_announced_without_replacing_the_list(tmp_path, wx_ap
     assert any("backend probe failed" in text for text in ui.spoken)
     assert dialog.labels == ["unchanged"]
     assert app.cached_slash_commands(BACKEND_CLAUDE, cwd) is None
+
+
+@pytest.mark.parametrize("backend", ["antigravity", "claude", "codex", "freebuff"])
+def test_compact_reaches_the_worker_once(monkeypatch, backend):
+    sent = []
+    panel = panel_stub(
+        prompt=Prompt("/compact"),
+        selected_backend=lambda: backend,
+        _session_id="existing",
+        _session_backend=backend,
+    )
+    panel.compact_conversation = lambda: SessionPanel.compact_conversation(panel)
+    panel._on_send = lambda **kwargs: SessionPanel._on_send(panel, **kwargs)
+    monkeypatch.setattr(
+        SessionPanel, "_send_prompt", lambda p, extra, *_: sent.append((p.prompt.GetValue(), extra))
+    )
+    panel._on_send()
+    assert sent == [("/compact", {"compact": True} if backend == "codex" else {})]

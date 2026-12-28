@@ -337,3 +337,16 @@ def test_a_held_watch_that_fails_does_not_stop_the_listening(rig):
     client.push({"id": "again", "action": "blindpilot.watch", "data": watch})
     assert _wait_reply(client, "again")[0]
     assert host.is_alive()
+
+
+def test_reject_oversized_upload_before_writing(rig):
+    _backend, client, _host, _st = rig
+    client.push(
+        {
+            "id": "large",
+            "action": "blindpilot.upload",
+            "data": {"upload": "a1b2c3d4e5f6a7b8", "size": 21 * 1024 * 1024, "data": "YQ=="},
+        }
+    )
+    ok, _, error = _wait_reply(client, "large")
+    assert not ok and "20 MB" in error

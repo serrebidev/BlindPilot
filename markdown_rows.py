@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
 from markdown_it import MarkdownIt
@@ -139,6 +140,7 @@ class Row:
     list_start: bool = False
     item_start: bool = False
     decision_id: str = ""  # decision and option rows: the decision they belong to
+    timestamp: float = field(default_factory=time.time, compare=False)
 
 
 _NOISE = re.compile("[" + "".join(f"{chr(lo)}-{chr(hi)}" for lo, hi in _NOISE_RANGES) + "]")

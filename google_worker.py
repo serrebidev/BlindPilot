@@ -705,7 +705,7 @@ class AntigravityWorker(_GoogleTurnWorker):
         # last stderr lines are the only account of why.
         self._finish(proc)
 
-    def _serve(self) -> tuple[str, str]:
+    def _initialize_acp(self) -> None:
         self._call(
             "initialize",
             {
@@ -717,6 +717,9 @@ class AntigravityWorker(_GoogleTurnWorker):
                 "clientInfo": {"name": "BlindPilot", "version": ""},
             },
         )
+
+    def _serve(self) -> tuple[str, str]:
+        self._initialize_acp()
         opened = self._open_session()
         self._acp_session = str(opened.get("sessionId") or "")
         if not self._acp_session:
@@ -1063,3 +1066,57 @@ class AntigravityWorker(_GoogleTurnWorker):
                 "result": {"outcome": outcome},
             }
         )
+
+
+def read_antigravity_history(
+    session_id: str = "", cwd: str = ""
+) -> tuple[list[dict], list[tuple[bool, str]]]:
+    """Use ACP on a history worker, without starting a turn or granting permissions."""
+    sessions: list[dict] = []
+    chunks: list[tuple[bool, str]] = []
+    errors: list[str] = []
+
+    class HistoryReader(AntigravityWorker):
+        _HANDSHAKE_TIMEOUT = 12
+
+        def _serve(self) -> tuple[str, str]:
+            self._initialize_acp()
+            if session_id:
+                self._call(
+                    "session/load",
+                    {"sessionId": session_id, "cwd": cwd or os.getcwd(), "mcpServers": []},
+                )
+            else:
+                result = self._call("session/list", {})
+                if isinstance(result.get("sessions"), list):
+                    sessions.extend(result["sessions"])
+            self._complete("Read")
+            return "done", ""
+
+        def _update(self, update: dict) -> None:
+            kind = update.get("sessionUpdate")
+            content = update.get("content")
+            if kind not in ("user_message_chunk", "agent_message_chunk") or not isinstance(
+                content, dict
+            ):
+                return
+            text = content.get("text")
+            if content.get("type") == "text" and isinstance(text, str) and text:
+                chunks.append((kind == "user_message_chunk", text))
+
+    reader = HistoryReader(
+        "",
+        session_id,
+        "",
+        "plan",
+        on_session=lambda _: None,
+        on_started=lambda: None,
+        on_activity=lambda *_: None,
+        on_complete=lambda _: None,
+        on_failed=errors.append,
+        on_done=lambda: None,
+    )
+    reader.run()
+    if errors:
+        return [], []
+    return sessions, chunks

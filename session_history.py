@@ -62,6 +62,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Sequence
 
 from agent_backends import (
+    BACKEND_ANTIGRAVITY,
     BACKEND_CLAUDE,
     BACKEND_CODEX,
     BACKEND_COMMANDCODE,
@@ -1955,7 +1956,55 @@ def _opencode1_turns(connection: "sqlite3.Connection", entry: HistoryEntry) -> L
 
 # ----- Public API -----
 
+
+def _antigravity_entries(cwd: Optional[str]) -> list[HistoryEntry]:
+    from google_worker import read_antigravity_history
+
+    sessions, _ = read_antigravity_history()
+    entries = []
+    for session in sessions:
+        if not isinstance(session, dict) or not session.get("sessionId"):
+            continue
+        folder = str(session.get("cwd") or "")
+        if cwd and not _same_dir(folder, cwd):
+            continue
+        try:
+            modified = datetime.fromisoformat(
+                str(session.get("updatedAt")).replace("Z", "+00:00")
+            ).timestamp()
+        except (ValueError, OverflowError, OSError):
+            modified = 0.0
+        entries.append(
+            HistoryEntry(
+                BACKEND_ANTIGRAVITY,
+                str(session["sessionId"]),
+                make_title(str(session.get("title") or session["sessionId"])),
+                "",
+                modified,
+                cwd=folder,
+                folder=_folder_name(folder) if folder else "",
+            )
+        )
+    return entries
+
+
+def _antigravity_turns(entry: HistoryEntry) -> list[HistoryTurn]:
+    from google_worker import read_antigravity_history
+
+    _, chunks = read_antigravity_history(entry.session_id, entry.cwd)
+    turns: list[HistoryTurn] = []
+    for user, text in chunks:
+        if not turns or (user and turns[-1].response):
+            turns.append(HistoryTurn())
+        if user:
+            turns[-1].prompt += text
+        else:
+            turns[-1].response += text
+    return turns
+
+
 _LISTERS: dict[str, Callable[[Optional[str]], List[HistoryEntry]]] = {
+    BACKEND_ANTIGRAVITY: _antigravity_entries,
     BACKEND_CLAUDE: _claude_entries,
     BACKEND_CODEX: _codex_entries,
     BACKEND_FREEBUFF: _freebuff_all_entries,
@@ -1971,6 +2020,7 @@ _LISTERS: dict[str, Callable[[Optional[str]], List[HistoryEntry]]] = {
 # Hermes each keep every conversation in one database: what identifies their
 # transcript is the session id, not a file of its own.
 _READERS: dict[str, Callable[[HistoryEntry], List[HistoryTurn]]] = {
+    BACKEND_ANTIGRAVITY: _antigravity_turns,
     BACKEND_CLAUDE: partial(_jsonl_turns, _CLAUDE),
     BACKEND_CODEX: _codex_turns,
     BACKEND_FREEBUFF: _freebuff_any_turns,
@@ -2100,6 +2150,17 @@ def restore_tasks(entry: HistoryEntry) -> TaskList:
                         result = block["content"]
                     tasks.apply_claude(call[0], call[1], result)
     return tasks
+
+
+def message_time(timestamp: float, mode: str) -> str:
+    if not timestamp or mode == "off":
+        return ""
+    if mode == "relative":
+        return ", " + describe_age(timestamp)
+    stamp = datetime.fromtimestamp(timestamp)
+    return stamp.strftime(
+        ", %H:%M" if stamp.date() == datetime.now().date() else ", %Y-%m-%d %H:%M"
+    )
 
 
 def describe_age(modified: float, now: Optional[float] = None) -> str:

@@ -275,6 +275,13 @@ class BrynifyClient:
             self._device_id = ""
         return self.call("DELETE", "/devices/" + urllib.parse.quote(device_id, safe=""))
 
+    def remove_other_device(self, device_id: str) -> BrynifyResult:
+        if not device_id or device_id == self._device_id:
+            return BrynifyResult(error="Select another computer.")
+        path = "/devices/" + urllib.parse.quote(device_id, safe="") + "?sign_out=true"
+        result = self.call("DELETE", path)
+        return BrynifyResult(ok=True) if result.code == "not_found" else result
+
     def devices(self) -> BrynifyResult:
         """data.devices: device_id, name, platform, online, last_seen_at,
         this_device; shared-in devices also carry shared, owner and access."""

@@ -2,6 +2,16 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.83.2 - 2026-12-28
+
+On Windows, BlindPilot now announces when it opens in the background. If Windows blocks a second launch from bringing the existing window forward, BlindPilot tells you how to switch to it with Alt+Tab.
+
+Options now offers relative and absolute message times in both modes. Chat can compact at a percentage of an estimated context window. Chat queues text sent during a reply. Ctrl+Shift+Backspace takes the last queued message back. Delete and Shift+Delete in Chat History remove one message or the rest of the conversation after confirmation.
+
+Agent gains Ctrl+P to pin recent conversations, Antigravity history and previews, and workspace suggestions for Codex and Antigravity. Compact Conversation now reaches the backend without calling itself, including Antigravity.
+
+To share saved Chat messages, open BlindPilot remote, Devices and sharing, and confirm “Include all saved Chat conversations in remote access”. It starts off. View users can read past and future messages. Control users can rename, pin, send and stop. Sending may use credits. Remote users with Control can start a Chat with the default account and model. Send with files accepts up to five files of 20 MiB each. Remote sessions gain conversation actions and a confirmed option to remove another computer from your account.
+
 ## v0.83.1 - 2026-12-28
 
 muse.ai sign-in refreshes automatically now: when `muse-cli` reports expired or missing cookies, or when you choose Sign In in the setup wizard, BlindPilot reads the sign-in from Firefox or from a running debugging-enabled Brave, Chrome, Edge, or Chromium browser (no terminal or `agent-browser` required when that succeeds). Each exported session is checked with `muse-cli status` before it is kept, so a stale Firefox cookie no longer overwrites a working Chromium sign-in, and the previous cookies file is restored if no browser works.

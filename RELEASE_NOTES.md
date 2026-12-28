@@ -1,3 +1,11 @@
+# BlindPilot 0.83.2
+
+- On Windows, BlindPilot now announces when it opens in the background. If Windows blocks a second launch from bringing the existing window forward, BlindPilot tells you how to switch to it with Alt+Tab.
+- Options now offers relative and absolute message times in both modes. Find “Responses as a read-only text field” under Options, Answer Detail.
+- Chat can compact at a percentage of an estimated context window. Chat queues text sent during a reply. Ctrl+Shift+Backspace takes the last queued message back. Delete and Shift+Delete in Chat History remove one message or the rest of the conversation after confirmation.
+- Agent gains Ctrl+P to pin recent conversations, Antigravity history and previews, and workspace suggestions for Codex and Antigravity. Compact Conversation now reaches the backend without calling itself, including Antigravity.
+- To share saved Chat messages, open BlindPilot remote, Devices and sharing, and confirm “Include all saved Chat conversations in remote access”. It starts off. View users can read past and future messages. Control users can rename, pin, send and stop. Sending may use credits. Remote users with Control can start a Chat with the default account and model. Send with files accepts up to five files of 20 MiB each. Remote sessions gain conversation actions and a confirmed option to remove another computer from your account.
+
 # BlindPilot 0.83.1
 
 - **Automatic muse.ai sign-in refresh:** When your muse.ai sign-in expires or is missing, BlindPilot now tries to refresh it automatically from Firefox or from a running Brave, Chrome, Edge, or Chromium browser that has remote debugging enabled, both during use and in the setup wizard. It verifies the refreshed cookies before keeping them (so an expired Firefox cookie no longer replaces a working sign-in in another browser), and falls back to the terminal sign-in instructions only if none succeed. On Chrome, Brave, Edge, and Chromium on Windows or Linux, the browser still requires remote debugging to be enabled and may ask you to click Allow.
