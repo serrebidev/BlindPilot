@@ -265,7 +265,12 @@ def test_worker_run_retries_once_after_auth_refresh(monkeypatch):
         def poll(self):
             return self.returncode
 
-    def _fake_popen(*_args, **_kwargs):
+    def _fake_popen(argv, *_args, **_kwargs):
+        # On Linux, subprocess_env() runs login_shell_path_dirs() through
+        # subprocess.Popen before muse-cli starts; do not let that consume an
+        # attempt meant for muse-cli.
+        if not argv or argv[0] != "muse-cli":
+            return _FakeProc(0, "", "")
         return _FakeProc(*attempts.pop(0))
 
     monkeypatch.setattr(subprocess, "Popen", _fake_popen)
