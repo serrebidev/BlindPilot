@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import types
 
@@ -111,7 +112,7 @@ def test_refresh_museai_cookies_prefers_firefox_without_cdp(monkeypatch):
         return 0, "saved"
 
     monkeypatch.setattr(museai_backend.agent_backends, "_probe_backend", _fake_probe)
-    monkeypatch.setattr(museai_backend, "museai_auth_ok", lambda: True)
+    monkeypatch.setattr(museai_backend, "museai_status", lambda _timeout=20: {"vm_id": "vm-1"})
     monkeypatch.setattr(
         museai_backend,
         "_chromium_devtools_port_files",
@@ -128,12 +129,12 @@ def test_refresh_museai_cookies_falls_back_when_firefox_cookie_is_expired(monkey
     portfile = tmp_path / "DevToolsActivePort"
     portfile.write_text("9222\n/devtools/browser/abc\n", encoding="utf-8")
     dest = tmp_path / "cookies.txt"
-    auth_results = iter([False, True])
+    auth_results = iter([None, {"vm_id": "vm-1"}])
 
     monkeypatch.setattr(
         museai_backend.agent_backends, "_probe_backend", lambda *_args: (0, "saved")
     )
-    monkeypatch.setattr(museai_backend, "museai_auth_ok", lambda: next(auth_results))
+    monkeypatch.setattr(museai_backend, "museai_status", lambda _timeout=20: next(auth_results))
     monkeypatch.setattr(
         museai_backend, "_chromium_devtools_port_files", lambda: [("Brave", portfile)]
     )
@@ -160,7 +161,7 @@ def test_refresh_museai_cookies_falls_back_to_cdp(monkeypatch, tmp_path):
     monkeypatch.setattr(
         museai_backend.agent_backends, "_probe_backend", lambda *_args: (1, "no firefox")
     )
-    monkeypatch.setattr(museai_backend, "museai_auth_ok", lambda: True)
+    monkeypatch.setattr(museai_backend, "museai_status", lambda _timeout=20: {"vm_id": "vm-1"})
     monkeypatch.setattr(
         museai_backend, "_chromium_devtools_port_files", lambda: [("Brave", portfile)]
     )
@@ -188,7 +189,7 @@ def test_refresh_museai_cookies_restores_previous_when_all_fail(monkeypatch, tmp
     monkeypatch.setattr(
         museai_backend.agent_backends, "_probe_backend", lambda *_args: (1, "no firefox")
     )
-    monkeypatch.setattr(museai_backend, "museai_auth_ok", lambda: False)
+    monkeypatch.setattr(museai_backend, "museai_status", lambda _timeout=20: None)
     monkeypatch.setattr(
         museai_backend, "_chromium_devtools_port_files", lambda: [("Chrome", portfile)]
     )
@@ -254,16 +255,20 @@ def test_worker_run_retries_once_after_auth_refresh(monkeypatch):
     class _FakeProc:
         def __init__(self, code: int, out: str, err: str) -> None:
             self.returncode = code
+            self.pid = 12345
             self._out = out
             self._err = err
 
         def communicate(self, *_args, **_kwargs):
             return self._out, self._err
 
+        def poll(self):
+            return self.returncode
+
     def _fake_popen(*_args, **_kwargs):
         return _FakeProc(*attempts.pop(0))
 
-    monkeypatch.setattr(museai_worker, "owned_popen", _fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
     monkeypatch.setattr(
         museai_backend,
         "maybe_refresh_museai_cookies",

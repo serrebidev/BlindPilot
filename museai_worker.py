@@ -823,10 +823,10 @@ class MuseAiWorker(_TurnWorker):
                 self._proc = None
         code, out_s, err_s = proc.returncode, out or "", err or ""
         if _allow_refresh and not self._cancelled:
-            from museai_backend import is_museai_auth_error, maybe_refresh_museai_cookies
+            import museai_backend
 
-            if is_museai_auth_error(code, err_s or out_s):
-                refreshed, msg = maybe_refresh_museai_cookies(binary=binary)
+            if museai_backend.is_museai_auth_error(code, err_s or out_s):
+                refreshed, msg = museai_backend.maybe_refresh_museai_cookies(binary=binary)
                 if refreshed:
                     self._on_activity("tool", msg)
                     return self._run(

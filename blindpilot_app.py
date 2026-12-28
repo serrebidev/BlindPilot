@@ -17410,14 +17410,16 @@ class SetupWizard(wx.Dialog):
             if self.backend == BACKEND_MUSEAI:
                 # Try reading the sign-in from Firefox or a debugging-enabled
                 # Chromium browser directly before falling back to a terminal.
-                from museai_backend import refresh_museai_cookies
+                import museai_backend
 
                 wx.CallAfter(
                     self._on_login_progress,
                     "Checking your browser for your muse.ai sign-in. "
                     "If Chrome, Brave, or Edge asks to allow remote debugging, click Allow.",
                 )
-                refreshed, _msg = refresh_museai_cookies(binary=binary, cdp_timeout=170.0)
+                refreshed, _msg = museai_backend.refresh_museai_cookies(
+                    binary=binary, cdp_timeout=170.0
+                )
                 if refreshed and backend_auth_ok(self.backend):
                     wx.CallAfter(self._on_login_done, True, "")
                     return
