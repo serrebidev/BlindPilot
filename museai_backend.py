@@ -27,11 +27,14 @@ SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +48,247 @@ from process_utils import no_window_kwargs
 
 def museai_config_path() -> Path:
     return Path.home() / ".config" / "muse-cli" / "config.json"
+
+
+def museai_cookies_path() -> Path:
+    return Path.home() / ".config" / "muse-cli" / "cookies.txt"
+
+
+_REFRESH_LOCK = threading.Lock()
+_LAST_REFRESH_ATTEMPT = 0.0
+_REFRESH_COOLDOWN_SECONDS = 60.0
+
+_AUTH_ERROR_MARKERS = (
+    "auth error",
+    "cookies expired",
+    "no cookies at",
+    "cookies file",
+    "-> 401",
+    "http 401",
+    "hatch_sess",
+)
+
+
+def is_museai_auth_error(code: Optional[int], output: str) -> bool:
+    """Whether a failed muse-cli invocation looks like expired/missing cookies."""
+    if not code:
+        return False
+    lowered = (output or "").lower()
+    return any(marker in lowered for marker in _AUTH_ERROR_MARKERS)
+
+
+def _chromium_devtools_port_files() -> list[tuple[str, Path]]:
+    """(browser name, DevToolsActivePort path) for Chromium browsers that have one."""
+    system = platform.system()
+    if system == "Windows":
+        local = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        candidates = [
+            (
+                "Brave",
+                local / "BraveSoftware" / "Brave-Browser" / "User Data" / "DevToolsActivePort",
+            ),
+            ("Chrome", local / "Google" / "Chrome" / "User Data" / "DevToolsActivePort"),
+            ("Edge", local / "Microsoft" / "Edge" / "User Data" / "DevToolsActivePort"),
+            ("Chromium", local / "Chromium" / "User Data" / "DevToolsActivePort"),
+        ]
+    elif system == "Darwin":
+        support = Path.home() / "Library" / "Application Support"
+        candidates = [
+            ("Brave", support / "BraveSoftware" / "Brave-Browser" / "DevToolsActivePort"),
+            ("Chrome", support / "Google" / "Chrome" / "DevToolsActivePort"),
+            ("Edge", support / "Microsoft Edge" / "DevToolsActivePort"),
+            ("Chromium", support / "Chromium" / "DevToolsActivePort"),
+        ]
+    else:
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+        candidates = [
+            ("Brave", config / "BraveSoftware" / "Brave-Browser" / "DevToolsActivePort"),
+            ("Chrome", config / "google-chrome" / "DevToolsActivePort"),
+            ("Chromium", config / "chromium" / "DevToolsActivePort"),
+            ("Edge", config / "microsoft-edge" / "DevToolsActivePort"),
+        ]
+    return [(name, path) for name, path in candidates if path.is_file()]
+
+
+def _format_netscape_cookies(cookies: list[dict]) -> str:
+    """Format CDP cookie dicts as a Netscape cookie file (matching muse-cli auth export)."""
+    lines = ["# Netscape HTTP Cookie File"]
+    for cookie in cookies:
+        domain = str(cookie.get("domain") or "")
+        name = str(cookie.get("name") or "")
+        value = str(cookie.get("value") or "")
+        if not domain or not name:
+            continue
+        expires = cookie.get("expires")
+        try:
+            expires_int = int(expires) if expires and float(expires) > 0 else 0
+        except (TypeError, ValueError):
+            expires_int = 0
+        lines.append(
+            "\t".join(
+                [
+                    domain,
+                    "TRUE" if domain.startswith(".") else "FALSE",
+                    str(cookie.get("path") or "/"),
+                    "TRUE" if cookie.get("secure") else "FALSE",
+                    str(expires_int),
+                    name,
+                    value,
+                ]
+            )
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _write_museai_cookies(cookies: list[dict]) -> Path:
+    """Atomically write muse.ai cookies to muse-cli's cookies.txt."""
+    dest = museai_cookies_path()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".refresh.tmp")
+    content = _format_netscape_cookies(cookies)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(str(tmp), flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    if platform.system() != "Windows":
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+    os.replace(tmp, dest)
+    return dest
+
+
+def _read_museai_cookies_cdp(portfile: Path, timeout: float = 15.0) -> list[dict]:
+    """Read muse.ai cookies from a running Chromium browser via CDP DevToolsActivePort."""
+    parts = portfile.read_text(encoding="utf-8").split()
+    if len(parts) < 2:
+        raise ValueError("DevToolsActivePort is incomplete")
+    port, path = parts[0], parts[1]
+    from websocket import create_connection  # type: ignore
+
+    ws = create_connection(f"ws://127.0.0.1:{port}{path}", timeout=timeout)
+    try:
+        ws.send(json.dumps({"id": 1, "method": "Storage.getCookies"}))
+        deadline = time.monotonic() + max(timeout, 5.0)
+        while time.monotonic() < deadline:
+            raw = ws.recv()
+            if not raw:
+                break
+            msg = json.loads(raw)
+            if msg.get("id") == 1:
+                if "error" in msg:
+                    raise RuntimeError(str(msg["error"]))
+                cookies = (msg.get("result") or {}).get("cookies") or []
+                return [
+                    c
+                    for c in cookies
+                    if isinstance(c, dict) and str(c.get("domain") or "").lstrip(".") == "muse.ai"
+                ]
+        raise TimeoutError("Timed out waiting for browser cookies")
+    finally:
+        try:
+            ws.close()
+        except OSError:
+            pass
+
+
+def _restore_museai_cookies(previous: Optional[bytes]) -> None:
+    dest = museai_cookies_path()
+    try:
+        if previous is None:
+            dest.unlink(missing_ok=True)
+            return
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".restore.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(str(tmp), flags, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(previous)
+        if platform.system() != "Windows":
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp, dest)
+    except OSError:
+        pass
+
+
+def refresh_museai_cookies(
+    binary: Optional[str] = None,
+    cdp_timeout: float = 15.0,
+) -> tuple[bool, str]:
+    """Try to refresh muse-cli's cookies from Firefox or a running Chromium browser.
+
+    On Firefox this is silent and needs no remote debugging. On Chromium
+    (Chrome, Brave, Edge, Chromium) it connects through DevToolsActivePort if
+    present; if the browser asks to allow remote debugging, the user must click
+    Allow. Each exported session is verified with ``museai_auth_ok`` before
+    being accepted, and the previous cookies.txt is restored if none work.
+    Never raises; returns ``(ok, message)``.
+    """
+    dest = museai_cookies_path()
+    try:
+        previous: Optional[bytes] = dest.read_bytes() if dest.is_file() else None
+    except OSError:
+        previous = None
+
+    last_error = ""
+    cli = binary or agent_backends.find_backend_cli(BACKEND_MUSEAI)
+    if cli:
+        code, _text = agent_backends._probe_backend(
+            cli, ["auth", "export", "--browser", "firefox"], 20
+        )
+        if code == 0:
+            if museai_auth_ok():
+                return True, "Refreshed muse.ai sign-in from Firefox."
+            last_error = "Firefox sign-in has expired."
+
+    portfiles = _chromium_devtools_port_files()
+    for browser_name, portfile in portfiles:
+        try:
+            cookies = _read_museai_cookies_cdp(portfile, timeout=cdp_timeout)
+        except Exception as exc:
+            last_error = f"{browser_name}: {exc}"
+            continue
+        if any(c.get("name") == "hatch_sess" and c.get("value") for c in cookies):
+            try:
+                _write_museai_cookies(cookies)
+            except OSError as exc:
+                last_error = f"{browser_name}: could not save cookies ({exc})"
+                continue
+            if museai_auth_ok():
+                return True, f"Refreshed muse.ai sign-in from {browser_name}."
+            last_error = f"{browser_name} sign-in has expired."
+            continue
+        last_error = f"{browser_name} is not signed in to muse.ai."
+
+    _restore_museai_cookies(previous)
+    if last_error:
+        return False, last_error
+    return False, "No signed-in Firefox or debugging-enabled Chromium browser was found."
+
+
+def maybe_refresh_museai_cookies(
+    binary: Optional[str] = None,
+    min_interval: float = _REFRESH_COOLDOWN_SECONDS,
+) -> tuple[bool, str]:
+    """Run ``refresh_museai_cookies`` at most once per cooldown interval."""
+    global _LAST_REFRESH_ATTEMPT
+    with _REFRESH_LOCK:
+        now = time.monotonic()
+        if _LAST_REFRESH_ATTEMPT and (now - _LAST_REFRESH_ATTEMPT) < min_interval:
+            return False, ""
+        _LAST_REFRESH_ATTEMPT = now
+    return refresh_museai_cookies(binary=binary, cdp_timeout=15.0)
 
 
 def _json_from(text: str) -> object:

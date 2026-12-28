@@ -1,3 +1,7 @@
+# BlindPilot 0.83.1
+
+- **Automatic muse.ai sign-in refresh:** When your muse.ai sign-in expires or is missing, BlindPilot now tries to refresh it automatically from Firefox or from a running Brave, Chrome, Edge, or Chromium browser that has remote debugging enabled, both during use and in the setup wizard. It verifies the refreshed cookies before keeping them (so an expired Firefox cookie no longer replaces a working sign-in in another browser), and falls back to the terminal sign-in instructions only if none succeed. On Chrome, Brave, Edge, and Chromium on Windows or Linux, the browser still requires remote debugging to be enabled and may ask you to click Allow.
+
 # BlindPilot 0.83.0
 
 - **Interface translations, the framework:** BlindPilot now chooses its interface language at startup from your system locale, and the BLINDPILOT_LANGUAGE environment variable overrides it. Text that has no translation yet stays in English. The main menus and the “Ready” status are the first text routed through the new localization module, contributed by dreinn. No translated catalogues are included in this release; they can now be added one language at a time.

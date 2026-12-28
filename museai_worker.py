@@ -782,6 +782,7 @@ class MuseAiWorker(_TurnWorker):
         timeout: Optional[float],
         track: bool = False,
         text: Optional[str] = None,
+        _allow_refresh: bool = True,
     ) -> tuple[Optional[int], str, str]:
         """Run muse-cli once. `track` marks the send, the one Stop ends.
         `text` is a message too long to be an argument."""
@@ -820,7 +821,18 @@ class MuseAiWorker(_TurnWorker):
         finally:
             if track:
                 self._proc = None
-        return proc.returncode, out or "", err or ""
+        code, out_s, err_s = proc.returncode, out or "", err or ""
+        if _allow_refresh and not self._cancelled:
+            from museai_backend import is_museai_auth_error, maybe_refresh_museai_cookies
+
+            if is_museai_auth_error(code, err_s or out_s):
+                refreshed, msg = maybe_refresh_museai_cookies(binary=binary)
+                if refreshed:
+                    self._on_activity("tool", msg)
+                    return self._run(
+                        binary, args, timeout, track=track, text=text, _allow_refresh=False
+                    )
+        return code, out_s, err_s
 
     def _messages(self, binary: str, session: str) -> list[tuple[int, str, str, bool, list]]:
         """The chat's finished agent messages, oldest first, as (seq, message

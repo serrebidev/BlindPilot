@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.83.1 - 2026-12-28
+
+muse.ai sign-in refreshes automatically now: when `muse-cli` reports expired or missing cookies, or when you choose Sign In in the setup wizard, BlindPilot reads the sign-in from Firefox or from a running debugging-enabled Brave, Chrome, Edge, or Chromium browser (no terminal or `agent-browser` required when that succeeds). Each exported session is checked with `muse-cli status` before it is kept, so a stale Firefox cookie no longer overwrites a working Chromium sign-in, and the previous cookies file is restored if no browser works.
+
 ## v0.83.0 - 2026-12-27
 
 BlindPilot’s interface can now be translated. A new localization module picks the language at startup from the system locale, BLINDPILOT_LANGUAGE overrides it, and anything untranslated falls back to English. The main menus and the starting status text go through it. No catalogues ship yet: this is the framework, contributed by dreinn in PR #159, so translations can now land language by language.

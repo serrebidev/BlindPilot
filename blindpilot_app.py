@@ -503,7 +503,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.83.0"
+APP_VERSION = "0.83.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -17407,6 +17407,20 @@ class SetupWizard(wx.Dialog):
             if BACKENDS[self.backend].login_terminal_hidden:
                 self._run_hidden_login(binary)
                 return
+            if self.backend == BACKEND_MUSEAI:
+                # Try reading the sign-in from Firefox or a debugging-enabled
+                # Chromium browser directly before falling back to a terminal.
+                from museai_backend import refresh_museai_cookies
+
+                wx.CallAfter(
+                    self._on_login_progress,
+                    "Checking your browser for your muse.ai sign-in. "
+                    "If Chrome, Brave, or Edge asks to allow remote debugging, click Allow.",
+                )
+                refreshed, _msg = refresh_museai_cookies(binary=binary, cdp_timeout=170.0)
+                if refreshed and backend_auth_ok(self.backend):
+                    wx.CallAfter(self._on_login_done, True, "")
+                    return
             # Its questions are the user's to answer, so give it a real
             # console and let them read it.
             self._launch_login_terminal(self._login_terminal_command(binary))
