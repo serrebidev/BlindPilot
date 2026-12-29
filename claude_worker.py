@@ -306,6 +306,8 @@ class ClaudeWorker(threading.Thread):
         self.on_tasks = on_tasks
         self.on_remote = on_remote
         self._session: Optional[claude_session.ClaudeSession] = None
+        # The control request a person is being asked about.
+        self._asking = ""
         # The queue this turn is reading, kept so Stop can wake a reader that
         # is parked on it.
         self._events: Optional[queue.Queue] = None
@@ -373,6 +375,11 @@ class ClaudeWorker(threading.Thread):
     def accepting_input(self) -> bool:
         """Whether the active Claude turn can accept a steering message."""
         return self._accepting_input.is_set() and not self._cancelled
+
+    def prompt_withdrawn(self) -> bool:
+        """Whether Claude Code took back the request now in front of the person."""
+        session = self._session
+        return session is not None and self._asking in session.withdrawn
 
     def _write_json(self, payload: dict) -> bool:
         session = self._session
@@ -659,6 +666,9 @@ class ClaudeWorker(threading.Thread):
         tool = str(request.get("tool_name") or "")
         payload = request.get("input")
         payload = payload if isinstance(payload, dict) else {}
+        self._asking = request_id
+        if self.prompt_withdrawn():
+            return
         if tool == ASK_USER_QUESTION_TOOL and self._on_question is not None:
             self._answer_ask_user_question(request_id, payload)
             return
@@ -670,6 +680,8 @@ class ClaudeWorker(threading.Thread):
             suggestions = suggestions if isinstance(suggestions, list) else []
             reason = str(request.get("decision_reason") or "")
             answer = self._on_permission(tool, {**payload, "_reason": reason}, suggestions)
+            if self.prompt_withdrawn():
+                return
             if answer.get("behavior") == "allow":
                 answer = {**answer, "updatedInput": payload}
             self._write_json(
@@ -715,6 +727,8 @@ class ClaudeWorker(threading.Thread):
         raw = payload.get("questions")
         questions = _claude_questions(raw if isinstance(raw, list) else [])
         answers = self._on_question(questions) if (questions and self._on_question) else None
+        if self.prompt_withdrawn():
+            return
         self._on_activity("notice", question_summary(questions, answers))
         if answers is None:
             self._write_json(
@@ -923,6 +937,9 @@ class ClaudeWorker(threading.Thread):
         # event, so the stream's block index (which counts thinking and tool
         # blocks) is not needed and would not match the event's own.
         partial_live: dict[str, SentenceStreamer] = {}
+        # Speakers whose stream broke off and began again. The retry repeats
+        # what was said, so it waits for the whole message.
+        restarted: set[str] = set()
         on_fable = self._chosen_fable
 
         while True:
@@ -1017,9 +1034,13 @@ class ClaudeWorker(threading.Thread):
                 # block in the assistant message, as before.
                 inner = event.get("event")
                 if isinstance(inner, dict):
-                    if inner.get("type") == "message_start" and not first_assistant_seen:
-                        first_assistant_seen = True
-                        self._on_started()
+                    if inner.get("type") == "message_start":
+                        speaker = str(event.get("parent_tool_use_id") or "")
+                        if speaker in partial_live:
+                            restarted.add(speaker)
+                        if not first_assistant_seen:
+                            first_assistant_seen = True
+                            self._on_started()
                     elif inner.get("type") == "content_block_delta":
                         delta = inner.get("delta")
                         if isinstance(delta, dict) and delta.get("type") == "text_delta":
@@ -1037,7 +1058,8 @@ class ClaudeWorker(threading.Thread):
                                     live = partial_live[key] = SentenceStreamer(
                                         functools.partial(self._on_activity, kind)
                                     )
-                                live.feed(piece)
+                                if key not in restarted:
+                                    live.feed(piece)
 
             elif etype == "rate_limit_event":
                 info = event.get("rate_limit_info")
@@ -1108,13 +1130,13 @@ class ClaudeWorker(threading.Thread):
                             if not from_subagent:
                                 text_parts.append(text)
                             kind = "subagent" if from_subagent else "assistant"
-                            live = partial_live.pop(
-                                str(event.get("parent_tool_use_id") or ""), None
-                            )
+                            speaker = str(event.get("parent_tool_use_id") or "")
+                            restarted.discard(speaker)
+                            live = partial_live.pop(speaker, None)
                             if live is not None:
                                 # Already said live as partials: only the
                                 # unfinished tail is still unheard.
-                                live.flush()
+                                live.finish(text)
                             else:
                                 # Somebody else's running commentary, not this
                                 # turn's reply. Shown as a row either way; in

@@ -1,3 +1,14 @@
+# BlindPilot 0.84.0
+
+- **Much more of muse.ai:** Model, muse.ai now also has Chats, Search Messages, Messages in This Chat, Files in This Chat, Activity, Connected Services, Mail, People, Spaces, Devices, Travelers, Voices, and Account. Each is a list. Enter reads an item, and Actions or the context menu has what you can do with it: reply to one message, rename, pin, archive or delete a chat, save files and mail attachments to the muse.ai folder in Downloads, sign in to a service again, or choose Muse's voice. Anything that deletes, publishes or connects asks first.
+- **Files for muse.ai:** attach files to a muse.ai message, up to 25 MB each.
+- **Stop now stops muse.ai:** before, Stop only ended the wait and muse.ai kept working. If muse.ai can't be told to stop, BlindPilot says so.
+- **Schedules, Feed and Goals:** pause, resume or delete a schedule, react to a feed item, ask for a new feed, read or change what your feed is about, and read a goal's activity.
+- **muse.ai fixes:** a message is no longer sent twice when the sign-in runs out while you wait for the answer. Two things that need the sign-in renewed at once now share one renewal. Editing a goal without a description no longer puts "None" in it.
+- **Focus stays in muse.ai lists:** while a muse.ai window loaded, keyboard focus fell out of the list, on Linux onto Close, so Enter closed the window instead of reading an item.
+- **Claude Code fixes:** when Claude Code takes back a question or permission request, for example because it was answered elsewhere, its dialog closes by itself. An answer whose stream restarts partway is read once and whole. An unexpected line from Claude Code no longer ends the reply.
+- The new texts are translated into Italian.
+
 # BlindPilot 0.83.2
 
 - On Windows, BlindPilot now announces when it opens in the background. If Windows blocks a second launch from bringing the existing window forward, BlindPilot tells you how to switch to it with Alt+Tab.

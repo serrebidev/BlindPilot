@@ -56,7 +56,7 @@ import webbrowser
 from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional, Sequence, cast
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional, Sequence, cast
 
 from linux_accessibility import announce as _linux_native_announce
 import linux_accessibility
@@ -80,6 +80,9 @@ import claude_mcp
 import claude_session
 import project_launcher
 import museai_call
+
+if TYPE_CHECKING:
+    import museai_features
 import voice_assistant
 import codex_browser
 import codex_browsers
@@ -504,7 +507,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.83.2"
+APP_VERSION = "0.84.0"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -4024,7 +4027,19 @@ _DECISION_REPLACED = "Muse asked you to choose. You answered in your own words."
 
 def _museai_key(item: dict) -> str:
     """What identifies a muse.ai item across refreshes; its title can change."""
-    for key in ("approval_id", "suggestion_id", "goal_id", "ideaCardId", "unit_id", "id"):
+    for key in (
+        "approval_id",
+        "suggestion_id",
+        "goal_id",
+        "ideaCardId",
+        "unit_id",
+        "id",
+        "path",
+        "slug",
+        "node_id",
+        "message_id",
+        "session_id",
+    ):
         if item.get(key):
             return f"{key}={item[key]}"
     return ""
@@ -4033,13 +4048,26 @@ def _museai_key(item: dict) -> str:
 class MuseAiDialog(wx.Dialog):
     """Native readers for Muse.ai account data and explicit one-action approvals."""
 
-    def __init__(self, parent: wx.Window, view: str, goal: Optional[dict] = None):
+    def __init__(
+        self,
+        parent: wx.Window,
+        view: str,
+        goal: Optional[dict] = None,
+        feature: Optional["museai_features.View"] = None,
+        query: str = "",
+    ):
+        import museai_features
+
+        shown = feature.title if feature else view.title()
         super().__init__(
             parent,
-            title=f"muse.ai {view.title()}",
+            title=f"muse.ai {shown}",
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.view = view
+        self.feature = feature
+        self.query = query
+        self.actions = feature.actions if feature else museai_features.extra_actions(view)
         self.goal = goal
         self.chat_request: Optional[tuple[str, str, str]] = None
         self.items: list[dict] = []
@@ -4047,9 +4075,9 @@ class MuseAiDialog(wx.Dialog):
         self._busy = False
         pad = self.FromDIP(PAD_DIALOG)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(self, label=f"&{view.title()}:"), 0, wx.ALL, pad)
+        sizer.Add(wx.StaticText(self, label=f"&{shown}:"), 0, wx.ALL, pad)
         self.list = wx.ListBox(self)
-        self.list.SetName(tr("muse.ai {view}", view=view))
+        self.list.SetName(tr("muse.ai {view}", view=feature.title if feature else view))
         self.list.SetMinSize(self.FromDIP(wx.Size(620, 340)))
         self.list.Bind(wx.EVT_LISTBOX, lambda _e: self._selection_changed())
         self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._read())
@@ -4064,7 +4092,7 @@ class MuseAiDialog(wx.Dialog):
         self.discuss = self.run = self.links = self.history = self.manage = self.suggestions = (
             self.dismiss
         ) = None
-        if view != "approvals":
+        if view != "approvals" and not feature:
             self.discuss = wx.Button(self, label=tr("&Discuss in chat"))
             self.discuss.Bind(wx.EVT_BUTTON, lambda _e: self._discuss())
             buttons.Add(self.discuss, 0, wx.RIGHT, pad)
@@ -4098,6 +4126,11 @@ class MuseAiDialog(wx.Dialog):
         if self.decide:
             self.decide.Bind(wx.EVT_BUTTON, lambda _e: self._decide())
             buttons.Add(self.decide, 0, wx.RIGHT, pad)
+        self.more = wx.Button(self, label=tr("&Actions…")) if self.actions else None
+        if self.more:
+            self.more.Bind(wx.EVT_BUTTON, lambda _e: self._show_actions(self.more))
+            self.list.Bind(wx.EVT_CONTEXT_MENU, lambda _e: self._show_actions(self.list))
+            buttons.Add(self.more, 0, wx.RIGHT, pad)
         self.refresh_button = wx.Button(self, label=tr("Re&fresh"))
         self.refresh_button.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
         buttons.Add(self.refresh_button, 0, wx.RIGHT, pad)
@@ -4112,10 +4145,17 @@ class MuseAiDialog(wx.Dialog):
     def _start_action(
         self, label: str, work: Callable[[], object], done: Callable[[object], None]
     ) -> None:
+        if self._busy:
+            return
         self._busy = True
         self.status.SetLabel(label)
         announce(label)
-        self.list.Enable(False)
+        # The buttons are about to be disabled, and a disabled control loses
+        # the focus: to Close on Linux, where Enter would then end the window.
+        # The list stays enabled, so it can hold it.
+        focused = wx.Window.FindFocus()
+        if focused is not None and focused is not self.list and focused.GetParent() is self:
+            self.list.SetFocus()
         self._selection_changed()
 
         self._action_task.start(
@@ -4133,7 +4173,6 @@ class MuseAiDialog(wx.Dialog):
         if not self:
             return
         self._busy = False
-        self.list.Enable(True)
         self._selection_changed()
         if error:
             message = f"{label}: {error}"
@@ -4152,8 +4191,99 @@ class MuseAiDialog(wx.Dialog):
         self._action_task.close()
         return super().Destroy()
 
-    def _refresh(self) -> None:
-        from museai_backend import museai_items, museai_item_title, museai_goal_suggestions
+    def _title_of(self, item: dict) -> str:
+        from museai_backend import museai_item_title
+
+        return self.feature.name(item) if self.feature else museai_item_title(self.view, item)
+
+    def _choices(self) -> list["museai_features.Action"]:
+        """What can be done now: with the selected item, or with no item."""
+        item = self._selected()
+        return [
+            action
+            for action in self.actions
+            if not action.for_item or (item is not None and action.when(item))
+        ]
+
+    def _show_actions(self, over: Optional[wx.Window]) -> None:
+        choices = [] if self._busy else self._choices()
+        if over is None or not choices:
+            return
+        menu = wx.Menu()
+        for action in choices:
+
+            def chosen(_event: wx.CommandEvent, action: "museai_features.Action" = action) -> None:
+                wx.CallAfter(self._act, action)
+
+            entry = menu.Append(wx.ID_ANY, action.label)
+            menu.Bind(wx.EVT_MENU, _gui_work("muse.ai action", chosen), entry)
+        over.PopupMenu(menu)
+        menu.Destroy()
+
+    def _act(self, action: "museai_features.Action") -> None:
+        if not self or self._busy:
+            return
+        item = self._selected() if action.for_item else {}
+        if item is None:
+            return
+        label = action.label.replace("&", "").rstrip("…")
+        if (
+            action.confirm
+            and wx.MessageBox(
+                action.confirm.format(title=self._title_of(item)),
+                label,
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+                self,
+            )
+            != wx.YES
+        ):
+            return
+
+        def run(value: str) -> None:
+            self._start_action(f"{label}…", lambda: action.run(item, value), self._acted)
+
+        def ask(initial: object) -> None:
+            style = wx.OK | wx.CANCEL | (wx.TE_MULTILINE if action.multiline else 0)
+            with wx.TextEntryDialog(self, action.ask, label, str(initial), style=style) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return
+                value = dialog.GetValue()
+            run(value)
+
+        if action.ask:
+            # The text to start from may have to be read from muse.ai.
+            self._start_action(f"{label}…", lambda: action.initial(item), ask)
+        else:
+            run("")
+
+    def _acted(self, result: object) -> None:
+        import museai_features
+
+        if isinstance(result, museai_features.Go):
+            self.chat_request = (result.kind, result.value, result.title)
+            self.EndModal(wx.ID_OK)
+        elif isinstance(result, museai_features.Reload):
+            if result.query is not None:
+                self.query = result.query
+            self._refresh(result.said)
+        elif isinstance(result, museai_features.Link):
+            self._open_url(result.url)
+        elif isinstance(result, museai_features.Show):
+            with ReadView(self, result.text, result.title) as dialog:
+                dialog.ShowModal()
+        elif isinstance(result, museai_features.Pick):
+            labels = [label for label, _run in result.options]
+            with wx.SingleChoiceDialog(self, result.question, self.GetTitle(), labels) as choice:
+                if choice.ShowModal() != wx.ID_OK:
+                    return
+                label, run = result.options[choice.GetSelection()]
+            self._start_action(f"{label}…", run, self._acted)
+        else:
+            self.status.SetLabel(str(result))
+            announce(str(result))
+
+    def _refresh(self, said: str = "") -> None:
+        from museai_backend import museai_items, museai_goal_suggestions
 
         # A refresh after Pause or Edit must leave the reader on the same item,
         # not back at the top of a long list.
@@ -4162,7 +4292,11 @@ class MuseAiDialog(wx.Dialog):
         self.items = []
         self.list.Clear()
 
+        feature, query = self.feature, self.query
+
         def load() -> object:
+            if feature:
+                return feature.load(query)
             return (
                 museai_goal_suggestions(self.goal)
                 if self.view == "suggestions" and self.goal is not None
@@ -4171,17 +4305,28 @@ class MuseAiDialog(wx.Dialog):
 
         def loaded(value: object) -> None:
             self.items = value if isinstance(value, list) else []
-            self.list.Set([museai_item_title(self.view, item) for item in self.items])
+            self.list.Set([self._title_of(item) for item in self.items])
             if self.items:
                 keys = [_museai_key(item) for item in self.items]
                 self.list.SetSelection(keys.index(keep) if keep in keys else 0)
             noun = "feed posts" if self.view == "feed" else self.view
+            if feature:
+                noun = feature.title
             message = f"{len(self.items)} {noun}. Enter reads one." if self.items else f"No {noun}."
+            if feature:
+                message = (
+                    tr("{title}: {count}. Enter reads one.", title=noun, count=len(self.items))
+                    if self.items
+                    else tr("{title}: nothing here.", title=noun)
+                )
+            if said:
+                message = f"{said} {message}"
             self.status.SetLabel(message)
             self._selection_changed()
             announce(message)
 
-        self._start_action(f"Loading muse.ai {self.view}…", load, loaded)
+        shown = feature.title if feature else self.view
+        self._start_action(f"Loading muse.ai {shown}…", load, loaded)
 
     def _selection_changed(self) -> None:
         if self._busy:
@@ -4195,6 +4340,7 @@ class MuseAiDialog(wx.Dialog):
                 self.suggestions,
                 self.dismiss,
                 self.decide,
+                self.more,
                 self.refresh_button,
             ):
                 if button:
@@ -4204,6 +4350,8 @@ class MuseAiDialog(wx.Dialog):
         valid = 0 <= selected < len(self.items)
         self.read.Enable(valid)
         self.refresh_button.Enable(True)
+        if self.more:
+            self.more.Enable(bool(self._choices()))
         if self.decide:
             self.decide.Enable(valid and bool(self.items[selected].get("_pending")))
         for button in (self.discuss, self.history, self.manage, self.suggestions):
@@ -4277,7 +4425,9 @@ class MuseAiDialog(wx.Dialog):
                 if dialog.ShowModal() != wx.ID_OK:
                     return
                 url = urls[dialog.GetSelection()]
+        self._open_url(url)
 
+    def _open_url(self, url: str) -> None:
         def opened(ok: object) -> None:
             if not ok:
                 message = "Could not open this link in your browser."
@@ -4488,7 +4638,7 @@ class MuseAiDialog(wx.Dialog):
 
         item = cast(dict, value)
         with wx.TextEntryDialog(
-            self, tr("Goal title:"), tr("Edit goal"), str(item.get("title", ""))
+            self, tr("Goal title:"), tr("Edit goal"), str(item.get("title") or "")
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
                 return
@@ -4497,7 +4647,7 @@ class MuseAiDialog(wx.Dialog):
             self,
             tr("Goal description:"),
             tr("Edit goal"),
-            str(item.get("description", "")),
+            str(item.get("description") or ""),
             style=wx.OK | wx.CANCEL | wx.TE_MULTILINE,
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
@@ -4521,6 +4671,16 @@ class MuseAiDialog(wx.Dialog):
             return
 
         source = self.items[selected]
+        feature = self.feature
+        if feature:
+            from museai_features import read_item
+
+            def show_text(text: object) -> None:
+                with ReadView(self, str(text), self._title_of(source)) as dialog:
+                    dialog.ShowModal()
+
+            self._start_action("Reading item…", lambda: read_item(feature, source), show_text)
+            return
 
         def show(value: object) -> None:
             item = cast(dict, value)
@@ -8942,6 +9102,8 @@ class SessionPanel(wx.Panel):
         # computer can be shown the prompt and can answer it here.
         self._remote_questions: Sequence[Question] = ()
         self._permission_dialog: Optional["PermissionDialog"] = None
+        # The backend took back the prompt whose dialog is open.
+        self._prompt_withdrawn = False
         self._remote_permission: Optional[dict] = None
         self._remote_prompt_round = 0
         # Which conversation the tab's held Claude process belongs to. Bumped
@@ -11339,6 +11501,8 @@ class SessionPanel(wx.Panel):
                 # Stopped, or the tab went away, while the dialog was open. The
                 # backend is about to be killed either way.
                 return None
+            if self._prompt_taken_back():
+                return None
         return held["answers"]
 
     def _ask_permission(self, backend: str, tool: str, payload: dict, suggestions: list) -> dict:
@@ -11357,6 +11521,8 @@ class SessionPanel(wx.Panel):
                     held["answer"] = self._show_permission_dialog(
                         backend, tool, payload, suggestions
                     )
+                    if self._prompt_withdrawn:
+                        return
                     allowed = held["answer"].get("behavior") == "allow"
                     asked = "approve its plan" if tool == "ExitPlanMode" else f"use {tool}"
                     self.decisions.append(
@@ -11372,7 +11538,27 @@ class SessionPanel(wx.Panel):
         while not answered.wait(0.2):
             if self._stopping or not self:
                 return {"behavior": "deny", "message": "The turn was stopped.", "interrupt": True}
+            if self._prompt_taken_back():
+                return {"behavior": "deny", "message": "The request was taken back."}
         return held["answer"]
+
+    def _prompt_taken_back(self) -> bool:
+        """Whether the backend took its prompt back; its dialog then closes."""
+        withdrawn = getattr(self._worker, "prompt_withdrawn", None)
+        if withdrawn is None or not withdrawn():
+            return False
+        # Posted after the dialog was, so there is one to close.
+        _call_after_alive(self._close_withdrawn_prompt)
+        return True
+
+    def _close_withdrawn_prompt(self) -> None:
+        dlg = self._permission_dialog or self._question_dialog
+        if self and dlg is not None and dlg.IsModal():
+            self._prompt_withdrawn = True
+            dlg.EndModal(wx.ID_CANCEL)
+
+    def _say_prompt_withdrawn(self) -> None:
+        self._announce(tr("That request no longer needs an answer"))
 
     def _show_permission_dialog(
         self, backend: str, tool: str, payload: dict, suggestions: list
@@ -11403,6 +11589,7 @@ class SessionPanel(wx.Panel):
         ]
         dlg = PermissionDialog(self, backend, tool, payload, bool(suggestions), always)
         self._permission_dialog = dlg
+        self._prompt_withdrawn = False
         self._remote_prompt_round = getattr(self, "_remote_prompt_round", 0) + 1
         self._remote_permission = {
             "tool": tool,
@@ -11422,6 +11609,9 @@ class SessionPanel(wx.Panel):
             if self._worker is not None and not getattr(self, "_museai_on_call", False):
                 self._earcons.start_progress()
                 self._show_working()
+        if self._prompt_withdrawn:
+            self._say_prompt_withdrawn()
+            return {"behavior": "deny", "message": "The request was taken back."}
         if always and choice == PermissionDialog.ALWAYS:
             self._announce(tr("Always allowed: {always}", always=always))
             return {"behavior": "allow", "always": True}
@@ -11496,10 +11686,14 @@ class SessionPanel(wx.Panel):
             self, backend_label(backend), questions, announce=announce, ended_turn=ended_turn
         )
         self._question_dialog = dlg
+        self._prompt_withdrawn = False
         self._remote_questions = questions
         self._remote_prompt_round = getattr(self, "_remote_prompt_round", 0) + 1
         try:
             if dlg.ShowModal() != wx.ID_OK:
+                if self._prompt_withdrawn:
+                    self._say_prompt_withdrawn()
+                    return None
                 if ended_turn:
                     self._announce(
                         tr(
@@ -13326,6 +13520,8 @@ class SessionPanel(wx.Panel):
             extra.update(self._muse_worker_extra(outgoing_files))
         elif selected_backend == BACKEND_OPENCODE:
             extra.update(self._opencode_worker_extra(outgoing_files))
+        elif selected_backend == BACKEND_MUSEAI:
+            extra.update(self._museai_worker_extra(outgoing_files))
         elif selected_backend == BACKEND_CLAUDE:
             extra.update(self._claude_worker_extra())
             if allow_fable_overage:
@@ -13723,12 +13919,18 @@ class SessionPanel(wx.Panel):
 
         def cancel() -> None:
             # cancel() waits on the process, so it must not run on the UI thread.
-            worker.cancel()
+            # Work on another machine goes on unless that machine is told too.
+            if getattr(worker, "stop_work", worker.cancel)() is False:
+                _call_after_alive(self._remote_not_stopped)
             # A backend that needs longer to land a stop says so.
             worker.join(timeout=getattr(worker, "stop_seconds", _CANCEL_JOIN_SECONDS))
             wx.CallAfter(self._after_cancel, worker)
 
         threading.Thread(target=cancel, daemon=True).start()
+
+    def _remote_not_stopped(self) -> None:
+        if self:
+            self._announce(tr("Error: muse.ai could not be told to stop. It may still be working"))
 
     def _after_cancel(self, worker: AgentWorker) -> None:
         """Give Stop back if the cancel did not end the turn.
@@ -13815,6 +14017,23 @@ class SessionPanel(wx.Panel):
         if attachments:
             extra["attachments"] = list(attachments)
         return extra
+
+    def _museai_worker_extra(self, attachments: list[str]) -> dict:
+        """What goes with a muse.ai message: its files, and what it answers."""
+        extra: dict = {}
+        if attachments:
+            extra["attachments"] = list(attachments)
+        chat, message_id = getattr(self, "_museai_reply", ("", ""))
+        self._museai_reply = ("", "")
+        if message_id and chat == self._session_id:
+            extra["reply_to"] = message_id
+        return extra
+
+    def reply_to_museai(self, message_id: str, excerpt: str) -> None:
+        """Make the next message in this chat a reply that quotes one."""
+        self._museai_reply = (self._session_id or "", message_id)
+        self.focus_prompt()
+        announce(tr("Your next message replies to: {excerpt}", excerpt=excerpt))
 
     def _muse_worker_extra(self, attachments: list[str]) -> dict:
         """The extra arguments a Muse turn needs: the attached files.
@@ -21064,15 +21283,55 @@ class MainFrame(wx.Frame):
                 f"Read muse.ai {view}",
                 lambda chosen=view: self._museai_active(chosen),
             )
+        menu.AppendSeparator()
+        for view, label, help_text in (
+            ("chats", "C&hats…", "Open, rename, pin, archive or delete muse.ai chats"),
+            ("search", "Sea&rch Messages…", "Search the messages of every muse.ai chat"),
+            ("messages", "&Messages in This Chat…", "Reply to or delete one message"),
+            ("files", "Fi&les in This Chat…", "Save files and pictures muse.ai sent"),
+            ("activity", "Acti&vity…", "Read what muse.ai has been doing"),
+        ):
+            self._menu_item(menu, label, help_text, lambda chosen=view: self._museai_active(chosen))
+        menu.AppendSeparator()
+        for view, label, help_text in (
+            ("connectors", "&Connected Services…", "Services muse.ai can use, and their sign-ins"),
+            ("mail", "Ma&il…", "Read the mail sent to your muse.ai"),
+            ("people", "&People…", "Trusted Network invitations and connections"),
+            ("spaces", "Spac&es…", "Read, save and share Muse Spaces"),
+            ("devices", "&Devices…", "Devices paired with muse.ai"),
+            ("travelers", "&Travelers…", "Saved traveler profiles"),
+            ("voices", "V&oices…", "Choose the voice Muse speaks with"),
+            ("account", "Acco&unt…", "Account status, wake muse.ai, or download your data"),
+        ):
+            self._menu_item(menu, label, help_text, lambda chosen=view: self._museai_active(chosen))
         return menu
 
     def _museai_active(self, view: str) -> None:
-        with MuseAiDialog(self, view) as dialog:
+        import museai_features
+
+        page = self.notebook.GetCurrentPage()
+        chat = ""
+        if isinstance(page, SessionPanel) and page._session_backend == BACKEND_MUSEAI:
+            chat = page._session_id or ""
+        if view in ("messages", "files") and not chat:
+            self._announce_setting(tr("This tab has no muse.ai chat yet."))
+            return
+        feature = museai_features.open_view(view, chat)
+        query = ""
+        if feature is not None and feature.ask:
+            with wx.TextEntryDialog(self, feature.ask, feature.title) as ask:
+                if ask.ShowModal() != wx.ID_OK or not ask.GetValue().strip():
+                    return
+                query = ask.GetValue().strip()
+        with MuseAiDialog(self, view, feature=feature, query=query) as dialog:
             dialog.ShowModal()
             request = dialog.chat_request
         if not request:
             return
         kind, value, title = request
+        if kind == "reply" and isinstance(page, SessionPanel):
+            page.reply_to_museai(value, title)
+            return
         serial = getattr(self, "_museai_active_serial", 0) + 1
         self._museai_active_serial = serial
         self._announce_setting(tr("Loading muse.ai conversation"))

@@ -12,6 +12,7 @@ import json
 import time
 from types import SimpleNamespace
 
+import museai_backend
 import museai_worker
 from museai_worker import MuseAiWorker
 
@@ -1212,3 +1213,123 @@ def test_a_message_still_being_written_is_not_counted_as_seen(monkeypatch):
     late = [_event(7, "Done."), _event(8, "And more.")]
     worker, _calls, events = _followed(monkeypatch, [[_event(7, "Done.")], late], after=6)
     assert _said(events) == ["Done."] and worker.last_seq == 7
+
+
+EXPIRED = (2, "", "auth error: api/session -> 401 (cookies expired? re-export)")
+SENT = (0, json.dumps({"sent": True, "reply": {"text": "Done", "message_id": "a9"}}), "")
+
+
+def _typed(seq, text, **metadata):
+    return {
+        "event_name": "message.user",
+        "payload": {"seq": seq, "message_id": f"u{seq}", "content": text, "metadata": metadata},
+    }
+
+
+def _run_turn(monkeypatch, sends, history, session="side", **options):
+    calls, events = [], []
+    sends = list(sends)
+    monkeypatch.setattr(museai_worker, "find_backend_cli", lambda _backend: "muse-cli")
+    monkeypatch.setattr(museai_worker, "STATUS_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(
+        museai_backend, "maybe_refresh_museai_cookies", lambda binary=None: (True, "Renewed.")
+    )
+
+    def run(self, binary, args, timeout, track=False, **extra):
+        calls.append((args, extra))
+        if args[0] == "history":
+            return 0, json.dumps({"chat_events": history(calls)}), ""
+        if args[0] == "raw":
+            return 0, json.dumps({"ok": True, "result": {"pending_approvals": []}}), ""
+        return sends.pop(0)
+
+    monkeypatch.setattr(MuseAiWorker, "_run", run)
+    monkeypatch.setattr(MuseAiWorker, "_start_status", lambda *_args: None)
+    worker = MuseAiWorker(
+        options.pop("prompt", "Hello"),
+        session,
+        "",
+        "default",
+        on_session=lambda _s: None,
+        on_started=lambda: None,
+        on_activity=lambda *a: events.append(a),
+        on_complete=lambda text: events.append(("complete", text)),
+        on_failed=lambda text: events.append(("failed", text)),
+        on_done=lambda: None,
+        **options,
+    )
+    worker.run()
+    return [c for c in calls if c[0][0] == "send"], events
+
+
+def test_a_message_that_never_arrived_is_sent_again_after_signing_in(monkeypatch):
+    sends, events = _run_turn(monkeypatch, [EXPIRED, SENT], lambda _calls: [_typed(1, "Earlier")])
+    assert len(sends) == 2
+    assert ("complete", "Done") in events
+
+
+def test_a_message_that_arrived_before_the_sign_in_ran_out_is_not_sent_twice(monkeypatch):
+    monkeypatch.setattr(museai_worker, "REPLY_WAIT_SECONDS", 0.3)
+
+    def history(calls):
+        sent = any(c[0][0] == "send" for c in calls)
+        return [_typed(1, "Earlier")] + ([_typed(2, "Hello")] if sent else [])
+
+    sends, _events = _run_turn(monkeypatch, [EXPIRED], history)
+    assert len(sends) == 1
+
+
+def test_files_and_the_quoted_message_go_with_the_text(monkeypatch, tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("hi", encoding="utf-8")
+    sends, _events = _run_turn(
+        monkeypatch, [SENT], lambda _calls: [], prompt="", attachments=[str(path)], reply_to="m1"
+    )
+    args, extra = sends[0]
+    assert args[-1] == "Please look at what I attached."
+    assert json.loads(extra["with_message"]) == {"files": [str(path)], "in_reply_to": "m1"}
+
+
+def test_a_file_that_cannot_go_stops_the_message(monkeypatch, tmp_path):
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"123456")
+    monkeypatch.setattr(museai_worker, "MAX_FILE_BYTES", 5)
+    for path, said in ((big, "too large"), (tmp_path / "gone", "could not be read")):
+        sends, events = _run_turn(monkeypatch, [], lambda _calls: [], attachments=[str(path)])
+        assert not sends
+        assert said in events[-1][1] and "not sent" in events[-1][1]
+
+
+def test_a_message_is_recognised_without_the_lines_muse_adds_for_files():
+    body = {
+        "content": "Look\n[image:image/png workspace/user/files/p_1.png]",
+        "metadata": {"attachments": [{"filename": "p.png"}]},
+    }
+    assert museai_worker.typed_text(body) == "Look"
+    assert museai_worker.user_text(body) == "Look\nAttached: p.png"
+    assert museai_worker.user_text({"content": "[file:x y]"}) == "[file:x y]"
+
+
+def _stopping(monkeypatch, session, code=0, on_call=False):
+    calls = []
+    monkeypatch.setattr(museai_worker, "find_backend_cli", lambda _backend: "muse-cli")
+    monkeypatch.setattr(museai_backend, "_MAIN_SESSION", "main")
+    monkeypatch.setattr(
+        MuseAiWorker, "_run", lambda self, _b, args, _t: calls.append(args) or (code, "{}", "")
+    )
+    nothing = dict.fromkeys(
+        ("on_session", "on_started", "on_activity", "on_complete", "on_failed", "on_done"),
+        lambda *_a: None,
+    )
+    worker = MuseAiWorker("Hi", session, "", "default", on_call=lambda: on_call, **nothing)
+    return worker.stop_work(), worker, calls
+
+
+def test_stop_tells_muse_to_stop_the_chat_being_worked_in(monkeypatch):
+    told, worker, calls = _stopping(monkeypatch, "side")
+    assert told and worker._cancelled
+    assert calls == [["raw", "chat.cancel", "--body", '{"session_id": "side"}']]
+    assert _stopping(monkeypatch, "main")[2] == [["raw", "chat.cancel", "--body", "{}"]]
+    assert _stopping(monkeypatch, "side", code=3)[0] is False
+    # Stop during a voice call leaves what is being said alone.
+    assert _stopping(monkeypatch, "main", on_call=True)[2] == []

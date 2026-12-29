@@ -433,6 +433,7 @@ BACKENDS = {
         False,
         supports_compaction=False,
         login_needs_terminal=True,
+        uploads_attachments=True,
     ),
     BACKEND_COPILOT: BackendInfo(
         BACKEND_COPILOT,

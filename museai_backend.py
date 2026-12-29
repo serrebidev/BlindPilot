@@ -56,6 +56,7 @@ def museai_cookies_path() -> Path:
 
 _REFRESH_LOCK = threading.Lock()
 _LAST_REFRESH_ATTEMPT = 0.0
+_LAST_REFRESH_OK = False
 _REFRESH_COOLDOWN_SECONDS = 60.0
 
 _AUTH_ERROR_MARKERS = (
@@ -281,14 +282,20 @@ def maybe_refresh_museai_cookies(
     binary: Optional[str] = None,
     min_interval: float = _REFRESH_COOLDOWN_SECONDS,
 ) -> tuple[bool, str]:
-    """Run ``refresh_museai_cookies`` at most once per cooldown interval."""
-    global _LAST_REFRESH_ATTEMPT
+    """Run ``refresh_museai_cookies`` at most once per cooldown interval.
+
+    Every muse-cli call fails at once when the sign-in runs out. The first one
+    here refreshes it; the others wait for that and share its result, with no
+    message of their own to show.
+    """
+    global _LAST_REFRESH_ATTEMPT, _LAST_REFRESH_OK
     with _REFRESH_LOCK:
         now = time.monotonic()
         if _LAST_REFRESH_ATTEMPT and (now - _LAST_REFRESH_ATTEMPT) < min_interval:
-            return False, ""
-        _LAST_REFRESH_ATTEMPT = now
-    return refresh_museai_cookies(binary=binary, cdp_timeout=15.0)
+            return _LAST_REFRESH_OK, ""
+        _LAST_REFRESH_OK, message = refresh_museai_cookies(binary=binary, cdp_timeout=15.0)
+        _LAST_REFRESH_ATTEMPT = time.monotonic()
+        return _LAST_REFRESH_OK, message
 
 
 def _json_from(text: str) -> object:
@@ -338,11 +345,17 @@ def _cli_json(args: list[str], timeout: int = 60) -> object:
     code, text = agent_backends._probe_backend(binary, args, timeout)
     if code != 0:
         return None
+    return json_in(text)
+
+
+def json_in(text: str) -> object:
+    """The first JSON value in a command's output, or None. What muse-cli says
+    on its error stream follows the answer and is left out."""
     start = min((i for i in (text.find("["), text.find("{")) if i != -1), default=-1)
     if start == -1:
         return None
     try:
-        return json.loads(text[start:])
+        return json.JSONDecoder().raw_decode(text, start)[0]
     except ValueError:
         return None
 
@@ -824,7 +837,14 @@ def museai_chat_snapshot(
     # Answered and older decisions stay attached to their own messages: muse.ai
     # marks one answered only when an option was picked, so anything the user
     # wrote after it counts as the answer too.
-    from museai_worker import _seq, is_finished, message_choices, seen_seq, sent_file
+    from museai_worker import (
+        _seq,
+        is_finished,
+        message_choices,
+        seen_seq,
+        sent_file,
+        user_text,
+    )
 
     newest: tuple[int, int, dict] | None = None
     last_user = -1
@@ -851,7 +871,7 @@ def museai_chat_snapshot(
         raw = event.get("payload")
         body = raw if isinstance(raw, dict) else {}
         if event.get("event_name") == "message.user":
-            text = str(body.get("content") or body.get("display_text") or "").strip()
+            text = user_text(body)
             if text:
                 turns.append((text, []))
                 asked = max(asked, _seq(event, body))

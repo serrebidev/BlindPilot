@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.84.0 - 2026-12-28
+
+Model, muse.ai gains Chats, Search Messages, Messages in This Chat, Files in This Chat, Activity, Connected Services, Mail, People, Spaces, Devices, Travelers, Voices and Account, each a list with an Actions button and context menu. Schedules can be paused, resumed and deleted; the feed takes reactions, new instructions and a request for a new one; goals show their activity. muse.ai messages take attachments up to 25 MB a file and can reply to one message.
+
+Stop now sends muse.ai a cancel instead of only ending the wait. A message is not sent again after a sign-in renewal unless the chat shows it never arrived, callers at the same moment share one renewal, and a goal without a description is no longer edited as "None". Loading no longer disables the list in muse.ai windows, which had moved focus to Close on Linux.
+
+Claude Code: a request withdrawn with `control_cancel_request` closes its dialog and gets no answer, a restarted stream is read once and whole, and a JSON line that is not an object is skipped instead of ending the reader.
+
 ## v0.83.2 - 2026-12-28
 
 On Windows, BlindPilot now announces when it opens in the background. If Windows blocks a second launch from bringing the existing window forward, BlindPilot tells you how to switch to it with Alt+Tab.

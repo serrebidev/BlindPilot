@@ -609,6 +609,7 @@ class SentenceStreamer:
     def __init__(self, emit: Callable[[str], None], live_edge: bool = True) -> None:
         self._emit = emit
         self._pending = ""
+        self._said: list[str] = []
         # Hermes releases with `complete_sentences`, where a stop at the
         # buffer's end counts; the other backends hold that stop back
         # because the next delta may carry the word on.
@@ -630,7 +631,19 @@ class SentenceStreamer:
         if not spoken:
             return
         self._pending = self._pending[len(spoken) :]
+        self._said.append(spoken)
         self._emit(spoken)
+
+    def finish(self, text: str) -> None:
+        """Release what is left of ``text``, the message as it finally stood.
+
+        The stream can break off partway and the whole message still arrive,
+        so what is left is measured against the message, not the deltas. One
+        that no longer starts with what was said is released whole.
+        """
+        text, said = text.lstrip(), "".join(self._said).lstrip()
+        self._pending = text[len(said) :] if text.startswith(said) else text
+        self.flush()
 
     def flush(self) -> None:
         # A trailing newline is nothing to say, as in `release_remainder`.

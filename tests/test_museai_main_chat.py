@@ -198,7 +198,7 @@ def test_discuss_prepares_main_chat_draft_and_preserves_another_tabs_prompt(monk
             class Discussion:
                 chat_request = ("draft", "Article context\nMy question: ", "Article")
 
-                def __init__(self, *_args):
+                def __init__(self, *_args, **_kwargs):
                     pass
 
                 def __enter__(self):

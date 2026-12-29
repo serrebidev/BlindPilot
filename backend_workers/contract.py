@@ -133,6 +133,9 @@ class MuseAiOptions:
     user_after: int | None = None
     # Whether the voice call being followed is still on.
     on_call: Callable[[], bool] | None = None
+    attachments: Sequence[str] | None = None
+    # The message this one answers, quoted above it.
+    reply_to: str | None = None
 
 
 @dataclass(frozen=True)

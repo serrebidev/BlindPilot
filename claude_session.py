@@ -206,7 +206,7 @@ def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
                 event = json.loads(line)
             except ValueError:
                 continue
-            if event.get("type") == "control_response":
+            if isinstance(event, dict) and event.get("type") == "control_response":
                 response = event.get("response")
                 body = response.get("response") if isinstance(response, dict) else None
                 break
@@ -568,6 +568,9 @@ class ClaudeSession:
         # background, whose tool result is the launch, not the answer.
         self.agent_calls: set[str] = set()
         self.background_agents: set[str] = set()
+        # Permission requests and questions the CLI has taken back: answered
+        # on claude.ai, or no longer needed.
+        self.withdrawn: set[str] = set()
         # Every task the CLI reports running, agents and background shells
         # alike: task id -> what it is doing. Kept by the reader, so it stays
         # right between turns, when no worker is reading.
@@ -703,12 +706,20 @@ class ClaudeSession:
                     except json.JSONDecodeError:
                         _log.warning("malformed Claude JSON line: %r", line[:200])
                         continue
+                    if not isinstance(event, dict):
+                        # A hook or a shim printed something that happens to be JSON.
+                        _log.warning("Claude line is not an event: %r", line[:200])
+                        continue
                     if event.get("type") == "command_lifecycle" and event.get("state") != "started":
                         # A completion after the result must not wake an empty turn.
                         continue
                     self._touch()
                     if event.get("type") == "control_response":
                         self._settle(event)
+                        continue
+                    if event.get("type") == "control_cancel_request":
+                        # Noted here: the turn's own thread is waiting on the dialog.
+                        self.withdrawn.add(str(event.get("request_id") or ""))
                         continue
                     if self.wants.computer and event.get("type") == "control_request":
                         # The CLI can request SDK metadata before a turn attaches.

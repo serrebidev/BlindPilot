@@ -34,6 +34,13 @@ Claude Code 2.1.358 (npm `latest`) on Windows, driven live through the real
     an automatic one, say how far the conversation shrank.
 12. The current model was read with a backtick in front of its name.
 
+13. **A request Claude Code takes back** (`control_cancel_request`, for example
+    one answered through Remote Control) left its dialog open. It now closes,
+    and no answer is sent. Tested with a stand-in process, not Remote Control.
+14. **A stream that restarts partway** repeated or lost part of the answer in
+    speech. Only what was not yet said is read.
+15. **A JSON line that is not an object** ended the reader. It is skipped.
+
 ## Checked and right
 
 Two turns on one process, resuming, Stop and the next message, questions,
@@ -44,7 +51,5 @@ lists, and the usage, context and task controls.
 
 ## Not done
 
-- A prompt answered on claude.ai through Remote Control leaves its dialog open
-  in BlindPilot (`control_cancel_request` is not acted on). From the code only.
 - Not run: Remote Control, a real plan limit, a working API key, and live turns
   on macOS and Linux.

@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: MIT
 """What BlindPilot needs from muse-cli, loaded only in its child processes."""
 
+import base64
+import json
+import mimetypes
 import os
+import re
 import sys
+import uuid
 from importlib.metadata import PackageNotFoundError, version
 
 
@@ -85,9 +90,70 @@ def _long_send():
     def send(args):
         if os.environ.get("BLINDPILOT_MUSEAI_STDIN"):
             args.text = sys.stdin.buffer.read().decode("utf-8")
+        extra = json.loads(os.environ.get("BLINDPILOT_MUSEAI_EXTRA") or "{}")
+        if extra:
+            _send_with(cli, extra)
         return plain_send(args)
 
     cli.cmd_send = send
+
+
+def _send_with(cli, extra):
+    """Send files, or a quoted message, along with the next message.
+
+    muse-cli's own send carries text only. As in the web client, each file is
+    first written to the agent's computer, then named in the message.
+    """
+    plain_connect = cli.connect
+    refs = None
+
+    def connect(*args, **kwargs):
+        nonlocal refs
+        gw = plain_connect(*args, **kwargs)
+        if refs is None:  # A later connection only waits for the answer.
+            refs = [_upload(gw, path) for path in extra.get("files", [])]
+        plain_open = gw._open
+
+        def _open(method, *a, **k):
+            if method == "chat.stream":
+                body = {**k["body"], "items": [*k["body"]["items"], *refs]}
+                if extra.get("in_reply_to"):
+                    body["in_reply_to"] = extra["in_reply_to"]
+                k["body"] = body
+            return plain_open(method, *a, **k)
+
+        gw._open = _open
+        return gw
+
+    cli.connect = connect
+
+
+def _upload(gw, path):
+    name = os.path.basename(path)
+    stem, ext = os.path.splitext(name)
+    stem = re.sub(r"[^a-zA-Z0-9._-]", "_", stem)[:80]
+    ext = re.sub(r"[^a-zA-Z0-9.]", "_", ext)
+    target = f"workspace/user/files/{stem}_{uuid.uuid4().hex[:8]}{ext}"
+    with open(path, "rb") as source:
+        first = True
+        while True:
+            # An outgoing request is one frame of at most 65,535 bytes.
+            piece = source.read(40_000)
+            if not piece and not first:
+                break
+            gw.call_json(
+                "fs.write",
+                body={
+                    "path": target,
+                    "data_base64": base64.b64encode(piece).decode("ascii"),
+                    "overwrite": first,
+                    "append": not first,
+                    "create_parent": True,
+                },
+            )
+            first = False
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"type": "file_ref", "mime_type": mime, "path": target, "filename": name}
 
 
 def _reassemble_chunks(gateway):

@@ -74,3 +74,22 @@ Checked on 2026-12-23 against muse-cli 0.3.35 with read-only history of 18 chats
 `uv tool upgrade` removes packages the tool's receipt does not list, so an extra added by the bridge itself is gone after every update, even one with nothing new. BlindPilot therefore runs `uv tool install "muse-cli[voice]"` before the first call when the receipt names plain `muse-cli`. An upgrade during a call fails on the loaded libraries and leaves voice support broken, so BlindPilot does not update muse-cli then.
 
 The chat's history cannot show a call as it happens. Measured on 2026-12-23: the user's message reached history and stream within 0.2 seconds of the end of speech, but the answer entered history only when it had been spoken in full, 16 seconds after its first word. The chat stream carries it as `delta.text_append` events (`message_id`, `message_seq`, `text`), one phrase about every 1.3 seconds, each beginning with its own space, then `delta.message_done`, whose `message_seq` is higher than that of the pieces. The user's words come as `message.user`, sent twice with the same `seq`. An answer the user interrupts gets no completed `message_done`; history marks it `interrupted`.
+
+## Files, replies, Stop and the other account areas
+
+Checked on 2026-12-28 with muse-cli and the web client's scripts, in temporary side chats that were deleted afterwards.
+
+- **Files:** `fs.write` takes `path` (relative; an absolute path is refused), `data_base64`, `overwrite`, `append` and `create_parent`. One outgoing frame is at most 65,535 bytes, so the compatibility hook uploads 40,000-byte pieces to `workspace/user/files/`, then adds `{type: "file_ref", mime_type, path, filename}` to the items of `chat.stream`. History repeats each file as a text line such as `[file:text/plain workspace/...]` and in `metadata.attachments`; BlindPilot shows the name instead of the line.
+- **Replying to a message:** `in_reply_to` on `chat.stream`. The sent message then has that `reply_to_message_id`.
+- **Stop:** `chat.cancel` with `{session_id}` for a side chat and `{}` for the main chat. It answers `{cancelled, message_id}` without the `{ok, result}` envelope. BlindPilot does not send it during a voice call.
+- **Voice:** `voice.active_voice.save` with `{voice_id, source: "settings"}`.
+- **Feed:** `feed.prompt.update` with `{prompt}`, and `feed.regenerate` with `{}`.
+- **An expired sign-in:** a read runs again after BlindPilot renews the sign-in. A change never does. A message is sent again only when the chat shows it never arrived.
+- **Too many requests:** the gateway answers `status=429`. BlindPilot says so and does not retry by itself.
+- `chat.delete_message` was refused on the test account (403, "chat.delete_message is disabled"). `chat.delete_turn` works.
+
+`museai_features.py` holds the lists for chats, search, messages, files, activity, connected services, Spaces, devices, mail, people, travelers, voices and the account. They use muse-cli's own commands wherever one exists.
+
+Read live: every list except mail, because the account has no mailbox. Changed live: sending, attaching, replying, stopping, pinning, archiving, marking as read, deleting a message with its answer, and saving the voice already in use. Spaces, travelers and connected people were empty, so their actions are tested only against stand-in answers, as are feed changes, schedule changes, signing in to a service again, waking the computer and the data export.
+
+Not offered: connecting a new service or disconnecting one, which the web client does in the browser, and Muse's avatar pictures.

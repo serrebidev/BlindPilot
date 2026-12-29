@@ -28,9 +28,9 @@ ordinary message, the same thing the web app sends for a tap.
 Never ``--wait 0``: the CLI closes the stream before the message is
 delivered, and the message is lost without an error.
 
-Cancelling stops the wait, not the agent: once a message is delivered,
-muse.ai finishes the work on its own machine, and the reply turns up in the
-muse.ai chat.
+Stop ends the wait and tells muse.ai to stop working (``stop_work``). Closing
+the tab only ends the wait: muse.ai finishes on its own machine, and the reply
+turns up in the muse.ai chat.
 
 SPDX-License-Identifier: MIT
 """
@@ -39,11 +39,12 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import subprocess
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from owned_process import owned_popen
 from agent_backends import (
@@ -89,6 +90,9 @@ QUIET_SECONDS = 600
 _MAX_ARGUMENTS = 30_000
 # muse-cli sends a message as one encrypted frame of at most 65,535 bytes.
 MAX_MESSAGE_BYTES = 60_000
+# shortcut: a file goes up in 40 KB pieces, a frame each, so a larger one would
+# take minutes; raise this once muse-cli can send bigger frames.
+MAX_FILE_BYTES = 25_000_000
 _TITLE_CHARS = 60
 # The agent coming online is not something it said about the work.
 _CONNECTION_NOTICES = (
@@ -146,6 +150,31 @@ def strip_widget_tokens(text: str) -> str:
     choices travel in the message payload, never in the token the text
     holds in their place."""
     return _WIDGET_TOKEN_RE.sub("", text)
+
+
+# The line muse.ai adds to a message for each file sent with it.
+_UPLOAD_TOKEN_RE = re.compile(r"\s*\[(?:image|video|audio|file|document):[^\]\s]+ [^\]]+\]")
+
+
+def typed_text(body: dict) -> str:
+    """What the user typed, without the lines muse.ai adds for its files."""
+    text = str(body.get("content") or body.get("display_text") or "")
+    return _UPLOAD_TOKEN_RE.sub("", text).strip()
+
+
+def user_text(body: dict) -> str:
+    """One of the user's messages as shown: the words, then its files by name."""
+    metadata = body.get("metadata")
+    sent = metadata.get("attachments") if isinstance(metadata, dict) else None
+    names = [
+        str(a.get("filename") or str(a.get("path") or "").rsplit("/", 1)[-1])
+        for a in (sent if isinstance(sent, list) else [])
+        if isinstance(a, dict)
+    ]
+    if not any(names):
+        # No names to give, so the lines themselves are all there is to show.
+        return str(body.get("content") or body.get("display_text") or "").strip()
+    return f"{typed_text(body)}\nAttached: {', '.join(n for n in names if n)}".strip()
 
 
 def is_commentary(body: dict) -> bool:
@@ -294,6 +323,22 @@ def _json_from(text: str) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
+def _cannot_attach(path: str) -> str:
+    """Why a file cannot go to muse.ai, or "" when it can."""
+    name = os.path.basename(path)
+    try:
+        size = os.path.getsize(path)
+        if not os.path.isfile(path):
+            return f"{name} is not a file."
+        with open(path, "rb"):
+            pass
+    except OSError as exc:
+        return f"{name} could not be read: {exc.strerror or exc}."
+    if size > MAX_FILE_BYTES:
+        return f"{name} is too large for muse.ai: the most is {MAX_FILE_BYTES // 1_000_000} MB."
+    return ""
+
+
 class MuseAiWorker(_TurnWorker):
     """Run one muse.ai turn through ``muse-cli``."""
 
@@ -305,9 +350,15 @@ class MuseAiWorker(_TurnWorker):
         follow_after: Optional[int] = None,
         user_after: Optional[int] = None,
         on_call: Optional[Callable[[], bool]] = None,
+        attachments: Optional[Sequence[str]] = None,
+        reply_to: Optional[str] = None,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
+        self._attachments = list(attachments or [])
+        self._reply_to = reply_to
+        if self._attachments and not (self._prompt or "").strip():
+            self._prompt = "Please look at what I attached."
         self.follow_after = follow_after
         self.user_after = user_after
         self._on_call = on_call or (lambda: False)
@@ -582,15 +633,13 @@ class MuseAiWorker(_TurnWorker):
                 if name == "message.user":
                     self._show_user(
                         int(body.get("seq") or 0),
-                        str(body.get("content") or body.get("display_text") or "").strip(),
+                        user_text(body),
                     )
                     continue
             if name == "message.user" and not anchored:
-                sent = body.get("content") or body.get("display_text") or ""
+                sent = typed_text(body)
                 seq = int(body.get("chat_event_seq") or event.get("seq") or 0)
-                anchored = (
-                    boundary >= 0 and seq > boundary and " ".join(str(sent).split()) == prompt
-                )
+                anchored = boundary >= 0 and seq > boundary and " ".join(sent.split()) == prompt
                 if anchored:
                     self.last_user = seq
                     sent_ms = float(stamped) if isinstance(stamped, (int, float)) else 0.0
@@ -775,6 +824,21 @@ class MuseAiWorker(_TurnWorker):
         if proc is not None:
             end_process_group(proc)
 
+    def stop_work(self) -> bool:
+        """End the turn and the work itself, as Stop does in the web client.
+        False when muse.ai could not be told, so it may still be working."""
+        self.cancel()
+        session, binary = self._session_id, find_backend_cli(BACKEND_MUSEAI)
+        if not session or not binary or self._on_call():
+            return True
+        import museai_backend
+
+        # The web client names the chat only when it is a side chat.
+        main = session == museai_backend.museai_main_session_id()
+        body = json.dumps({} if main else {"session_id": session})
+        code, _out, _err = self._run(binary, ["raw", "chat.cancel", "--body", body], 30)
+        return code == 0
+
     def _run(
         self,
         binary: str,
@@ -782,14 +846,18 @@ class MuseAiWorker(_TurnWorker):
         timeout: Optional[float],
         track: bool = False,
         text: Optional[str] = None,
+        with_message: str = "",
         _allow_refresh: bool = True,
     ) -> tuple[Optional[int], str, str]:
         """Run muse-cli once. `track` marks the send, the one Stop ends.
-        `text` is a message too long to be an argument."""
+        `text` is a message too long to be an argument, and `with_message` is
+        what goes with it, for the hook in museai_cli_patch."""
         env = subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         if text is not None:
             env["BLINDPILOT_MUSEAI_STDIN"] = "1"
+        if with_message:
+            env["BLINDPILOT_MUSEAI_EXTRA"] = with_message
         try:
             proc = owned_popen(  # noqa: S603 - fixed argv, no shell
                 [binary, *args],
@@ -822,17 +890,44 @@ class MuseAiWorker(_TurnWorker):
             if track:
                 self._proc = None
         code, out_s, err_s = proc.returncode, out or "", err or ""
-        if _allow_refresh and not self._cancelled:
-            import museai_backend
-
-            if museai_backend.is_museai_auth_error(code, err_s or out_s):
-                refreshed, msg = museai_backend.maybe_refresh_museai_cookies(binary=binary)
-                if refreshed:
-                    self._on_activity("tool", msg)
-                    return self._run(
-                        binary, args, timeout, track=track, text=text, _allow_refresh=False
-                    )
+        # A send may have delivered its message before the sign-in ran out, so
+        # `_send` decides whether that one is run again.
+        if _allow_refresh and not track and self._refreshed(binary, code, err_s or out_s):
+            return self._run(binary, args, timeout, text=text, _allow_refresh=False)
         return code, out_s, err_s
+
+    def _refreshed(self, binary: str, code: Optional[int], output: str) -> bool:
+        """Whether a call failed on the sign-in, and the sign-in works again."""
+        import museai_backend
+
+        if self._cancelled or not museai_backend.is_museai_auth_error(code, output):
+            return False
+        refreshed, message = museai_backend.maybe_refresh_museai_cookies(binary=binary)
+        if refreshed and message:
+            self._on_activity("tool", message)
+        return refreshed
+
+    def _send(
+        self, binary: str, session: str, args: list[str], boundary: int, **extra
+    ) -> tuple[Optional[int], str, str]:
+        """Send the message, and once more if the sign-in had run out, but only
+        when the chat shows that the first try never arrived."""
+        result = self._run(binary, args, REPLY_WAIT_SECONDS + 120, track=True, **extra)
+        code, out, err = result
+        if (_json_from(out) or {}).get("sent") or not self._refreshed(binary, code, err or out):
+            return result
+        code, out, _err = self._run(
+            binary, ["history", "--thread", session, "--limit", "40", "--raw"], 60
+        )
+        events = (_json_from(out) or {}).get("chat_events") if code == 0 else None
+        if self._cancelled or not isinstance(events, list):
+            return result
+        for event in events:
+            if isinstance(event, dict) and event.get("event_name") == "message.user":
+                body = event.get("payload")
+                if _seq(event, body if isinstance(body, dict) else {}) > boundary:
+                    return result
+        return self._run(binary, args, REPLY_WAIT_SECONDS + 120, track=True, **extra)
 
     def _messages(self, binary: str, session: str) -> list[tuple[int, str, str, bool, list]]:
         """The chat's finished agent messages, oldest first, as (seq, message
@@ -863,10 +958,10 @@ class MuseAiWorker(_TurnWorker):
             message_id = str(body.get("message_id") or event.get("message_id") or "")
             if event.get("event_name") == "message.user":
                 self._user_seq = max(self._user_seq, seq)
-                user_text = str(body.get("content") or body.get("display_text") or "").strip()
-                if user_text:
-                    self._user_messages[seq] = (message_id, user_text)
-                    if user_text.split() == (self._prompt or "").split():
+                shown = user_text(body)
+                if shown:
+                    self._user_messages[seq] = (message_id, shown)
+                    if typed_text(body).split() == (self._prompt or "").split():
                         self.last_user = max(self.last_user, seq)
             posted = sent_file(event, body)
             if posted:
@@ -958,6 +1053,11 @@ class MuseAiWorker(_TurnWorker):
                 "Send it in parts."
             )
             return
+        for path in self._attachments:
+            problem = _cannot_attach(path)
+            if problem:
+                self._fail(f"{problem} The message was not sent.")
+                return
         session = self._session_id or ""
         if self._prompt:
             self._on_activity("notice", "Connecting to muse.ai.")
@@ -994,7 +1094,13 @@ class MuseAiWorker(_TurnWorker):
         boundary = self._chat_seq
         self.last_user = self._user_seq
         self._baseline = baseline
-        self._on_activity("notice", "Sent to muse.ai. Waiting for its reply.")
+        if self._attachments:
+            count = len(self._attachments)
+            self._on_activity(
+                "notice", f"Sending {count} file{'s' if count != 1 else ''} to muse.ai."
+            )
+        else:
+            self._on_activity("notice", "Sent to muse.ai. Waiting for its reply.")
         self._start_status(binary, session)
         if self._cancelled:
             return
@@ -1012,10 +1118,15 @@ class MuseAiWorker(_TurnWorker):
             args.append("(on standard input)")
         else:
             args.append(self._prompt)
+        with_message: dict = {}
+        if self._attachments:
+            with_message["files"] = self._attachments
+        if self._reply_to:
+            with_message["in_reply_to"] = self._reply_to
+        if with_message:
+            extra["with_message"] = json.dumps(with_message)
         sender = threading.Thread(
-            target=lambda: sent.update(
-                result=self._run(binary, args, REPLY_WAIT_SECONDS + 120, track=True, **extra)
-            ),
+            target=lambda: sent.update(result=self._send(binary, session, args, boundary, **extra)),
             daemon=True,
         )
         sender.start()
@@ -1044,9 +1155,7 @@ class MuseAiWorker(_TurnWorker):
         if self._cancelled:
             if not self._settled.is_set():
                 self._settled.set()
-                self._on_complete(
-                    "Stopped waiting. muse.ai keeps working, and its reply will be in the muse.ai chat."
-                )
+                self._on_complete("Stopped.")
             return
         result = _json_from(out) if code == 0 else None
         if not result or not result.get("sent"):
@@ -1149,7 +1258,7 @@ class MuseAiWorker(_TurnWorker):
         answer = self._watch(binary, session, baseline, owed, sit_in)
         if self._cancelled:
             self._settled.set()
-            self._on_complete("Stopped following. muse.ai keeps working on its own machine.")
+            self._on_complete("Stopped.")
             return
         if answer is not None:
             self._finish(answer)
