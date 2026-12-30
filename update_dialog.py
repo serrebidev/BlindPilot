@@ -130,7 +130,7 @@ class UpdateDialog(wx.Dialog):
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         self.primary_button = wx.Button(panel, wx.ID_OK, tr("&Install update"))
         self.primary_button.SetName(tr("Update action"))
-        self.secondary_button = wx.Button(panel, wx.ID_CANCEL, tr("&Close"))
+        self.secondary_button = wx.Button(panel, wx.ID_CANCEL, tr("Close"))
         self.secondary_button.SetName(tr("Close update dialog"))
         buttons.Add(self.primary_button, 0, wx.RIGHT, pad)
         buttons.Add(self.secondary_button, 0)
@@ -201,14 +201,14 @@ class UpdateDialog(wx.Dialog):
         self._set_state(
             f"Checking for updates. BlindPilot {self.current_version} is installed.",
             primary=None,
-            secondary="&Cancel",
+            secondary="Cancel",
         )
 
     def _show_up_to_date(self) -> None:
         self._set_state(
             f"BlindPilot {self.current_version} is the latest version.",
             primary=None,
-            secondary="&Close",
+            secondary="Close",
         )
 
     def _show_available(self, release: ReleaseInfo) -> None:
@@ -221,7 +221,7 @@ class UpdateDialog(wx.Dialog):
                 "This copy runs from source, so it cannot replace itself."
             )
             primary = "&Open release page"
-            secondary = "&Close"
+            secondary = "Close"
         else:
             message = (
                 f"BlindPilot {release.version} is available. "
@@ -242,7 +242,7 @@ class UpdateDialog(wx.Dialog):
         self._set_state(
             f"Downloading and verifying BlindPilot {release.version}.",
             primary=None,
-            secondary="&Cancel",
+            secondary="Cancel",
             show_progress=True,
         )
 
@@ -255,7 +255,7 @@ class UpdateDialog(wx.Dialog):
         )
 
     def _show_error(self, message: str) -> None:
-        self._set_state(message, primary=None, secondary="&Close")
+        self._set_state(message, primary=None, secondary="Close")
 
     def _start(self, target) -> None:
         self.worker = threading.Thread(target=target, daemon=True)
@@ -377,7 +377,7 @@ class UpdateDialog(wx.Dialog):
         self._set_state(
             "Installing the update. BlindPilot will close, and reopen shortly.",
             primary=None,
-            secondary="&Close",
+            secondary="Close",
         )
         archive = self.archive
         self._start(lambda: self._install_worker(archive))

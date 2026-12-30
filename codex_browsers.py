@@ -17,6 +17,7 @@ import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
+from urllib.parse import urlsplit
 
 import agent_backends as ab
 import process_utils
@@ -164,6 +165,37 @@ def load_mcp(cwd: str) -> Work:
     return work
 
 
+def _may_open(name: str, url: str) -> bool:
+    """Say where a sign-in page is, and ask before the browser opens it."""
+    import wx
+
+    answers: list[bool] = []
+    answered = threading.Event()
+
+    def show() -> None:
+        try:
+            answers.append(
+                wx.MessageBox(
+                    tr(
+                        "{name} signs in at {host}. Open this page in your browser?\n\n{url}",
+                        name=name,
+                        host=urlsplit(url).hostname or url,
+                        url=url,
+                    ),
+                    tr("Sign In to {name}", name=name),
+                    wx.YES_NO | wx.ICON_QUESTION,
+                    wx.GetActiveWindow(),
+                )
+                == wx.YES
+            )
+        finally:
+            answered.set()
+
+    wx.CallAfter(show)
+    answered.wait(SIGN_IN_SECONDS)
+    return bool(answers and answers[0])
+
+
 def _mcp_sign_in(ask: ab.CodexAsk, row: Row) -> str:
     """Open the server's sign-in page and wait for it, on the process listening for it."""
     name = row.data["name"]
@@ -171,6 +203,8 @@ def _mcp_sign_in(ask: ab.CodexAsk, row: Row) -> str:
     url = str(reply.get("authorizationUrl") or "")
     if not url.lower().startswith(("https://", "http://")):
         raise ab.CodexRefused("Codex gave no sign-in address")
+    if not _may_open(name, url):
+        return tr("Sign-in page not opened")
     webbrowser.open(url)
     deadline = time.monotonic() + SIGN_IN_SECONDS
     while time.monotonic() < deadline:
@@ -699,7 +733,7 @@ def show_browser(
                 button.Bind(wx.EVT_BUTTON, on_button)
                 self.action_buttons.append(button)
                 buttons.Add(button, 0, wx.RIGHT | wx.BOTTOM, pad)
-            buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0, wx.BOTTOM, pad)
+            buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")), 0, wx.BOTTOM, pad)
             outer.Add(buttons, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             self.SetSizer(outer)
             self.filter.Bind(wx.EVT_TEXT, lambda _e: self._refresh())

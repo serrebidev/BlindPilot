@@ -117,12 +117,14 @@ def test_a_finished_worktree_opens_the_session_and_says_so(monkeypatch):
     added: list = []
     spoken: list[str] = []
     status: list[str] = []
+    set_up: list = []
     stub = type("FrameStub", (), {})()
     stub._add_session = lambda cwd, session_title="": added.append((cwd, session_title))
     stub._set_status_text = status.append
     monkeypatch.setattr(blindpilot_app, "announce", lambda text, *a, **k: spoken.append(text))
     monkeypatch.setattr(blindpilot_app, "_remember_folder", lambda path: None)
 
+    stub._set_up_new_session = lambda panel, model: set_up.append((panel, model))
     blindpilot_app.MainFrame._worktree_ready(stub, "C:/proj-fix", "", "fix", "Fix it")
 
     assert added == [("C:/proj-fix", "Fix it")]
@@ -206,17 +208,18 @@ def test_a_kind_of_conversation_fills_in_the_roles_and_turns_the_relay_on(frame)
 
 
 def test_a_model_picked_for_a_worktree_session_is_used(monkeypatch):
-    picked: list = []
-    panel = type("Panel", (), {"set_model": lambda _self, *args: picked.append(args)})()
+    set_up: list = []
+    panel = object()
     stub = type("FrameStub", (), {})()
     stub._add_session = lambda cwd, session_title="": panel
     stub._set_status_text = lambda text: None
     monkeypatch.setattr(blindpilot_app, "announce", lambda *a, **k: None)
     monkeypatch.setattr(blindpilot_app, "_remember_folder", lambda path: None)
 
+    stub._set_up_new_session = lambda panel, model: set_up.append((panel, model))
     blindpilot_app.MainFrame._worktree_ready(stub, "C:/proj-fix", "", "fix", "", "opus")
 
-    assert picked == [("opus", "")]
+    assert set_up == [(panel, "opus")]
 
 
 def test_a_newest_folder_that_is_gone_makes_way_for_the_next(frame, tmp_path, monkeypatch):

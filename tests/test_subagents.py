@@ -410,6 +410,20 @@ def test_codex_spawned_agents_are_read_on_this_turns_inbox():
     assert reports[-1] == ("thr_child", "", SUBAGENT_COMPLETED, "Finished: completed")
 
 
+def test_what_automatic_review_decided_for_a_subagent_is_said_and_can_be_approved():
+    said = []
+    calls = {**_callbacks([]), "on_activity": lambda kind, text: said.append((kind, text))}
+    worker = CodexWorker("hi", "thr_parent", ".", "default", **calls)
+    params = {
+        "threadId": "thr_reviewed",
+        "review": {"status": "denied", "rationale": "It deletes files"},
+        "action": {"type": "command", "command": "rm -r build", "cwd": "/w"},
+    }
+    worker._child_message("thr_reviewed", "item/autoApprovalReview/completed", params, {})
+    assert said[0][0] == "notice" and said[0][1].startswith("Subagent: ")
+    assert "rm -r build" in said[0][1]
+
+
 def test_codex_child_approvals_are_answered_not_declined_unread():
     worker = CodexWorker("hi", "thr_parent", ".", "bypassPermissions", **_callbacks([]))
     sent = []

@@ -195,8 +195,8 @@ def show_export_dialog(parent, speak, sources=None) -> None:
             outer.Add(self.status, 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.export = wx.Button(self, label=tr("&Export selected…"))
-            self.cancel = wx.Button(self, label=tr("&Cancel export"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            self.cancel = wx.Button(self, label=tr("Ca&ncel export"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             for button in (self.export, self.cancel, close):
                 row.Add(button, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)

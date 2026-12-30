@@ -79,9 +79,9 @@ class AskAsideDialog(wx.Dialog):
         self.status = wx.StaticText(self, label=tr("Loading Chat accounts…"))
         outer.Add(self.status, 0, wx.ALL, pad)
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.ask = wx.Button(self, label=tr("A&sk"))
+        self.ask = wx.Button(self, label=tr("As&k"))
         self.stop = wx.Button(self, label=tr("&Stop"))
-        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
         for button in (self.ask, self.stop, close):
             row.Add(button, 0, wx.RIGHT, pad)
         outer.Add(row, 0, wx.ALL, pad)

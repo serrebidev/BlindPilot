@@ -933,7 +933,7 @@ class _DevicesDialog(wx.Dialog):
     def __init__(self, parent: Any, service: BrynifyService) -> None:
         super().__init__(
             parent,
-            title=tr("BlindPilot remote devices and sharing"),
+            title=tr("Devices and Sharing"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._service = service
@@ -997,19 +997,19 @@ class _DevicesDialog(wx.Dialog):
         change_button = wx.Button(self, label=tr("Change &access"))
         change_button.Bind(wx.EVT_BUTTON, self._on_change_access)
         share_row.Add(change_button, 0, wx.RIGHT, pad)
-        stop_button = wx.Button(self, label=tr("Stop &sharing"))
+        stop_button = wx.Button(self, label=tr("S&top sharing"))
         stop_button.Bind(wx.EVT_BUTTON, self._on_unshare)
         share_row.Add(stop_button, 0)
         sizer.Add(share_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        refresh = wx.Button(self, label=tr("&Refresh"))
+        refresh = wx.Button(self, label=tr("Re&fresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _event: self._refresh())
         buttons.Add(refresh, 0, wx.RIGHT, pad)
-        remove = wx.Button(self, label=tr("Re&move computer..."))
+        remove = wx.Button(self, label=tr("Re&move computer…"))
         remove.Bind(wx.EVT_BUTTON, self._remove_device)
         buttons.Add(remove, 0, wx.RIGHT, pad)
-        close = wx.Button(self, wx.ID_CLOSE, label=tr("&Close"))
+        close = wx.Button(self, wx.ID_CLOSE, label=tr("Close"))
         close.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_OK))
         buttons.Add(close, 0)
         sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
@@ -1234,7 +1234,7 @@ class _RemotePermissionDialog(wx.Dialog):
     def __init__(self, parent: Any, prompt: dict) -> None:
         super().__init__(
             parent,
-            title=tr("Another computer is asking"),
+            title=tr("Another Computer Is Asking"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._choice = "deny"
@@ -1261,8 +1261,8 @@ class _RemotePermissionDialog(wx.Dialog):
         if plan:
             choices: list[tuple[str, str]] = [
                 ("approve", "&Approve, accept edits"),
-                ("approve_ask", "Approve, as&k before edits"),
-                ("hold", "Approve, &don't start"),
+                ("approve_ask", "Approve, ask &before edits"),
+                ("hold", "Approve, don't &start"),
             ]
             if str(prompt.get("backend") or "") == "codex":
                 choices.insert(2, ("approve_fresh", "Approve, in a &new conversation"))
@@ -1272,7 +1272,7 @@ class _RemotePermissionDialog(wx.Dialog):
             if prompt.get("offer_session"):
                 choices.append(("allow_session", "Allow for this &session"))
             if prompt.get("always"):
-                choices.append(("always", "&Always allow"))
+                choices.append(("always", "Al&ways allow"))
             choices.append(("deny", "De&ny"))
         buttons = wx.BoxSizer(wx.HORIZONTAL)
 
@@ -1375,7 +1375,7 @@ class RemoteWindow(wx.Frame):
         send = wx.Button(self, label=tr("&Send there"))
         send.Bind(wx.EVT_BUTTON, lambda _event: self._on_send())
         actions.Add(send, 0, wx.RIGHT, pad)
-        files = wx.Button(self, label=tr("Send with &files..."))
+        files = wx.Button(self, label=tr("Send with &files…"))
         files.Bind(wx.EVT_BUTTON, lambda _: self._on_send(with_files=True))
         actions.Add(files, 0, wx.RIGHT, pad)
         stop = wx.Button(self, label=tr("St&op there"))
@@ -1387,7 +1387,7 @@ class RemoteWindow(wx.Frame):
         # Right-align by stretch: wx.ALIGN_RIGHT is not a valid flag in a
         # horizontal sizer (wx asserts and the window never gets its sizer).
         actions.AddStretchSpacer(1)
-        close = wx.Button(self, label=tr("&Close"))
+        close = wx.Button(self, label=tr("Close"))
         close.Bind(wx.EVT_BUTTON, lambda _event: self.close_from_app())
         actions.Add(close, 0)
         sizer.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)

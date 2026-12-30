@@ -238,7 +238,7 @@ class ConversationItemsDialog(wx.Dialog):
             self.open_button.Bind(wx.EVT_BUTTON, self._on_open)
             buttons.Add(self.open_button, 0, wx.RIGHT, self.FromDIP(8))
             if open_file is not None:
-                self.folder_button = wx.Button(self, label=tr("Open Containing &Folder"))
+                self.folder_button = wx.Button(self, label=tr("Open Containing Fo&lder"))
                 self.folder_button.Bind(wx.EVT_BUTTON, self._on_open_folder)
                 buttons.Add(self.folder_button, 0, wx.RIGHT, self.FromDIP(8))
             self.markdown_button = wx.Button(self, label=tr("Copy as &Markdown"))

@@ -100,7 +100,8 @@ class QuestionDialog(wx.Dialog):
         # window between the intro and the buttons, so every question and
         # action stays reachable however many questions there are.
         self._scroll = wx.ScrolledWindow(self)
-        self._scroll.SetScrollRate(0, 20)
+        # Sideways too: a radio list cannot wrap a long answer.
+        self._scroll.SetScrollRate(20, 20)
         questions_sizer = wx.BoxSizer(wx.VERTICAL)
         self._scroll.SetSizer(questions_sizer)
         # A question asked through the backend's own tool holds the turn open
@@ -250,10 +251,9 @@ class QuestionDialog(wx.Dialog):
         self.SetSizer(sizer)
         self._scroll.FitInside()
         self.Fit()
-        display_height = wx.GetDisplaySize().GetHeight()
-        if self.GetSize().GetHeight() > display_height:
-            size = self.GetSize()
-            size.SetHeight(display_height)
+        size, display = self.GetSize(), wx.GetDisplaySize()
+        if size.GetHeight() > display.GetHeight() or size.GetWidth() > display.GetWidth():
+            size.DecTo(display)
             self.SetSize(size)
 
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)

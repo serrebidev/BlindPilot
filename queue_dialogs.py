@@ -38,7 +38,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             self.now = wx.Button(self, label=tr("Send &Next"))
             self.clear = wx.Button(self, label=tr("C&lear all"))
             self.pause = wx.Button(self, label=tr("&Pause queue"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             for button in (self.edit, self.now, self.remove, self.clear, self.pause):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -65,7 +65,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             for text, _files, _backend in pending:
                 self.list.Append(text if text and text.strip() else "Attached files")
             paused = bool(getattr(self._panel, "_queue_paused", False))
-            self.pause.SetLabel(tr("&Resume queue") if paused else tr("&Pause queue"))
+            self.pause.SetLabel(tr("Res&ume queue") if paused else tr("&Pause queue"))
             for button in (self.edit, self.now, self.remove):
                 button.Enable(bool(pending))
             self.clear.Enable(bool(pending))

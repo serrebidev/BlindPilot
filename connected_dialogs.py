@@ -235,7 +235,7 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             row = wx.BoxSizer(wx.HORIZONTAL)
             refresh = wx.Button(self, label=tr("&Refresh"))
             reveal = wx.Button(self, label=tr("&Open config folder"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             row.Add(refresh, 0, wx.RIGHT, pad)
             row.Add(reveal, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -348,7 +348,7 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
                 wx.ALL,
                 pad,
             )
-            outer.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0, wx.ALL | wx.ALIGN_RIGHT, pad)
+            outer.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")), 0, wx.ALL | wx.ALIGN_RIGHT, pad)
             self.SetSizer(outer)
             self.list.SetFocus()
             self.CentreOnParent()

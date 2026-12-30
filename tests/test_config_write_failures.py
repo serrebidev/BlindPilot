@@ -309,6 +309,8 @@ def test_applying_preferences_that_cannot_be_saved_says_so(
         ask_written_questions = False
         notify_in_background = False
         read_back_sent = False
+        remember_model = False
+        codex_read_only = False
         send_with_ctrl_enter = False
         claude_chrome = True
         codex_browser = True

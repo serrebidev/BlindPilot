@@ -70,7 +70,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.use = wx.Button(self, label=tr("&Use this pack"))
             self.import_button = wx.Button(self, label=tr("&Import pack…"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             for button in (self.use, self.import_button):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -172,7 +172,7 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 field.SetName(tr("{label} sound file", label=label))
                 field.SetValue(str(overrides.get(cue) or ""))
                 row.Add(field, 1, wx.RIGHT, pad)
-                # No Alt letters: every cue row has one, and Close is Alt+C.
+                # No Alt letters: every cue row has the same two buttons.
                 choose = wx.Button(self, label=tr("Choose…"))
                 choose.Bind(wx.EVT_BUTTON, lambda _e, f=field: self._choose(f))
                 row.Add(choose, 0, wx.RIGHT, pad)
@@ -183,12 +183,13 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 outer.Add(row, 0, wx.EXPAND | wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.save = wx.Button(self, label=tr("&Save"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
             row.Add(self.save, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
             self.SetSizer(outer)
             self.save.Bind(wx.EVT_BUTTON, self._save)
+            self.save.SetDefault()
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
             self._rows[0][1].SetFocus()
@@ -274,7 +275,7 @@ def show_speech_dialog(
                 self, value=int(self._settings.volume), minValue=0, maxValue=100
             )
             self.volume.SetName(tr("Speech volume"))
-            outer.Add(wx.StaticText(self, label="Volume:"), 0, wx.LEFT | wx.RIGHT, pad)
+            outer.Add(wx.StaticText(self, label=tr("Volu&me:")), 0, wx.LEFT | wx.RIGHT, pad)
             outer.Add(self.volume, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
             if session_id:
                 outer.Add(
@@ -296,7 +297,7 @@ def show_speech_dialog(
             row = wx.BoxSizer(wx.HORIZONTAL)
             preview = wx.Button(self, label=tr("&Test voice"))
             save = wx.Button(self, label=tr("&Save"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
             for button in (preview, save):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
@@ -304,6 +305,7 @@ def show_speech_dialog(
             self.SetSizer(outer)
             preview.Bind(wx.EVT_BUTTON, self._preview)
             save.Bind(wx.EVT_BUTTON, self._save)
+            save.SetDefault()
             close.Bind(wx.EVT_BUTTON, self._close)
             self.Bind(wx.EVT_CLOSE, self._close)
             self.enabled.SetFocus()

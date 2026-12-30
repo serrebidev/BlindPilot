@@ -236,7 +236,7 @@ def show_computer_use_dialog(
             )
             row2 = wx.BoxSizer(wx.HORIZONTAL)
             start = wx.Button(self, label=tr("&Start computer use"))
-            cancel = wx.Button(self, wx.ID_CANCEL, tr("&Cancel"))
+            cancel = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
             row2.Add(start, 0, wx.RIGHT, pad)
             row2.Add(cancel, 0, wx.RIGHT, pad)
             outer.Add(row2, 0, wx.ALL, pad)

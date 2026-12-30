@@ -1563,6 +1563,11 @@ class CodexWorker(_TurnWorker):
                 text = ab.subagent_line(item.get("text"))
                 if text:
                     self._on_subagent(child, "", "", text)
+        elif method == "item/autoApprovalReview/completed":
+            said = ab.auto_review_line(params)
+            if said:
+                codex_requests.remember_denial(params, said)
+                self._on_activity("notice", f"Subagent: {said}")
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             status = ab.subagent_status(turn.get("status")) or ab.SUBAGENT_COMPLETED

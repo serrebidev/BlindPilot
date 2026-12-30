@@ -36,7 +36,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
             outer.Add(self.report, 1, wx.EXPAND | wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.refresh = wx.Button(self, label=tr("&Refresh"))
-            close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+            close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
             row.Add(self.refresh, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)

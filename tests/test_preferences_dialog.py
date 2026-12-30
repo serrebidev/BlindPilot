@@ -218,6 +218,8 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         ask_written_questions = False
         notify_in_background = False
         read_back_sent = False
+        remember_model = False
+        codex_read_only = False
         send_with_ctrl_enter = True
         claude_chrome = False
         codex_browser = False
@@ -354,6 +356,8 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         ask_written_questions = app.SETTINGS.ask_written_questions
         notify_in_background = app.SETTINGS.notify_in_background
         read_back_sent = app.SETTINGS.read_back_sent
+        remember_model = app.SETTINGS.remember_model
+        codex_read_only = app.SETTINGS.codex_read_only
         send_with_ctrl_enter = app.SETTINGS.send_with_ctrl_enter
         claude_chrome = app.SETTINGS.claude_chrome
         codex_browser = app.SETTINGS.codex_browser

@@ -82,6 +82,7 @@ import claude_session
 import favorites
 import terminal_handoff
 import topics
+import yes_no
 import project_launcher
 import museai_call
 
@@ -3459,6 +3460,8 @@ class _Settings:
         # Read your message back as it goes, so you hear what was actually
         # sent: dictation and paste put text in the prompt nobody heard.
         self.read_back_sent = bool(cfg.get("read_back_sent", True))
+        self.remember_model = bool(cfg.get("remember_model", False))
+        self.codex_read_only = bool(cfg.get("codex_read_only", False))
         # Send only with Ctrl+Enter: plain Enter inserts a new line instead
         # of sending, so a stray Enter cannot send an unfinished message.
         # Off by default, so Enter keeps sending for everyone else. Asked
@@ -3524,6 +3527,8 @@ class _Settings:
         cfg["ask_written_questions"] = self.ask_written_questions
         cfg["notify_in_background"] = self.notify_in_background
         cfg["read_back_sent"] = self.read_back_sent
+        cfg["remember_model"] = self.remember_model
+        cfg["codex_read_only"] = self.codex_read_only
         cfg["send_with_ctrl_enter"] = self.send_with_ctrl_enter
         cfg["claude_chrome"] = self.claude_chrome
         claude_session.use_chrome = self.claude_chrome
@@ -3819,7 +3824,7 @@ class SettingsFilesDialog(wx.Dialog):
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         open_button = wx.Button(self, wx.ID_ANY, tr("&Open"))
         buttons.Add(open_button, 0, wx.RIGHT, self.FromDIP(PAD))
-        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("&Close")), 0)
+        buttons.Add(wx.Button(self, wx.ID_CANCEL, tr("Close")), 0)
         outer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, pad)
         self.SetSizerAndFit(outer)
 
@@ -4295,7 +4300,7 @@ class MuseAiDialog(wx.Dialog):
             self.discuss.Bind(wx.EVT_BUTTON, lambda _e: self._discuss())
             buttons.Add(self.discuss, 0, wx.RIGHT, pad)
         if view in ("feed", "ideas", "schedules", "suggestions"):
-            label = "&Accept and run" if view == "suggestions" else "&Run now…"
+            label = "&Accept and run" if view == "suggestions" else "R&un now…"
             self.run = wx.Button(self, label=label)
             self.run.Bind(wx.EVT_BUTTON, lambda _e: self._run())
             buttons.Add(self.run, 0, wx.RIGHT, pad)
@@ -4319,7 +4324,7 @@ class MuseAiDialog(wx.Dialog):
             self.dismiss.Bind(wx.EVT_BUTTON, lambda _e: self._dismiss())
             buttons.Add(self.dismiss, 0, wx.RIGHT, pad)
         self.decide = (
-            wx.Button(self, label=tr("&Decide approval…")) if view == "approvals" else None
+            wx.Button(self, label=tr("Decide appro&val…")) if view == "approvals" else None
         )
         if self.decide:
             self.decide.Bind(wx.EVT_BUTTON, lambda _e: self._decide())
@@ -4620,7 +4625,7 @@ class MuseAiDialog(wx.Dialog):
         url = urls[0]
         if len(urls) > 1:
             with wx.SingleChoiceDialog(
-                self, tr("Choose a link to open:"), tr("Article links"), urls
+                self, tr("Choose a link to open:"), tr("Article Links"), urls
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
                     return
@@ -4798,7 +4803,7 @@ class MuseAiDialog(wx.Dialog):
             "Delete goal",
         ]
         with wx.SingleChoiceDialog(
-            self, tr("Choose an action:"), tr("Manage goal"), options
+            self, tr("Choose an action:"), tr("Manage Goal"), options
         ) as dialog:
             if dialog.ShowModal() != wx.ID_OK:
                 return
@@ -5266,7 +5271,7 @@ class AboutModelsDialog(wx.Dialog):
         on_refresh=None,
     ):
         super().__init__(
-            parent, title=tr("About models"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+            parent, title=tr("About Models"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
         )
         self._backend_id = backend_id
         self._backend_name = backend_name
@@ -5287,7 +5292,7 @@ class AboutModelsDialog(wx.Dialog):
         )
         sizer.Add(intro, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         self.list = wx.ListBox(self)
-        self.list.SetName(tr("About models"))
+        self.list.SetName(tr("About Models"))
         self.list.SetHelpText(
             "Use selected model chooses the highlighted model. Refresh model "
             "list asks the backend again and sends nothing."
@@ -5302,7 +5307,7 @@ class AboutModelsDialog(wx.Dialog):
             refresh = wx.Button(self, label=tr("Ref&resh model list"))
             refresh.Bind(wx.EVT_BUTTON, self._on_refresh_click)
             buttons.Add(refresh, 0, wx.RIGHT, pad)
-        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
         buttons.Add(close, 0, wx.RIGHT, pad)
         sizer.Add(buttons, 0, wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -5520,7 +5525,7 @@ class ModelDialog(wx.Dialog):
         )
         effort_note.Wrap(self.FromDIP(520))
         sizer.Add(effort_note, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        about_button = wx.Button(self, label=tr("&About models…"))
+        about_button = wx.Button(self, label=tr("A&bout models…"))
         about_button.Bind(wx.EVT_BUTTON, lambda _e: self._open_about())
         sizer.Add(about_button, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         if buttons is not None:
@@ -5858,8 +5863,8 @@ class PermissionDialog(wx.Dialog):
         if plan:
             choices = [
                 (self.APPROVE_EDITS, "&Approve, accept edits"),
-                (self.APPROVE_ASK, "Approve, as&k before edits"),
-                (self.HOLD, "Approve, &don't start"),
+                (self.APPROVE_ASK, "Approve, ask &before edits"),
+                (self.HOLD, "Approve, don't &start"),
                 (self.DENY, "&Keep planning"),
             ]
             if backend == BACKEND_CODEX:
@@ -5946,7 +5951,7 @@ class ConnectDialog(wx.Dialog):
     """
 
     def __init__(self, parent: wx.Window):
-        super().__init__(parent, title=tr("Connect a provider to opencode"))
+        super().__init__(parent, title=tr("Connect a Provider"))
         self._providers: List[tuple[str, str]] = []
         self._connected: set[str] = set()
         self._busy = False
@@ -6501,7 +6506,7 @@ class ExpressDialog(wx.Dialog):
         self.list.SetMinSize(self.FromDIP(wx.Size(640, 320)))
         sizer.Add(self.list, 1, wx.EXPAND | wx.ALL, pad)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        switch = wx.Button(self, label=tr("S&witch to tab"))
+        switch = wx.Button(self, label=tr("S&witch to Session"))
         switch.Bind(wx.EVT_BUTTON, lambda _e: self._switch())
         read = wx.Button(self, label=tr("Read &latest reply"))
         read.Bind(wx.EVT_BUTTON, lambda _e: self._read_latest())
@@ -6509,7 +6514,7 @@ class ExpressDialog(wx.Dialog):
         reply.Bind(wx.EVT_BUTTON, lambda _e: self._reply())
         refresh = wx.Button(self, label=tr("Re&fresh"))
         refresh.Bind(wx.EVT_BUTTON, lambda _e: self._refresh())
-        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
         filters = wx.Button(self, label=tr("Filter &sessions…"))
         filters.Bind(wx.EVT_BUTTON, lambda _e: self._filter())
         sort = wx.Button(self, label=tr("S&ort…"))
@@ -6771,7 +6776,7 @@ class ExpressDialog(wx.Dialog):
         )
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         send = wx.Button(dlg, label=tr("&Send reply"))
-        cancel = wx.Button(dlg, wx.ID_CANCEL, tr("&Cancel"))
+        cancel = wx.Button(dlg, wx.ID_CANCEL, tr("Cancel"))
 
         def do_send() -> bool:
             text = box.GetValue().strip()
@@ -6877,7 +6882,7 @@ class SendToTabDialog(wx.Dialog):
 
     def __init__(self, parent: wx.Window, tabs: Sequence[str], message: str):
         super().__init__(
-            parent, title=tr("Send Response to Another Tab"),
+            parent, title=tr("Send Response to Another Session"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )  # fmt: skip
         pad = self.FromDIP(PAD_DIALOG)
@@ -6892,7 +6897,7 @@ class SendToTabDialog(wx.Dialog):
         self.message.Bind(wx.EVT_KEY_DOWN, self._on_message_key)
         self.message.SetMinSize(self.FromDIP(wx.Size(520, 180)))
         rows.Add(self.message, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, pad)
-        self.relay = wx.CheckBox(self, label=tr("&Keep passing replies between the two tabs"))
+        self.relay = wx.CheckBox(self, label=tr("&Keep passing replies between the two sessions"))
         rows.Add(self.relay, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         rows.Add(
             wx.StaticText(self, label=tr("&Hand-offs before stopping:")),
@@ -7652,7 +7657,7 @@ class DesktopImportDialog(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title=tr("Review FreeBuff Desktop import"),
+            title=tr("Review FreeBuff Desktop Import"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self._turns = turns
@@ -9050,7 +9055,7 @@ class SavedPromptsDialog(wx.Dialog):
 
             button.Bind(wx.EVT_BUTTON, on_button)
             buttons.Add(button, 0, wx.RIGHT, self.FromDIP(4))
-        close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
+        close = wx.Button(self, wx.ID_CANCEL, tr("Close"))
         buttons.Add(close)
 
         pad = self.FromDIP(PAD_DIALOG)
@@ -11289,6 +11294,11 @@ class SessionPanel(wx.Panel):
             self._announce(tr("Codex speed is back to Standard for the new model"))
         self.model = model
         self.effort = effort
+        if SETTINGS.remember_model:
+            chosen = _load_config().get("last_models")
+            chosen = dict(chosen) if isinstance(chosen, dict) else {}
+            chosen[self.selected_backend()] = [model, effort]
+            _save_or_announce({"last_models": chosen})
         self._auto_route = ""
         self._auto_check_announced = False
         note = ""
@@ -17108,7 +17118,7 @@ class SetupWizard(wx.Dialog):
     ):
         super().__init__(
             parent,
-            title=tr("BlindPilot — Setup"),
+            title=tr("BlindPilot Setup"),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         # Sized before the pages are built, so their text wraps to this width.
@@ -18938,6 +18948,14 @@ class PreferencesDialog(wx.Dialog):
             agents, label=tr("Suggest what to send next after each Claude reply (Claude Code tabs)")
         )
         self._suggestions.SetValue(SETTINGS.prompt_suggestions)
+        self._remember_model = wx.CheckBox(
+            agents, label=tr("Start new sessions with the model and effort you last chose")
+        )
+        self._remember_model.SetValue(SETTINGS.remember_model)
+        self._codex_read_only = wx.CheckBox(
+            agents, label=tr("Start new Codex sessions in Plan mode, which only reads")
+        )
+        self._codex_read_only.SetValue(SETTINGS.codex_read_only)
         self._switch_on_credit = wx.CheckBox(
             agents,
             label=tr(
@@ -18984,6 +19002,8 @@ class PreferencesDialog(wx.Dialog):
         for check in (
             self._claude_chrome,
             self._codex_browser,
+            self._remember_model,
+            self._codex_read_only,
             self._suggestions,
             self._switch_on_credit,
             self._auto_continue,
@@ -19219,6 +19239,14 @@ class PreferencesDialog(wx.Dialog):
     @property
     def notify_in_background(self) -> bool:
         return self._notify.GetValue()
+
+    @property
+    def remember_model(self) -> bool:
+        return self._remember_model.GetValue()
+
+    @property
+    def codex_read_only(self) -> bool:
+        return self._codex_read_only.GetValue()
 
     @property
     def read_back_sent(self) -> bool:
@@ -20978,6 +21006,8 @@ class MainFrame(wx.Frame):
         SETTINGS.ask_written_questions = dialog.ask_written_questions
         SETTINGS.notify_in_background = dialog.notify_in_background
         SETTINGS.read_back_sent = dialog.read_back_sent
+        SETTINGS.remember_model = dialog.remember_model
+        SETTINGS.codex_read_only = dialog.codex_read_only
         SETTINGS.send_with_ctrl_enter = dialog.send_with_ctrl_enter
         SETTINGS.claude_chrome = dialog.claude_chrome
         SETTINGS.codex_browser = dialog.codex_browser
@@ -23781,8 +23811,7 @@ class MainFrame(wx.Frame):
         if not remote_label:
             _remember_folder(cwd)
         panel = self._add_session(cwd, session_title=title)
-        if about_model:
-            panel.set_model(about_model, "")
+        self._set_up_new_session(panel, about_model)
         if title:
             spoken = f"New session: {title}"
         elif cwd:
@@ -23790,6 +23819,21 @@ class MainFrame(wx.Frame):
         else:
             spoken = f"New session on {remote_label}"
         wx.CallAfter(announce, spoken)
+
+    def _set_up_new_session(self, panel: "SessionPanel", about_model: str) -> None:
+        """What Preferences and About Models say a new session starts with."""
+        backend = panel.selected_backend()
+        if backend == BACKEND_CODEX and SETTINGS.codex_read_only:
+            # Not remembered: this is the session's start, not a mode you chose.
+            panel.mode = "plan"
+            panel.mode_picker.SetSelection(_MODE_VALUES.index("plan"))
+        if about_model:
+            panel.set_model(about_model, "")
+        elif SETTINGS.remember_model:
+            chosen = _load_config().get("last_models")
+            last = chosen.get(backend) if isinstance(chosen, dict) else None
+            if isinstance(last, list) and len(last) == 2 and all(isinstance(x, str) for x in last):
+                panel.model, panel.effort = last
 
     def _open_worktree_session(self, folder: str, branch: str, title: str, model: str = "") -> None:
         """Make the worktree off the window's thread, then open its session."""
@@ -23813,8 +23857,7 @@ class MainFrame(wx.Frame):
             return
         _remember_folder(path)
         panel = self._add_session(path, session_title=title)
-        if model:
-            panel.set_model(model, "")
+        self._set_up_new_session(panel, model)
         spoken = f"New session: {title}" if title else f"New session: {_short_label(path)}"
         # Mirrored so the review cursor can reach words nobody heard, which is
         # what every other announcement in this window does.
@@ -25280,6 +25323,7 @@ def main() -> int:
     install_path.keep_bundle_off_child_path()
     portable_node.activate_managed_cli_paths()
     app = wx.App(False)
+    yes_no.install()
     # The application menu on macOS reads the display name; without this it
     # says "Python" when BlindPilot is run from source.
     app.SetAppName(APP_NAME)
