@@ -79,7 +79,10 @@ def test_utilities_holds_the_tools_of_the_agent_in_front(window):
     assert tools() == ["Claude Code Tools"]
 
 
-@pytest.mark.parametrize("backend", [app.BACKEND_CLAUDE, app.BACKEND_CODEX, app.BACKEND_HERMES])
+@pytest.mark.parametrize(
+    "backend",
+    [app.BACKEND_CLAUDE, app.BACKEND_CODEX, app.BACKEND_HERMES, app.BACKEND_MUSEAI],
+)
 def test_no_menu_is_longer_than_ten_or_deeper_than_two(window, backend):
     window._backend = backend
     window._refresh_backend_items()

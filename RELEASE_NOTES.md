@@ -1,3 +1,11 @@
+# BlindPilot 0.85.0
+
+- **Shorter slash command list:** Ctrl+/ now opens on the everyday commands, about twenty at most, instead of up to 200 at once. Tab to Show for the rest and for your skills, or to the search box, which looks through all of them. Nothing was removed.
+- **Claude Code's own commands:** the list now includes what your Claude Code offers, such as `/goal`, `/recap` and `/code-review`, plus your skills and your project's commands.
+- **Commands that used to need a terminal:** `/copy`, `/diff`, `/export`, `/rename`, `/fork`, `/permissions`, `/plan`, `/effort`, `/memory`, `/skills`, `/mcp`, `/settings`, `/login` and `/help` now work in Claude Code, Muse Code, opencode, Antigravity, Gemini and Copilot sessions, where the agent has the feature. Claude Code also gets `/rewind` and `/tasks`. `/prompts` opens your saved prompts with every agent.
+- **Tidier menus:** in Options, the four settings for what you hear during a run are now under Live Activity. In Model, muse.ai, the windows are grouped into Chats and Messages, Connections, and Account and Voice. In Chat, a message's menu has its compacting choices under Compacting. Shortcuts are unchanged.
+- The new texts are translated into Italian.
+
 # BlindPilot 0.84.1
 
 - **"The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account":** this error means the Codex that BlindPilot ran is too old, not that your plan lacks the model. OpenAI asks for Codex 0.177.1 or later for GPT-6.3 Astra. BlindPilot can run its own copy of Codex, so updating the one in your terminal may not help. The error now says which Codex version ran, where it is, and how to update it: Model, Manage Backends, choose Codex, then Update Codex.

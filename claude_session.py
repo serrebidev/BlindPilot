@@ -153,7 +153,43 @@ def fable_in_plan(binary: str, cwd: Optional[str]) -> bool:
 
 
 def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
-    """The agents Claude Code offers in `cwd`, without running a turn.
+    """The agents Claude Code offers in `cwd`; see `_ask_initialize`."""
+    return agents_from_init(_ask_initialize(binary, cwd))
+
+
+def fetch_commands(cwd: Optional[str]) -> Optional[list[tuple[str, str]]]:
+    """The slash commands and skills Claude Code runs in `cwd`; see `_ask_initialize`.
+
+    None if it did not answer, and an empty list where it is not installed.
+    """
+    binary = _find_claude()
+    if not binary:
+        return []
+    return commands_from_init(_ask_initialize(binary, cwd))
+
+
+def commands_from_init(body: object) -> Optional[list[tuple[str, str]]]:
+    """The commands in an `initialize` answer, Claude Code's own ones tagged."""
+    raw = body.get("commands") if isinstance(body, dict) else None
+    if not isinstance(raw, list):
+        return None
+    commands = []
+    for item in raw:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or len(name.split()) != 1 or name.startswith("_"):
+            # "__remote-workflow" and the like are Claude Code's own plumbing.
+            continue
+        said = item.get("description")
+        description = said.strip() if isinstance(said, str) else ""
+        description = description or f"Run Claude Code's {name}"
+        if item.get("builtin") is True:
+            description += " [Claude Code]"
+        commands.append((f"/{name}", description))
+    return commands
+
+
+def _ask_initialize(binary: str, cwd: Optional[str]) -> object:
+    """Claude Code's `initialize` answer in `cwd`, without running a turn.
 
     Only `initialize` is sent, and stdin is closed as soon as it is answered,
     so no conversation is made and nothing is billed (about 1.4 seconds with
@@ -194,7 +230,7 @@ def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
             json.dumps(
                 {
                     "type": "control_request",
-                    "request_id": "blindpilot-agents",
+                    "request_id": "blindpilot-list",
                     "request": {"subtype": "initialize", "hooks": None},
                 }
             )
@@ -222,7 +258,7 @@ def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
             proc.kill()
         if proc.stdout is not None:
             proc.stdout.close()
-    return agents_from_init(body)
+    return body
 
 
 def claude_env(binary: str, api_key: str = "", suggestions: bool = False) -> dict[str, str]:

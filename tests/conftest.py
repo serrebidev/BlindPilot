@@ -79,6 +79,14 @@ def no_real_hermes_command_list(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_claude_command_list(monkeypatch):
+    """The slash picker on Claude Code asks a real Claude Code the same way."""
+    import claude_session
+
+    monkeypatch.setattr(claude_session, "fetch_commands", lambda _cwd=None: [])
+
+
+@pytest.fixture(autouse=True)
 def museai_main_chat_is_looked_up_again(monkeypatch):
     """muse.ai's main chat id is remembered per run; each test is a new run."""
     import museai_backend

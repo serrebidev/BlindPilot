@@ -247,6 +247,7 @@ COMMAND_MENU_ENTRY = {
     "/exit": "Close Session",
     "/mention": "Mention a File",
     "/model": "Model and Effort",
+    "/prompts": "Saved Prompts",
     "/resume": "Recent Conversations",
     "/status": "Session Status",
 }

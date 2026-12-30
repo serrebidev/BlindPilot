@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.85.0 - unreleased
+
+The slash command picker is grouped into Everyday commands, More commands, and Skills and your own commands, with a search through all of them; it was one list of up to 200. For Claude Code it now reads the `commands` of the `initialize` answer, so built-ins such as `/goal`, `/recap` and `/code-review`, skills and project commands are listed.
+
+Commands that only an agent's terminal can do (`/copy`, `/diff`, `/effort`, `/export`, `/fork`, `/help`, `/login`, `/mcp`, `/memory`, `/permissions`, `/plan`, `/rename`, `/rewind`, `/settings`, `/skills`, `/tasks`) now open BlindPilot's own version instead of being refused or sent as text. `/prompts` opens Saved Prompts with every backend. A user's skill or command of the same name takes precedence once the list was read.
+
+Menus: Options, Live Activity holds the four live-activity items. Model, muse.ai has submenus for chats, connections and account, down from 19 items to 9. Chat's message menu has Compacting. No command was removed, and no two items in the muse.ai menu or Chat's message menu share an access key.
+
 ## v0.84.1 - 2026-12-30
 
 OpenAI refuses GPT-6.3 Astra to an older Codex with "not supported when using Codex with a ChatGPT account", which reads as a limit of the plan. That failure now names the version of the running app-server and the path it was started from, and points to Model, Manage Backends, Update Codex.

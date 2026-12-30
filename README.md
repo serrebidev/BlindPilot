@@ -150,7 +150,7 @@ Everything is in the menu bar, so if you forget a key, it's there.
 - **Voice Input on each system:** Windows uses its own speech engine. macOS uses Apple's on-device recognition and asks once for the microphone and speech recognition; its shortcut is Ctrl+Command+V, because Ctrl+Option belongs to VoiceOver. Linux uses Sherpa-onnx with a 57 MB English model that BlindPilot downloads once after you agree, records through pw-record, parec or arecord, and binds Ctrl+Alt+V through the desktop's global shortcuts portal; double taps are Windows and macOS only.
 - **Computer Use on each system:** Ctrl+Shift+F12 stops it from any app on Windows and macOS; on Linux the desktop portal asks you to confirm the same key. Pictures come from GDI on Windows, `screencapture` on macOS (needs Screen Recording permission), and grim, ImageMagick or the desktop's screenshot portal on Linux. macOS also needs Accessibility permission.
 - **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Chat Permissions, Session Status, Turn Status (Ctrl+Shift+T), Properties (Alt+Enter), Backend Settings, Manage Backends, Connect a Provider. Agent mode only.
-- **Options:** what gets spoken, Answer Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
+- **Options:** Live Activity (what is listed and spoken while a run is working), Message times in lists, Answer Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
 - **Chat:** accounts, profiles, models, usage and logs. In Chat mode it takes the place of Model and Projects.
 - **Help:** Keyboard Shortcuts (F1), Check for Updates, Open Log Folder, Report a Bug, About.
 
@@ -197,6 +197,20 @@ Ctrl+Shift+J lists the agent's task list for a longer job: each step, and whethe
 Ctrl+Shift+X lists every command the agent ran in this conversation, newest first, each with done, failed or no result yet; Enter reads the command and its output. Ctrl+Shift+Y lists every question an agent asked you and every permission it asked for, with how you answered. Alt+Enter, Properties, lists this session one line at a time: its title, backend, folder, model, effort, permission mode and session ID, then how many messages, responses, tool steps, commands, code blocks, links and decisions it has, and how far along its task list is. The first two are under Conversation, Browse, and Properties is under Model. All three copy like the other lists. Commands come from the steps in the list, so they need live activity on in Preferences.
 
 Background Tasks, under Utilities, lists the agents and background commands Claude is running in a Claude Code session, and stops only the one you choose. The turn and the other tasks keep running. In a Codex session it lists Codex's background terminals.
+
+### Slash commands
+
+Ctrl+/ opens the slash commands of the agent in this tab. The list opens on Everyday commands, about twenty at most. Tab to Show for More commands, Skills and your own commands, or Everything, each with its count. Tab again to search all of them at once: type a word, then press Enter for the first match, or go back to the list. Enter puts the command in the prompt; nothing is sent until you press Enter there. In a Claude Code session the list has Claude Code's own commands, your skills and your project's commands, read from Claude Code itself.
+
+Some commands only work in an agent's own terminal, so BlindPilot does them itself. In Claude Code, Muse Code, opencode, Antigravity, Gemini and Copilot sessions:
+
+- **`/copy`**, **`/export`**, **`/rename [name]`** and **`/fork`** copy the last response, export, rename or branch this conversation.
+- **`/diff`** opens Changed Files, **`/permissions`** opens Chat Permissions, and **`/permissions [mode]`** sets the mode.
+- **`/plan [task]`** turns on plan mode (Muse Code has its own), and **`/effort [level]`** sets the effort where the agent has one.
+- **`/memory`** and **`/skills`** open What Agents Know, **`/mcp`** the connected tools, **`/settings`** the agent's settings files, and **`/login`** Manage Backends.
+- **`/rewind`** and **`/tasks`**, in Claude Code, open Rewind Before Here and Background Tasks.
+
+**`/prompts`** opens your saved prompts with every agent, and **`/help`** opens this list. If you have a skill or command of your own with one of these names, yours runs once the list has been opened in that folder.
 
 ### Codex goals, reviews and speed
 

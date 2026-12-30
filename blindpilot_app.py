@@ -44,6 +44,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import traceback
@@ -1300,7 +1301,60 @@ _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
         "/status",
         "Show the backend, model, account, usage and credit balance [BlindPilot]",
     ),
+    ("/prompts", "Pick one of your saved prompts [BlindPilot]"),
 ]
+
+# What an agent's own terminal does for these words needs that terminal: sent
+# from a window, Claude Code answers "/diff isn't available in this
+# environment" and the others read them as plain text. BlindPilot does them.
+_HELP_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/help", "Open this list of commands [BlindPilot]"),
+]
+_CHAT_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/copy", "Copy the last response [BlindPilot]"),
+    ("/export", "Export this conversation to a file [BlindPilot]"),
+    ("/rename [name]", "Rename this conversation [BlindPilot]"),
+    *_HELP_SLASH_COMMANDS,
+]
+_SETTINGS_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/settings", "Open this agent's settings files [BlindPilot]"),
+]
+_CODING_SLASH_COMMANDS: list[tuple[str, str]] = [
+    *_CHAT_SLASH_COMMANDS,
+    ("/diff", "Open Changed Files [BlindPilot]"),
+    ("/plan [task]", "Enter plan mode, optionally sending a planning task [BlindPilot]"),
+    ("/permissions [mode]", "See what this session may do, or set the mode [BlindPilot]"),
+    ("/fork", "Branch this conversation from the newest message [BlindPilot]"),
+    ("/memory", "Read and change what your agents remember [BlindPilot]"),
+    ("/skills", "Read and change your agents' skills [BlindPilot]"),
+    ("/mcp", "List the connected tools (MCP servers) [BlindPilot]"),
+    ("/login", "Install, update or sign in to an agent [BlindPilot]"),
+    *_SETTINGS_SLASH_COMMANDS,
+]
+_EFFORT_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/effort [level]", "Pick or set the effort level [BlindPilot]"),
+]
+_SHARED_SLASH_COMMANDS: dict[str, list[tuple[str, str]]] = {
+    BACKEND_CLAUDE: [
+        *_CODING_SLASH_COMMANDS,
+        *_EFFORT_SLASH_COMMANDS,
+        ("/rewind", "Go back to before the selected message, with or without files [BlindPilot]"),
+        ("/tasks", "Read or stop background tasks [BlindPilot]"),
+    ],
+    # Codex has its own versions of the rest, below.
+    BACKEND_CODEX: [*_HELP_SLASH_COMMANDS, *_SETTINGS_SLASH_COMMANDS],
+    BACKEND_FREEBUFF: _CHAT_SLASH_COMMANDS,
+    BACKEND_MUSEAI: _CHAT_SLASH_COMMANDS,
+    # Muse Code has a /plan skill of its own.
+    BACKEND_MUSE: [
+        *(row for row in _CODING_SLASH_COMMANDS if row[0] != "/plan [task]"),
+        *_EFFORT_SLASH_COMMANDS,
+    ],
+    BACKEND_OPENCODE: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
+    BACKEND_ANTIGRAVITY: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
+    BACKEND_COPILOT: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
+    BACKEND_GEMINI: _CODING_SLASH_COMMANDS,
+}
 
 _CLAUDE_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/compact [instructions]", "Compact with custom summary instructions"),
@@ -1525,23 +1579,54 @@ def _static_slash_commands_for_backend(backend: str) -> list[tuple[str, str]]:
         commands.extend(_HERMES_SLASH_COMMANDS)
     elif backend == BACKEND_OPENCODE:
         commands.extend(_OPENCODE_SLASH_COMMANDS)
-    elif backend == BACKEND_CODEX:
-        commands.extend(_CODEX_SLASH_COMMANDS)
     elif backend == BACKEND_COMMANDCODE:
         commands.extend(_COMMANDCODE_SLASH_COMMANDS)
+    commands.extend(_SHARED_SLASH_COMMANDS.get(backend, ()))
     return commands
+
+
+# Ends the description of a command that is not a skill or the user's own.
+_COMMAND_TAGS = ("[BlindPilot]", "[Claude Code]", "[Command Code console]")
+
+
+def _add_live_commands(commands: list[tuple[str, str]], live: list[tuple[str, str]]) -> None:
+    """Add what the backend listed, once each.
+
+    A skill or command the user has under the same word as one of the shared
+    ones takes its place, because it is also what sending that word runs.
+    """
+    shared = {name for rows in _SHARED_SLASH_COMMANDS.values() for name, _ in rows}
+    for name, description in live:
+        word = name.split()[0].lower()
+        same = [row for row in commands if row[0].split()[0].lower() == word]
+        if same and (
+            description.endswith(_COMMAND_TAGS) or not all(row[0] in shared for row in same)
+        ):
+            continue
+        for row in same:
+            commands.remove(row)
+        commands.append((name, description))
 
 
 def _slash_commands_for_backend(backend: str, cwd: Optional[str] = None) -> list[tuple[str, str]]:
     """The commands this backend offers, including the ones it is asked for."""
     commands = _static_slash_commands_for_backend(backend)
     backend = normalize_backend(backend)
-    if backend == BACKEND_OPENCODE:
+    if backend == BACKEND_CLAUDE:
+        # Claude Code's own list: its commands, skills and the project's.
+        live = claude_session.fetch_commands(cwd)
+        if live is None:
+            raise OSError("Claude Code did not list its commands")
+        _add_live_commands(commands, live)
+    elif backend == BACKEND_OPENCODE:
         # Whatever this directory's opencode actually offers, which is its two
         # built-in commands plus any the project defines for itself.
-        commands.extend(
-            (f"/{name}", description or f"Run opencode's {name} command")
-            for name, description in opencode_commands(cwd)
+        _add_live_commands(
+            commands,
+            [
+                (f"/{name}", description or f"Run opencode's {name} command")
+                for name, description in opencode_commands(cwd)
+            ],
         )
     elif backend == BACKEND_COMMANDCODE:
         # Then whatever Command Code itself offers: its agent's commands
@@ -1581,11 +1666,50 @@ def _slash_commands_for_backend(backend: str, cwd: Optional[str] = None) -> list
         # project skills, invoked the way the TUI invokes them. A skill the
         # CLI does not list can still be typed, but the worker only treats a
         # leading /token as a call when it is one of these.
-        commands.extend(
-            (f"/{name}", description or f"Run Muse's {name} skill")
-            for name, description in muse_skills(cwd)
+        _add_live_commands(
+            commands,
+            [
+                (f"/{name}", description or f"Run Muse's {name} skill")
+                for name, description in muse_skills(cwd)
+            ],
         )
     return commands
+
+
+# The picker's parts, in the order they are offered. An agent can bring 200
+# commands and skills, so it opens on the few that get used every day.
+_SLASH_EVERYDAY = "Everyday commands"
+_SLASH_MORE = "More commands"
+_SLASH_SKILLS = "Skills and your own commands"
+_SLASH_EVERYTHING = "Everything"
+_SLASH_GROUPS = (_SLASH_EVERYDAY, _SLASH_MORE, _SLASH_SKILLS)
+
+_EVERYDAY_SLASH_COMMANDS = frozenset(
+    "/btw /clear /compact /copy /diff /export /goal /help /init /mention /model /permissions "
+    "/plan /prompts /queue /recap /rename /resume /review /rewind /status /undo /usage".split()
+)
+
+
+def _slash_command_groups(backend: str, commands: list[tuple[str, str]]) -> list[str]:
+    """Which part of the picker each command is in."""
+    own = {name for name, _ in _static_slash_commands_for_backend(backend)}
+    groups = []
+    seen: set[str] = set()
+    for name, description in commands:
+        # Without the "[message]" hint; "/goal pause" is not "/goal".
+        bare = name.split(" [")[0].lower()
+        known = (
+            name in own
+            or description.endswith(_COMMAND_TAGS)
+            # Hermes lists its skills apart from its commands, and not here.
+            or normalize_backend(backend) == BACKEND_HERMES
+        )
+        if known and bare in _EVERYDAY_SLASH_COMMANDS and bare not in seen:
+            groups.append(_SLASH_EVERYDAY)
+        else:
+            groups.append(_SLASH_MORE if known else _SLASH_SKILLS)
+        seen.add(bare)
+    return groups
 
 
 _SLASH_COMMANDS_REFRESH = "Refresh the command list (checks the backend)"
@@ -1616,7 +1740,10 @@ def forget_slash_commands(backend: str, cwd: Optional[str]) -> None:
 
 
 def _slash_command_labels(commands: list[tuple[str, str]]) -> list[str]:
-    return [f"{cmd}. {desc}" for cmd, desc in commands] + [_SLASH_COMMANDS_REFRESH]
+    # A skill's description is written for the model and can run to a page.
+    return [f"{cmd}. {textwrap.shorten(desc, 200, placeholder='…')}" for cmd, desc in commands] + [
+        _SLASH_COMMANDS_REFRESH
+    ]
 
 
 # BlindPilot runs its backends hands-off: a run that stops to ask a question
@@ -8645,9 +8772,19 @@ class HermesSessionsDialog(wx.Dialog):
 
 
 class SlashCommandDialog(wx.Dialog):
-    """Pick a slash command from a labeled list, in place of a stock choice dialog."""
+    """Pick a slash command: a list, the part of it to show, and a search.
 
-    def __init__(self, parent: wx.Window, message: str, labels: List[str]):
+    ``groups`` names the part each label is in. A label past its end (Refresh)
+    is in every part. A search looks through all of them.
+    """
+
+    def __init__(
+        self,
+        parent: wx.Window,
+        message: str,
+        labels: List[str],
+        groups: Sequence[str] = (),
+    ):
         super().__init__(
             parent,
             title=tr("Slash Commands"),
@@ -8656,10 +8793,27 @@ class SlashCommandDialog(wx.Dialog):
         message_text = wx.StaticText(self, label=message)
 
         self.list_box = make_conversation_list(self, name="Slash commands")
-        self.list_box.Set(labels)
-        if labels:
-            self.list_box.SetSelection(0)
         self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._accept())
+
+        group_label = wx.StaticText(self, label=tr("Sho&w:"))
+        self.group_picker = wx.Choice(self)
+        self.group_picker.SetName(tr("Show"))
+        self.group_picker.Bind(wx.EVT_CHOICE, lambda _e: self._on_group())
+
+        search_label = wx.StaticText(self, label=tr("&Search all commands:"))
+        self.search_box = wx.TextCtrl(self)
+        self.search_box.SetName(tr("Search all commands"))
+        self.search_box.Bind(wx.EVT_TEXT, lambda _e: self._on_search())
+        # How many are left, said once typing pauses.
+        self._count_timer = wx.CallLater(700, self._say_count)
+        self._count_timer.Stop()
+
+        self._labels: List[str] = []
+        self._groups: List[str] = []
+        self._choices: List[str] = []
+        # The place in ``labels`` of each row shown.
+        self._shown: List[int] = []
+        self.SetLabels(labels, groups)
 
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
 
@@ -8668,6 +8822,9 @@ class SlashCommandDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(message_text, 0, wx.EXPAND | wx.ALL, pad)
         sizer.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
+        for label, control in ((group_label, self.group_picker), (search_label, self.search_box)):
+            sizer.Add(label, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+            sizer.Add(control, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -8678,25 +8835,70 @@ class SlashCommandDialog(wx.Dialog):
         self.CentreOnParent()
 
     def GetSelection(self) -> int:
-        return self.list_box.GetSelection()
+        """The chosen command's place in the labels given, not in what is shown."""
+        row = self.list_box.GetSelection()
+        return self._shown[row] if 0 <= row < len(self._shown) else wx.NOT_FOUND
 
-    def SetLabels(self, labels: List[str]) -> None:
-        """Replace the list while it is open, keeping the same row selected."""
-        rows = self.list_box.GetRows()
-        index = self.list_box.GetSelection()
-        selected = rows[index].label if 0 <= index < len(rows) else ""
-        self.list_box.Set(labels)
-        rows = self.list_box.GetRows()
-        if not rows:
-            return
-        current = [row.label for row in rows]
-        if selected in current:
-            index = current.index(selected)
-        else:
-            index = self.list_box.GetSelection()
-        self.list_box.SetSelection(min(max(index, 0), len(rows) - 1))
+    def SetLabels(self, labels: List[str], groups: Sequence[str] = ()) -> None:
+        """Replace the commands while it is open, keeping the same one selected."""
+        picked = self.group_picker.GetSelection()
+        chosen = self._choices[picked] if 0 <= picked < len(self._choices) else ""
+        index = self.GetSelection()
+        selected = self._labels[index] if index != wx.NOT_FOUND else ""
+        self._labels, self._groups = list(labels), list(groups)
+        self._choices = [g for g in _SLASH_GROUPS if g in self._groups] + [_SLASH_EVERYTHING]
+        self.group_picker.Set(
+            [
+                f"{tr(g)} ({self._groups.count(g) if g != _SLASH_EVERYTHING else len(self._groups)})"
+                for g in self._choices
+            ]
+        )
+        self.group_picker.SetSelection(
+            self._choices.index(chosen) if chosen in self._choices else 0
+        )
+        self._fill(selected)
+
+    def _fill(self, selected: str = "") -> None:
+        words = self.search_box.GetValue().lower().split()
+        picked = self._choices[self.group_picker.GetSelection()]
+        self._shown = [
+            index
+            for index, label in enumerate(self._labels)
+            if (
+                all(word in label.lower() for word in words)
+                if words
+                else picked == _SLASH_EVERYTHING
+                or index >= len(self._groups)
+                or self._groups[index] == picked
+            )
+        ]
+        rows = [self._labels[index] for index in self._shown]
+        kept = max(self.list_box.GetSelection(), 0)
+        self.list_box.Set(rows)
+        if rows:
+            self.list_box.SetSelection(
+                rows.index(selected) if selected in rows else min(kept, len(rows) - 1)
+            )
+
+    def _on_group(self) -> None:
+        # Choosing a part leaves the search; ChangeValue does not run it again.
+        self.search_box.ChangeValue("")
+        self._fill()
+        self.list_box.SetSelection(0)
+
+    def _on_search(self) -> None:
+        self._fill()
+        self.list_box.SetSelection(0)
+        self._count_timer.Start(700)
+
+    def _say_count(self) -> None:
+        if self:
+            announce(tr("Commands found: {count}", count=len(self._shown)))
 
     def _accept(self) -> None:
+        if self.GetSelection() == wx.NOT_FOUND:
+            announce(tr("No command is selected."))
+            return
         self.EndModal(wx.ID_OK)
 
     def _on_key(self, event: wx.KeyEvent) -> None:
@@ -11075,6 +11277,7 @@ class SessionPanel(wx.Panel):
             self,
             "Choose a slash command. It will be placed in the prompt ready to send.",
             _slash_command_labels(shown),
+            _slash_command_groups(backend, shown),
         )
         self._slash_dialog = dlg
         try:
@@ -11167,7 +11370,7 @@ class SessionPanel(wx.Panel):
         if dlg is not getattr(self, "_slash_dialog", None):
             return
         shown[:] = found
-        dlg.SetLabels(_slash_command_labels(shown))
+        dlg.SetLabels(_slash_command_labels(shown), _slash_command_groups(backend, shown))
 
     def _pick_saved_prompt(self) -> None:
         """Saved Prompts: put one in the prompt at the caret, over any selection."""
@@ -12142,6 +12345,62 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue(draft)
             self._attachments = draft_files
 
+    def _shared_command(self, backend: str, raw: str) -> bool:
+        """Do the shared slash commands this backend's own terminal would do.
+
+        True means handled; False means _on_send carries on with the prompt's
+        current value, as with `_codex_command`.
+        """
+        if not raw.startswith("/"):
+            return False
+        parts = raw.split(maxsplit=1)
+        typed, argument = parts[0].lower(), parts[1].strip() if len(parts) > 1 else ""
+        # What Claude Code and Muse Code call them.
+        name = {"/branch": "/fork", "/name": "/rename"}.get(typed, typed)
+        if name not in {row[0].split()[0] for row in _SHARED_SLASH_COMMANDS.get(backend, ())}:
+            return False
+        for command, description in cached_slash_commands(backend, self.cwd) or ():
+            if command.split()[0].lower() == typed and not description.endswith(_COMMAND_TAGS):
+                # The user's own command or skill of that name: the agent runs it.
+                return False
+        if name in ("/copy", "/diff", "/export", "/fork", "/plan", "/rename") or (
+            name == "/permissions" and argument
+        ):
+            return SessionPanel._codex_command(self, f"{name} {argument}".strip())
+        if name == "/effort" and argument:
+            known = cached_model_options(self.cwd, PROBE_TTL_SECONDS, backend)
+            if known is not None and known.efforts and argument.lower() not in known.efforts:
+                self._announce(
+                    tr("Error: Choose an effort: {levels}", levels=", ".join(known.efforts))
+                )
+                return True
+            self.prompt.SetValue("")
+            self.set_model(self.model, argument.lower())
+            return True
+        if argument:
+            self._announce(tr("Usage: {name} takes no arguments", name=name))
+            return True
+        frame: Any = wx.GetTopLevelParent(self)
+        if name == "/mcp" and backend == BACKEND_CLAUDE:
+            action: Callable[[], object] = lambda: claude_mcp.show(frame)  # noqa: E731
+        else:
+            action = {
+                "/effort": lambda: self.open_model_dialog(),
+                "/help": lambda: self._pick_slash_command(),
+                "/login": lambda: frame._manage_backends(),
+                "/mcp": lambda: frame._connected_tools_active(),
+                "/memory": lambda: frame._claude_files_active(),
+                "/permissions": lambda: self.open_chat_permissions(),
+                "/rewind": lambda: frame._put_files_back_active(),
+                "/settings": lambda: frame._settings_files_active(),
+                "/skills": lambda: frame._claude_files_active(),
+                "/tasks": lambda: frame._stop_background_task_active(),
+            }[name]
+        self.prompt.SetValue("")
+        # After this key is done with, so a dialog opens over the window.
+        wx.CallAfter(action)
+        return True
+
     def _codex_command(self, raw: str) -> bool:
         """Dispatch Codex equivalents without sending terminal commands as prompts.
 
@@ -12203,7 +12462,10 @@ class SessionPanel(wx.Panel):
                     if profile
                     else said
                 )
-            elif argument.lower().split()[0] == "profile":
+            elif (
+                argument.lower().split()[0] == "profile"
+                and self.selected_backend() == BACKEND_CODEX
+            ):
                 self._codex_choose_profile(argument[len("profile") :].strip())
             elif argument.lower() in modes:
                 self._set_mode(modes[argument.lower()])
@@ -12228,7 +12490,7 @@ class SessionPanel(wx.Panel):
                     cfg = _load_config()
                     names = cfg.get("conversation_names")
                     names = dict(names) if isinstance(names, dict) else {}
-                    names[f"{BACKEND_CODEX}:{self._session_id}"] = argument
+                    names[f"{self._session_backend}:{self._session_id}"] = argument
                     cfg["conversation_names"] = names
                     if not _save_config(cfg):
                         self._announce(_SAVE_FAILED)
@@ -12240,7 +12502,7 @@ class SessionPanel(wx.Panel):
                 else:
                     self.tab_title = argument
                 ask = getattr(self, "_codex_ask", None)
-                if self._session_id and callable(ask):
+                if self._session_backend == BACKEND_CODEX and self._session_id and callable(ask):
                     # Codex's own name for the thread, set in the background;
                     # the local rename above is already done either way.
                     ask("thread/name/set", {"name": argument}, lambda _result: None)
@@ -13265,6 +13527,14 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue("")
             wx.CallAfter(self.mention_file)
             return
+        if import_context is None and worker_extra is None and raw.lower() == "/prompts":
+            self.prompt.SetValue("")
+            wx.CallAfter(self._pick_saved_prompt)
+            return
+        if import_context is None and worker_extra is None:
+            if SessionPanel._shared_command(self, backend, raw):
+                return
+            raw = self.prompt.GetValue().strip()
         if import_context is None and worker_extra is None and backend == BACKEND_CODEX:
             if SessionPanel._codex_task_command(self, raw) or SessionPanel._codex_command(
                 self, raw
@@ -18901,19 +19171,20 @@ class MainFrame(wx.Frame):
 
         # ----- Options: how much of a run is narrated -----
         options_menu = wx.Menu()
-        self._rows_item = options_menu.AppendCheckItem(
+        live_menu = wx.Menu()
+        self._rows_item = live_menu.AppendCheckItem(
             wx.ID_ANY,
             menu_label("Show &live activity in the list"),
             tr(
                 "Add rows for your message, thinking, tool steps and results while a run is working"
             ),
         )
-        self._speak_item = options_menu.AppendCheckItem(
+        self._speak_item = live_menu.AppendCheckItem(
             wx.ID_ANY,
             menu_label("&Speak activity aloud"),
             tr("Read each activity row out as it arrives"),
         )
-        self._thinking_item = options_menu.AppendCheckItem(
+        self._thinking_item = live_menu.AppendCheckItem(
             wx.ID_ANY,
             menu_label("Include the backend's &reasoning"),
             tr(
@@ -18921,12 +19192,16 @@ class MainFrame(wx.Frame):
                 "so only its actions and its answer are shown"
             ),
         )
-        silent_response_item = options_menu.Append(
+        silent_response_item = live_menu.Append(
             wx.ID_ANY,
             menu_label("Silen&t until the response mode"),
             tr("Turn both off: nothing appears or is spoken until the whole response is ready"),
         )
-        options_menu.AppendSeparator()
+        options_menu.AppendSubMenu(
+            live_menu,
+            menu_label("&Live Activity"),
+            tr("Choose what is listed and spoken while a run is working"),
+        )
         detail_menu = wx.Menu()
         self._detail_items: dict[str, wx.MenuItem] = {}
         for value, (label, _) in TOOL_DETAIL.items():
@@ -18960,7 +19235,11 @@ class MainFrame(wx.Frame):
                 self._set_message_times(value)
 
             self.Bind(wx.EVT_MENU, _gui_work(caption, change_time), time_item)
-        options_menu.AppendSubMenu(times_menu, tr("Message times in lists"))
+        options_menu.AppendSubMenu(
+            times_menu,
+            menu_label("Message &times in lists"),
+            tr("Choose whether lists say when each message was sent"),
+        )
         options_menu.AppendSubMenu(
             detail_menu,
             menu_label("Answer &Detail"),
@@ -21286,26 +21565,49 @@ class MainFrame(wx.Frame):
                 lambda chosen=view: self._museai_active(chosen),
             )
         menu.AppendSeparator()
-        for view, label, help_text in (
-            ("chats", "C&hats…", "Open, rename, pin, archive or delete muse.ai chats"),
-            ("search", "Sea&rch Messages…", "Search the messages of every muse.ai chat"),
-            ("messages", "&Messages in This Chat…", "Reply to or delete one message"),
-            ("files", "Fi&les in This Chat…", "Save files and pictures muse.ai sent"),
-            ("activity", "Acti&vity…", "Read what muse.ai has been doing"),
+        for title, about, rows in (
+            (
+                "C&hats and Messages",
+                "Find, manage and read muse.ai chats and what they hold",
+                (
+                    ("chats", "C&hats…", "Open, rename, pin, archive or delete muse.ai chats"),
+                    ("search", "Sea&rch Messages…", "Search the messages of every muse.ai chat"),
+                    ("messages", "&Messages in This Chat…", "Reply to or delete one message"),
+                    ("files", "Fi&les in This Chat…", "Save files and pictures muse.ai sent"),
+                    ("activity", "Acti&vity…", "Read what muse.ai has been doing"),
+                ),
+            ),
+            (
+                "&Connections",
+                "The services, mail, people, Spaces and devices muse.ai works with",
+                (
+                    (
+                        "connectors",
+                        "&Connected Services…",
+                        "Services muse.ai can use, and their sign-ins",
+                    ),
+                    ("mail", "Ma&il…", "Read the mail sent to your muse.ai"),
+                    ("people", "&People…", "Trusted Network invitations and connections"),
+                    ("spaces", "Spac&es…", "Read, save and share Muse Spaces"),
+                    ("devices", "&Devices…", "Devices paired with muse.ai"),
+                ),
+            ),
+            (
+                "Acco&unt and Voice",
+                "Your muse.ai account, travelers and Muse's voice",
+                (
+                    ("account", "Acco&unt…", "Account status, wake muse.ai, or download your data"),
+                    ("travelers", "&Travelers…", "Saved traveler profiles"),
+                    ("voices", "V&oices…", "Choose the voice Muse speaks with"),
+                ),
+            ),
         ):
-            self._menu_item(menu, label, help_text, lambda chosen=view: self._museai_active(chosen))
-        menu.AppendSeparator()
-        for view, label, help_text in (
-            ("connectors", "&Connected Services…", "Services muse.ai can use, and their sign-ins"),
-            ("mail", "Ma&il…", "Read the mail sent to your muse.ai"),
-            ("people", "&People…", "Trusted Network invitations and connections"),
-            ("spaces", "Spac&es…", "Read, save and share Muse Spaces"),
-            ("devices", "&Devices…", "Devices paired with muse.ai"),
-            ("travelers", "&Travelers…", "Saved traveler profiles"),
-            ("voices", "V&oices…", "Choose the voice Muse speaks with"),
-            ("account", "Acco&unt…", "Account status, wake muse.ai, or download your data"),
-        ):
-            self._menu_item(menu, label, help_text, lambda chosen=view: self._museai_active(chosen))
+            group = wx.Menu()
+            for view, label, help_text in rows:
+                self._menu_item(
+                    group, label, help_text, lambda chosen=view: self._museai_active(chosen)
+                )
+            menu.AppendSubMenu(group, menu_label(title), tr(about))
         return menu
 
     def _museai_active(self, view: str) -> None:
@@ -24383,7 +24685,7 @@ Prompt
 Enter: send. Shift+Enter: new line. Ctrl+Shift+Enter: save as a prompt, then send.
 With "Send with Ctrl+Enter" on in Preferences, Enter inserts a new line instead and only Ctrl+Enter (or the Send button) sends. Chat's Message field follows the same setting.
 Ctrl+Shift+P: saved prompts. In its list, Enter inserts one and Delete removes it.
-Ctrl+/: slash commands. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
+Ctrl+/: slash commands. It opens on the everyday ones; Tab goes to Show, for the rest and your skills, and to a search through all of them. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
 Ctrl+Period or Shift+Escape: stop the running task.
 Ctrl+B: ask Claude Code to move waiting commands and agents to the background.
 Utilities, Background Tasks: read output or stop one task.
@@ -24404,7 +24706,7 @@ Ctrl+Shift+F: attach files. In Chat, Alt+N focuses attachments and Delete remove
 In Chat Recent Conversations, F2 renames and Ctrl+P pins or unpins.
 In Chat, send during a reply to queue text. Ctrl+Shift+Backspace in the message box takes the last queued message back. Escape stops and returns queued text.
 In Chat History, Delete removes one saved message. Shift+Delete removes that message and everything after it. Both ask first.
-With Linda on Linux, letters and numbers here need First-letter navigation off in Linda's keyboard settings, or Options, Responses as a read-only text field.
+With Linda on Linux, letters and numbers here need First-letter navigation off in Linda's keyboard settings, or Options, Answer Detail, Responses as a read-only text field.
 C: copy the response, without your message. Shift+C: copy the row. Ctrl+Shift+C: copy its last code block.
 Ctrl+F: search. F3, Shift+F3: next and previous match.
 Ctrl+R: latest response, then back through the earlier ones.

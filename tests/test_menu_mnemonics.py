@@ -53,8 +53,15 @@ def test_no_menu_repeats_a_mnemonic(monkeypatch, tmp_path, language):
     frame = blindpilot_app.MainFrame(initial_cwd=str(tmp_path))
     try:
         problems: list[str] = []
-        for mode in ("agent", "chat"):
+        for mode, backend in (
+            ("agent", "claude"),
+            ("agent", "codex"),
+            ("agent", "museai"),
+            ("chat", "claude"),
+        ):
+            frame._backend = backend
             frame._set_app_mode(mode, announce_change=False)
+            frame._refresh_backend_items()
             bar = frame.GetMenuBar()
             for index in range(bar.GetMenuCount()):
                 problems += _duplicates(bar.GetMenu(index), bar.GetMenuLabelText(index))

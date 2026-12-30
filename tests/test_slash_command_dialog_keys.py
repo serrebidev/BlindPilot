@@ -39,6 +39,7 @@ def stub(monkeypatch):
     dialog.ended: list[int] = []
     dialog.EndModal = dialog.ended.append
     dialog.focus = None
+    dialog.GetSelection = lambda: 0
     dialog.FindFocus = lambda: dialog.focus
     # Exercise the real _accept rather than reimplementing what it does.
     dialog._accept = lambda: app.SlashCommandDialog._accept(dialog)

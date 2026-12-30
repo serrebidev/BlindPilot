@@ -581,25 +581,27 @@ class ChatPanel(wx.Panel):
         delete_item = menu.Append(wx.ID_DELETE, menu_label("&Delete message...\tDelete"))
         tail_item = menu.Append(wx.ID_ANY, menu_label("Delete from &here...\tShift+Delete"))
         branch_item = menu.Append(wx.ID_ANY, menu_label("&Branch from Here"))
-        retry_item = menu.Append(wx.ID_ANY, menu_label("&Retry from Here"))
-        compact_item = menu.Append(wx.ID_ANY, menu_label("&Compact Conversation...\tCtrl+K"))
-        auto = menu.AppendCheckItem(
+        retry_item = menu.Append(wx.ID_ANY, menu_label("Re&try from Here"))
+        compacting = wx.Menu()
+        compact_item = compacting.Append(wx.ID_ANY, menu_label("&Compact Conversation...\tCtrl+K"))
+        auto = compacting.AppendCheckItem(
             wx.ID_ANY,
             menu_label("Automatically compact this chat after 100 messages (uses API credits)"),
         )
         auto.Check(self._auto_compact)
-        threshold = menu.AppendCheckItem(
+        threshold = compacting.AppendCheckItem(
             wx.ID_ANY, tr("Compact at a percentage of estimated context (uses API credits)...")
         )
         threshold.Check(bool(self._context_threshold))
-        menu.Bind(wx.EVT_MENU, self._set_context_threshold, threshold)
+        compacting.Bind(wx.EVT_MENU, self._set_context_threshold, threshold)
+        menu.AppendSubMenu(compacting, menu_label("Co&mpacting"))
         speech = wx.Menu()
         for mode in ("Live", "On completion", "Off"):
             item = speech.AppendRadioItem(wx.ID_ANY, mode)
             item.Check(mode == self._speech_mode)
             speech.Bind(wx.EVT_MENU, lambda _event, value=mode: self._set_speech_mode(value), item)
-        menu.AppendSubMenu(speech, menu_label("Response speech"))
-        computer_item = menu.Append(wx.ID_ANY, menu_label("&Computer Use..."))
+        menu.AppendSubMenu(speech, menu_label("Response &speech"))
+        computer_item = menu.Append(wx.ID_ANY, menu_label("Comp&uter Use..."))
         _, entry = selected
         edit_item.Enable(entry.id is not None and entry.role != "status" and not self.generating)
         can_recover = entry.id is not None and not self.generating and not self._recovery_busy
@@ -620,8 +622,8 @@ class ChatPanel(wx.Panel):
         menu.Bind(wx.EVT_MENU, self.on_edit_history_item, edit_item)
         menu.Bind(wx.EVT_MENU, self.on_branch_history_item, branch_item)
         menu.Bind(wx.EVT_MENU, self.on_retry_history_item, retry_item)
-        menu.Bind(wx.EVT_MENU, self._set_message_threshold, auto)
-        menu.Bind(wx.EVT_MENU, self.on_compact_history_item, compact_item)
+        compacting.Bind(wx.EVT_MENU, self._set_message_threshold, auto)
+        compacting.Bind(wx.EVT_MENU, self.on_compact_history_item, compact_item)
         menu.Bind(wx.EVT_MENU, self.on_computer_use_item, computer_item)
         try:
             self.history_list.PopupMenu(menu)

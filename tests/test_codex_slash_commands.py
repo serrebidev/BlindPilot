@@ -59,7 +59,7 @@ def test_the_picker_lists_the_codex_commands_as_blindpilot_handled():
         assert commands[name].endswith("[BlindPilot]"), name
     # Another backend's list does not gain them.
     other = dict(app._static_slash_commands_for_backend(app.BACKEND_CLAUDE))
-    assert "/fork" not in other and "/recap" not in other
+    assert "/undo" not in other and "/recap" not in other
 
 
 @pytest.mark.parametrize(

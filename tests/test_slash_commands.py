@@ -170,13 +170,13 @@ class _SlashDialog:
     made = []
     actions = []
 
-    def __init__(self, _parent, message, labels):
+    def __init__(self, _parent, message, labels, groups=()):
         self.message = message
         self.labels = list(labels)
         self.selection = 0 if labels else -1
         type(self).made.append(self)
 
-    def SetLabels(self, labels):
+    def SetLabels(self, labels, groups=()):
         selected = self.labels[self.selection] if 0 <= self.selection < len(self.labels) else ""
         self.labels = list(labels)
         if selected in self.labels:
