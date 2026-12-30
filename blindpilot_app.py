@@ -87,6 +87,7 @@ from session_options import WITHDRAWN, SessionOptions, SessionOptionsDialog
 import shortcuts
 import topics
 import yes_no
+import letter_choice
 import project_launcher
 import museai_call
 
@@ -25530,6 +25531,7 @@ def main() -> int:
     portable_node.activate_managed_cli_paths()
     app = wx.App(False)
     yes_no.install()
+    letter_choice.install()
     # The application menu on macOS reads the display name; without this it
     # says "Python" when BlindPilot is run from source.
     app.SetAppName(APP_NAME)

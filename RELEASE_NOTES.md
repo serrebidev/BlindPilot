@@ -1,3 +1,7 @@
+# BlindPilot 0.85.1
+
+- **Letters in combo boxes on Linux:** typing a letter now goes to the next item that starts with it, such as a model in Chat's Model box, with the list closed or open. Type several letters quickly for a longer match. Before, combo boxes on Linux ignored letters.
+
 # BlindPilot 0.85.0
 
 - **Shorter slash command list:** Ctrl+/ now opens on the everyday commands, about twenty at most, instead of up to 200 at once. Tab to Show for the rest and for your skills, or to the search box, which looks through all of them. Nothing was removed.

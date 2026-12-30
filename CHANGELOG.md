@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.85.1 - unreleased
+
+GTK 3 combo boxes have no letter search. `letter_choice.py` puts a wx.Choice that has one in place of the plain one on Linux. An open list is a GtkMenu whose keys wx never sees, so a GTK key snooper handles those.
+
 ## v0.85.0 - 2026-12-30
 
 The slash command picker is grouped into Everyday commands, More commands, and Skills and your own commands, with a search through all of them; it was one list of up to 200. For Claude Code it now reads the `commands` of the `initialize` answer, so built-ins such as `/goal`, `/recap` and `/code-review`, skills and project commands are listed.
