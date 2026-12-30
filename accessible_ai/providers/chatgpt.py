@@ -922,15 +922,13 @@ def run_local_tool(name: str, arguments: str) -> tuple[str, str]:
     return f"There is no tool named {name}.", f"The model asked for an unknown tool, {name}"
 
 
-# The plan's model catalogue by slug: thinking levels, length support and
-# display names, read whenever the model list is fetched.
-_catalog: dict[str, dict[str, Any]] = {}
-# Set once a chat has tried to read the catalogue, so a failure costs one try.
-_catalog_tried = Event()
+# Replace an account's entire catalogue on refresh. Two subscriptions can
+# offer different settings for the same slug. An empty entry records an attempt.
+_catalogs: dict[int, dict[str, dict[str, Any]]] = {}
 
 
 def fit_to_model(
-    model: str, reasoning: dict[str, Any] | None, verbosity: str
+    model: str, reasoning: dict[str, Any] | None, verbosity: str, catalog: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Drop what the chosen model does not take, and say so.
 
@@ -938,7 +936,7 @@ def fit_to_model(
     the profile is shared by every model, so an unknown level falls back to the
     model's own default rather than failing the request.
     """
-    entry = _catalog.get(model)
+    entry = catalog.get(model)
     if not entry:
         return reasoning, verbosity, ""
     notice = ""
@@ -1019,6 +1017,7 @@ class ChatGPTProvider(BaseProvider):
             self._raise_for_status(response)
             payload = response.json()
         models: list[str] = []
+        catalog: dict[str, dict[str, Any]] = {}
         if isinstance(payload, dict) and isinstance(payload.get("models"), list):
             for item in payload["models"]:
                 if (
@@ -1027,11 +1026,13 @@ class ChatGPTProvider(BaseProvider):
                     and item.get("visibility", "list") == "list"
                 ):
                     models.append(str(item["slug"]))
-                    _catalog[str(item["slug"])] = item
+                    catalog[str(item["slug"])] = item
         elif isinstance(payload, dict):
             for item in payload.get("data", []):
                 if isinstance(item, dict) and isinstance(item.get("id"), str):
                     models.append(item["id"])
+                    catalog[item["id"]] = item
+        _catalogs[int(self.account.id or 0)] = catalog
         return list(dict.fromkeys(models))
 
     def generate(self, settings: GenerationSettings, cancel: Event) -> Iterator[StreamEvent]:
@@ -1042,16 +1043,17 @@ class ChatGPTProvider(BaseProvider):
         body.update({"model": settings.model, "input": items, "store": False, "stream": True})
         if instructions:
             body["instructions"] = instructions
-        if not _catalog and not _catalog_tried.is_set():
+        account_id = int(self.account.id or 0)
+        if account_id not in _catalogs:
             # Read once per run, so the thinking level can be fitted to the model.
             # Best effort: the request below reports any real failure itself.
-            _catalog_tried.set()
+            _catalogs.setdefault(account_id, {})
             try:
                 self.list_models()
             except Exception:
                 logger.info("Could not read the ChatGPT plan model catalogue", exc_info=True)
         reasoning, verbosity, notice = fit_to_model(
-            settings.model, settings.reasoning, settings.verbosity
+            settings.model, settings.reasoning, settings.verbosity, _catalogs[account_id]
         )
         if notice:
             yield StreamEvent("status", text=notice)

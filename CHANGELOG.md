@@ -2,7 +2,9 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.85.1 - unreleased
+## v0.85.1 - 2026-12-30
+
+Codex retries live model discovery after a bundled fallback. Chat refreshes OpenAI models as well as ChatGPT models and keeps account capabilities separate. OpenAI Chat Completions sends GPT-6 output limits as max_completion_tokens. Responses keeps the chosen effort when only summaries are refused. Codex API credit estimates include Astra 6.3 long-context rates.
 
 GTK 3 combo boxes have no letter search. `letter_choice.py` puts a wx.Choice that has one in place of the plain one on Linux. An open list is a GtkMenu whose keys wx never sees, so a GTK key snooper handles those.
 

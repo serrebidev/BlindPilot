@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import wx
 
 from accessible_ai.models import Account
@@ -142,12 +143,13 @@ def test_looking_at_accounts_keeps_the_model_picked_here(tmp_path):
         app.ProcessPendingEvents()
 
 
-def test_a_plan_model_released_since_the_last_refresh_is_found_and_used(tmp_path, monkeypatch):
+@pytest.mark.parametrize("provider", ["chatgpt", "openai"])
+def test_a_model_released_since_the_last_refresh_is_found_and_used(tmp_path, monkeypatch, provider):
     """The default was missing from the saved list, so the first model was used."""
     app = _app()
     db = Database(tmp_path / "chat.sqlite3")
     account = Account(
-        name="Plan", provider="chatgpt", base_url="https://example", default_model="gpt-6.3-astra"
+        name="Plan", provider=provider, base_url="https://example", default_model="gpt-6.3-astra"
     )
     db.save_account(account)
     db.replace_model_cache(int(account.id), ["gpt-6-luna", "gpt-6-sol"])
@@ -174,6 +176,30 @@ def test_a_plan_model_released_since_the_last_refresh_is_found_and_used(tmp_path
         panel.reload_accounts()
         assert panel.model_combo.GetStringSelection() == "gpt-6-sol"
         assert reads == [account.id]
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_explicit_first_row_wins_over_pending_astra_refresh(tmp_path, monkeypatch):
+    app = _app()
+    db = Database(tmp_path / "chat.sqlite3")
+    account = Account(
+        name="Test", provider="openai", base_url="https://example", default_model="gpt-6.3-astra"
+    )
+    db.save_account(account)
+    db.replace_model_cache(int(account.id), ["gpt-6-luna", "gpt-6-sol"])
+    monkeypatch.setattr(ChatPanel, "_refresh_openai_models", lambda *_: None)
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, db, "name_ascending")
+        combo = panel.model_combo
+        combo.SetSelection(0)
+        event = wx.CommandEvent(wx.EVT_CHOICE.typeId, combo.GetId())
+        event.SetEventObject(combo)
+        combo.GetEventHandler().ProcessEvent(event)
+        panel._apply_refreshed_models(account.id, ["gpt-6.3-astra", "gpt-6-luna", "gpt-6-sol"])
+        assert combo.GetStringSelection() == "gpt-6-luna"
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()

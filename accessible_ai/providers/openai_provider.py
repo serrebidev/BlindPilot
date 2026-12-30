@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from threading import Event
 
 from accessible_ai.models import API_MODE_CHAT, API_MODE_MESSAGES, GenerationSettings, StreamEvent
@@ -13,6 +14,17 @@ class OpenAIProvider(ProtocolMixin):
 
     def generate(self, settings: GenerationSettings, cancel: Event) -> Iterator[StreamEvent]:
         mode = self.account.api_mode
+        # Shared profiles can request "none" or "minimal", which Astra
+        # refuses. Leave the saved profile and any requested summary intact.
+        if (
+            settings.model.startswith("gpt-6.3-astra")
+            and settings.reasoning
+            and settings.reasoning.get("effort") in ("none", "minimal")
+        ):
+            reasoning = dict(settings.reasoning)
+            del reasoning["effort"]
+            settings = replace(settings, reasoning=reasoning or None)
+            yield StreamEvent("status", text="GPT-6.3 Astra will use its default thinking effort.")
         if mode == API_MODE_CHAT:
             yield from self.generate_chat_completions(settings, cancel)
         elif mode == API_MODE_MESSAGES:

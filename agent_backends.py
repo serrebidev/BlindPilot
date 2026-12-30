@@ -2577,7 +2577,7 @@ def _codex_model_payload(binary: str, cwd: Optional[str], extra: Sequence[str]) 
             env=subprocess_env(binary),
             **process_utils.no_window_kwargs(),
         )
-        return json.loads(result.stdout)
+        return json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
 

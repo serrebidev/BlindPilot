@@ -104,9 +104,7 @@ def test_chatgpt_aside_never_registers_or_executes_local_tools(monkeypatch):
 
     provider = chatgpt.ChatGPTProvider(Account(id=1), None)
     monkeypatch.setattr(provider, "client", lambda: nullcontext(object()))
-    tried = Event()
-    tried.set()
-    monkeypatch.setattr(chatgpt, "_catalog_tried", tried)
+    monkeypatch.setattr(chatgpt, "_catalogs", {1: {}})
 
     def post(client, url, body, cancel, sources):
         assert body["tools"] == [] and body["tool_choice"] == "none"

@@ -8,7 +8,7 @@ from pathlib import PurePath
 from threading import Event
 from typing import Any
 
-from accessible_ai.models import GenerationSettings, MessageAttachment, StreamEvent
+from accessible_ai.models import PROVIDER_OPENAI, GenerationSettings, MessageAttachment, StreamEvent
 from accessible_ai.providers.base import BaseProvider, ProviderError, content_to_text, iter_sse_json
 
 
@@ -60,9 +60,9 @@ def incomplete_notice(response: dict[str, Any]) -> str:
     return f"Response incomplete: {reason}"
 
 
-# (base URL, model) pairs that refused Responses reasoning options this run,
-# so a model without thinking is not sent them, refused and retried each turn.
-_REASONING_REFUSED: set[tuple[str, str]] = set()
+# A refusal of one profile's options doesn't rule out a different effort
+# or another account's access to summaries.
+_REASONING_REFUSED: set[tuple[int | None, str, str, str]] = set()
 
 # Other files reach a Messages request as base64 only up to this size; past
 # it the file is named and left out, rather than sent as garbled text.
@@ -446,11 +446,21 @@ class ProtocolMixin(BaseProvider):
             if settings.temperature is not None:
                 body["temperature"] = settings.temperature
             if settings.max_output_tokens is not None:
-                body["max_tokens"] = settings.max_output_tokens
+                key = (
+                    "max_completion_tokens"
+                    if self.account.provider == PROVIDER_OPENAI
+                    and settings.model.startswith("gpt-6")
+                    else "max_tokens"
+                )
+                body[key] = settings.max_output_tokens
             # Only sent when something asked for them, so a provider that rejects
             # a key it does not know never sees one.
             if settings.reasoning:
-                body["reasoning"] = settings.reasoning
+                if self.account.provider == PROVIDER_OPENAI:
+                    if effort := settings.reasoning.get("effort"):
+                        body["reasoning_effort"] = effort
+                else:
+                    body["reasoning"] = settings.reasoning
             if settings.tools:
                 body["tools"] = settings.tools
             if settings.plugins:
@@ -611,8 +621,18 @@ class ProtocolMixin(BaseProvider):
         headers = self.headers()
         instructions, items = responses_input(settings.messages)
         tools = responses_tools(settings.tools)
-        refusal_key = (self.account.base_url, settings.model)
-        reasoning = None if refusal_key in _REASONING_REFUSED else settings.reasoning
+        reasoning = settings.reasoning
+
+        def refusal_key() -> tuple[int | None, str, str, str]:
+            return (
+                self.account.id,
+                self.account.base_url,
+                settings.model,
+                json.dumps(reasoning, sort_keys=True),
+            )
+
+        if reasoning and refusal_key() in _REASONING_REFUSED:
+            reasoning = None
 
         def build_body() -> dict[str, Any]:
             body: dict[str, Any] = dict(self.account.custom_body)
@@ -664,8 +684,12 @@ class ProtocolMixin(BaseProvider):
                     and not received_text
                     and ("reasoning" in refused or "summary" in refused)
                 ):
+                    if "summary" in refused and "summary" in reasoning and "effort" in reasoning:
+                        reasoning = {k: v for k, v in reasoning.items() if k != "summary"}
+                        yield StreamEvent("status", text="Retrying without a thinking summary.")
+                        continue
+                    _REASONING_REFUSED.add(refusal_key())
                     reasoning = None
-                    _REASONING_REFUSED.add(refusal_key)
                     yield StreamEvent(
                         "status",
                         text="This model does not take thinking settings, so it answered without them.",

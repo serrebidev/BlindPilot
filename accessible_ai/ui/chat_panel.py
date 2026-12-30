@@ -19,6 +19,7 @@ from markdown_rows import PREVIEW_LIMIT, message_preview
 from accessible_ai import web_tools
 from accessible_ai.models import (
     API_MODE_AUTO,
+    API_MODE_CHAT,
     API_MODE_RESPONSES,
     Account,
     Conversation,
@@ -194,7 +195,7 @@ class ChatPanel(wx.Panel):
         self._recovery_busy = False
         self._computer_sessions: dict[int, Any] = {}
 
-        # ChatGPT-plan accounts whose model list was already re-read by itself.
+        # OpenAI and ChatGPT accounts whose model list was already re-read by itself.
         self._models_read: set[int] = set()
         # The model that was wanted when the list did not have it.
         self._missing_model = ""
@@ -341,6 +342,7 @@ class ChatPanel(wx.Panel):
         self.remove_files_button.Bind(wx.EVT_BUTTON, self.on_remove_files)
         self.clear_files_button.Bind(wx.EVT_BUTTON, self.on_clear_files)
         self.attachment_list.Bind(wx.EVT_LISTBOX, self.on_attachment_selection)
+        self.model_combo.Bind(wx.EVT_CHOICE, self.on_model_changed)
         self.account_choice.Bind(wx.EVT_CHOICE, self.on_account_changed)
         self.profile_choice.Bind(wx.EVT_CHOICE, self.on_profile_changed)
         self.transcript.Bind(wx.EVT_SET_FOCUS, self.on_history_focus)
@@ -1314,39 +1316,44 @@ class ChatPanel(wx.Panel):
             self.model_combo.SetSelection(selected)
         elif models:
             self.model_combo.SetSelection(0)
-        self._read_plan_models(account)
+        self._refresh_openai_models(account)
 
-    def _read_plan_models(self, account: Account) -> None:
-        """Re-read a ChatGPT-plan account's models once per run, in the background.
+    def _refresh_openai_models(self, account: Account) -> None:
+        """Re-read OpenAI and ChatGPT models once per run, in the background.
 
         The saved list is otherwise only as new as the last Refresh Models, so
         a model released since was missing and the first one listed was used.
         """
         account_id = int(account.id or 0)
-        if account.provider != PROVIDER_CHATGPT or account_id in self._models_read:
+        if (
+            account.provider not in {PROVIDER_CHATGPT, PROVIDER_OPENAI}
+            or account_id in self._models_read
+        ):
             return
         self._models_read.add(account_id)
 
         def work() -> None:
             try:
                 self.model_service.refresh_models(account)
+                models = self.model_service.cached_models(account, self.model_order)
             except Exception:
-                logger.info("Could not re-read the ChatGPT plan's models", exc_info=True)
+                logger.info("Could not refresh the account's models", exc_info=True)
                 return
             if not self.closing:
-                wx.CallAfter(self._plan_models_read, account_id)
+                wx.CallAfter(self._apply_refreshed_models, account_id, models)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _plan_models_read(self, account_id: int) -> None:
+    def _apply_refreshed_models(self, account_id: int, models: list[str]) -> None:
+        if self.closing or not self:
+            return
         current = self.selected_account()
-        if self.closing or current is None or current.id != account_id:
+        if current is None or current.id != account_id:
             return
         chosen = self.model_combo.GetStringSelection()
         wanted = self._missing_model
-        models = self.model_service.cached_models(current, self.model_order)
         # Only a model nobody picked gives way to the one that was missing.
-        if wanted in models and self.model_combo.GetSelection() <= 0:
+        if wanted and self.model_combo.GetSelection() <= 0:
             chosen = wanted
         self.load_cached_models(chosen, models=models)
 
@@ -1357,6 +1364,11 @@ class ChatPanel(wx.Panel):
         self.model_order = order
         current = self.model_combo.GetStringSelection()
         self.load_cached_models(current)
+
+    def on_model_changed(self, event: wx.CommandEvent) -> None:
+        # A deliberate choice, even the first row, wins over a pending refresh.
+        self._missing_model = ""
+        event.Skip()
 
     def on_account_changed(self, event: wx.CommandEvent) -> None:
         self.load_cached_models()
@@ -1546,7 +1558,8 @@ class ChatPanel(wx.Panel):
 
         def work() -> None:
             try:
-                models = self.model_service.refresh_models(account)
+                self.model_service.refresh_models(account)
+                models = self.model_service.cached_models(account, self.model_order)
                 if not self.closing:
                     wx.CallAfter(self._models_refreshed, account.id, models, None)
             except Exception as exc:
@@ -1559,7 +1572,7 @@ class ChatPanel(wx.Panel):
     def _models_refreshed(
         self, account_id: int | None, models: list[str], error: Exception | None
     ) -> None:
-        if self.closing:
+        if self.closing or not self:
             return
         self.refresh_models_item.Enable(True)
         current = self.selected_account()
@@ -1567,9 +1580,8 @@ class ChatPanel(wx.Panel):
             self.SetStatusText(tr("Model refresh failed: {error}", error=error))
             wx.MessageBox(str(error), tr("Refresh Models"), wx.OK | wx.ICON_ERROR, self)
             return
-        if current and current.id == account_id:
-            previous = self.model_combo.GetStringSelection()
-            self.load_cached_models(previous or current.default_model)
+        if account_id is not None and current and current.id == account_id:
+            self._apply_refreshed_models(account_id, models)
         self.SetStatusText(f"Model list refreshed. {len(models)} models available.")
 
     def on_new_conversation(self, event: wx.CommandEvent | None) -> None:
@@ -1691,10 +1703,12 @@ class ChatPanel(wx.Panel):
         elif (
             profile is not None
             and account.provider == PROVIDER_OPENAI
-            and account.api_mode in {API_MODE_AUTO, API_MODE_RESPONSES}
+            and (
+                account.api_mode in {API_MODE_AUTO, API_MODE_RESPONSES}
+                or (account.api_mode == API_MODE_CHAT and model.startswith("gpt-6.3-astra"))
+            )
         ):
-            # OpenAI's Responses API takes the same thinking choices; a model
-            # that refuses them is retried without (see generate_responses).
+            # The Chat Completions adapter sends only the effort.
             settings.reasoning = chatgpt.plan_reasoning(profile.openrouter)
         if account.provider not in {PROVIDER_OPENROUTER, PROVIDER_CHATGPT} and (
             profile is None or profile.openrouter.web_tools

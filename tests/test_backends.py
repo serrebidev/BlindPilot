@@ -126,7 +126,7 @@ def test_codex_catalog_includes_all_reported_reasoning_levels(monkeypatch, tmp_p
     monkeypatch.setattr(
         agent_backends.subprocess,
         "run",
-        lambda *_args, **_kwargs: SimpleNamespace(stdout=json.dumps(payload)),
+        lambda *_args, **_kwargs: SimpleNamespace(stdout=json.dumps(payload), returncode=0),
     )
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "missing"))
 
@@ -160,7 +160,7 @@ def _codex_models_run(payloads: dict[tuple[str, ...], object]):
         payload = payloads.get(extra)
         if payload is None:
             raise OSError("Codex could not be asked")
-        return SimpleNamespace(stdout=json.dumps(payload))
+        return SimpleNamespace(stdout=json.dumps(payload), returncode=0)
 
     return run, calls
 

@@ -1,5 +1,7 @@
 # BlindPilot 0.85.1
 
+- **GPT-6.3 Astra**. Chat checks for newly available OpenAI and ChatGPT models when you open an account. Codex checks again after a failed refresh. A rejected thinking setting on one account no longer disables thinking on another. API credit estimates now include the higher Astra rate above 272,000 input tokens.
+
 - **Letters in combo boxes on Linux:** typing a letter now goes to the next item that starts with it, such as a model in Chat's Model box, with the list closed or open. Type several letters quickly for a longer match. Before, combo boxes on Linux ignored letters.
 
 # BlindPilot 0.85.0

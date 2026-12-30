@@ -517,7 +517,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.85.0"
+APP_VERSION = "0.85.1"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -1048,7 +1048,7 @@ def _probe_codex_models(cwd: Optional[str], binary: Optional[str]) -> ModelOptio
     options = ModelOptions(
         models, efforts, current_model, current_effort, error, model_efforts=per_model
     )
-    if models and binary is not None:
+    if models and binary is not None and not error:
         _remember_model_options(BACKEND_CODEX, cwd, binary, options)
     return options
 

@@ -275,3 +275,84 @@ def test_gemini_keeps_the_tools_and_executor(monkeypatch):
 def test_profiles_have_web_tools_on_unless_turned_off(stored, expected):
     assert OpenRouterFeatures.from_dict(stored).web_tools is expected
     assert OpenRouterFeatures.from_dict(stored).as_dict()["web_tools"] is expected
+
+
+def test_astra_summary_refusal_preserves_effort_and_other_accounts(monkeypatch):
+    monkeypatch.setattr(protocols, "_REASONING_REFUSED", set())
+    provider = OpenAIProvider(
+        Account(id=1, provider=PROVIDER_OPENAI, base_url="https://example.test"), object()
+    )
+    bodies = []
+
+    def handle(request):
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(
+                400, json={"error": {"message": "Unsupported parameter: reasoning.summary"}}
+            )
+        return httpx.Response(
+            200, text=_sse([{"type": "response.output_text.delta", "delta": "OK"}])
+        )
+
+    monkeypatch.setattr(provider, "headers", dict)
+    monkeypatch.setattr(
+        provider, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    settings = GenerationSettings(
+        model="gpt-6.3-astra", messages=[], reasoning={"effort": "max", "summary": "auto"}
+    )
+    list(provider.generate(settings, Event()))
+    provider.account.id = 2
+    list(provider.generate(settings, Event()))
+    assert [body["reasoning"] for body in bodies] == [
+        settings.reasoning,
+        {"effort": "max"},
+        settings.reasoning,
+    ]
+
+
+def test_astra_chat_completions_uses_openai_token_limit(monkeypatch):
+    from accessible_ai.models import API_MODE_CHAT
+
+    provider = OpenAIProvider(
+        Account(
+            id=1, provider=PROVIDER_OPENAI, api_mode=API_MODE_CHAT, base_url="https://example.test"
+        ),
+        object(),
+    )
+    bodies = []
+    _wire(monkeypatch, provider, [_sse([{"choices": [{"delta": {"content": "OK"}}]}])], bodies)
+    list(
+        provider.generate(
+            GenerationSettings(
+                model="gpt-6.3-astra",
+                messages=[],
+                max_output_tokens=500,
+                reasoning={"effort": "high"},
+            ),
+            Event(),
+        )
+    )
+    assert bodies[0]["max_completion_tokens"] == 500
+    assert bodies[0]["reasoning_effort"] == "high"
+    assert "max_tokens" not in bodies[0] and "reasoning" not in bodies[0]
+
+
+def test_astra_drops_only_unsupported_profile_effort(monkeypatch):
+    provider = OpenAIProvider(
+        Account(id=1, provider=PROVIDER_OPENAI, base_url="https://example.test"), object()
+    )
+    bodies = []
+    _wire(
+        monkeypatch,
+        provider,
+        [_sse([{"type": "response.output_text.delta", "delta": "OK"}])],
+        bodies,
+    )
+    settings = GenerationSettings(
+        model="gpt-6.3-astra", messages=[], reasoning={"effort": "minimal", "summary": "auto"}
+    )
+    events = list(provider.generate(settings, Event()))
+    assert events[0].kind == "status"
+    assert bodies[0]["reasoning"] == {"summary": "auto"}
+    assert settings.reasoning["effort"] == "minimal"

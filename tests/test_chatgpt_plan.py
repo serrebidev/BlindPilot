@@ -481,12 +481,8 @@ def _provider(monkeypatch, handler) -> chatgpt.ChatGPTProvider:
     provider = create_provider(account, FakeCredentials())  # type: ignore[arg-type]
     assert isinstance(provider, chatgpt.ChatGPTProvider)
     monkeypatch.setattr(chatgpt, "access_token", lambda *_a, **_k: "token")
-    # generate() reads the model catalogue once per process. Whichever test
-    # ran first used to spend a request of its handler on it, so a count of
-    # requests passed or failed on test order.
-    tried = Event()
-    tried.set()
-    monkeypatch.setattr(chatgpt, "_catalog_tried", tried)
+    # Most handlers expect only the conversation request.
+    monkeypatch.setattr(chatgpt, "_catalogs", {3: {}})
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(provider, "client", lambda: httpx.Client(transport=transport))
     return provider
@@ -996,10 +992,10 @@ def test_profile_choices_become_plan_reasoning_and_web_search():
     assert chatgpt.plan_tools(OpenRouterFeatures()) == [{"type": "web_search"}]
 
 
-def test_a_level_the_model_does_not_offer_falls_back_with_a_notice(monkeypatch):
-    monkeypatch.setitem(chatgpt._catalog, "gpt-6.1-sol", LIVE_ENTRY)
+def test_a_level_the_model_does_not_offer_falls_back_with_a_notice():
+    catalog = {"gpt-6.1-sol": LIVE_ENTRY}
     reasoning, verbosity, notice = chatgpt.fit_to_model(
-        "gpt-6.1-sol", {"effort": "none", "summary": "auto"}, "low"
+        "gpt-6.1-sol", {"effort": "none", "summary": "auto"}, "low", catalog
     )
     assert reasoning == {"summary": "auto"}
     assert verbosity == "low"
@@ -1007,12 +1003,11 @@ def test_a_level_the_model_does_not_offer_falls_back_with_a_notice(monkeypatch):
         notice
         == "GPT-6.1-Sol does not offer the thinking effort No thinking, so it used its default, low."
     )
-    kept, _verbosity, quiet = chatgpt.fit_to_model("gpt-6.1-sol", {"effort": "max"}, "")
+    kept, _verbosity, quiet = chatgpt.fit_to_model("gpt-6.1-sol", {"effort": "max"}, "", catalog)
     assert kept == {"effort": "max"} and quiet == ""
 
 
 def test_thinking_search_and_sources_reach_the_listener(monkeypatch):
-    monkeypatch.setitem(chatgpt._catalog, "gpt-6.1-sol", LIVE_ENTRY)
     bodies: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1045,6 +1040,7 @@ def test_thinking_search_and_sources_reach_the_listener(monkeypatch):
         )
 
     provider = _provider(monkeypatch, handler)
+    chatgpt._catalogs[3]["gpt-6.1-sol"] = LIVE_ENTRY
     settings = GenerationSettings(
         model="gpt-6.1-sol",
         messages=[{"role": "user", "content": "Latest NVDA?"}],
@@ -1169,3 +1165,24 @@ def test_the_clock_tool_answers_with_the_local_date():
 )
 def test_each_web_search_step_is_said_for_what_it_did(action, said):
     assert chatgpt._search_said(action) == said
+
+
+def test_astra_capabilities_are_replaced_per_plan(monkeypatch):
+    model = "gpt-6.3-astra"
+    replies = iter(
+        [
+            {"models": [{"slug": model, "supported_reasoning_levels": [{"effort": "max"}]}]},
+            {"models": [{"slug": model, "supported_reasoning_levels": [{"effort": "low"}]}]},
+            {"models": [{"slug": model, "visibility": "hide"}]},
+        ]
+    )
+    provider = _provider(monkeypatch, lambda request: httpx.Response(200, json=next(replies)))
+    assert provider.list_models() == [model]
+    provider.account.id = 4
+    assert provider.list_models() == [model]
+    assert chatgpt.fit_to_model(model, {"effort": "max"}, "", chatgpt._catalogs[3])[0] == {
+        "effort": "max"
+    }
+    assert chatgpt.fit_to_model(model, {"effort": "max"}, "", chatgpt._catalogs[4])[0] is None
+    assert provider.list_models() == []
+    assert model not in chatgpt._catalogs[4] and model in chatgpt._catalogs[3]

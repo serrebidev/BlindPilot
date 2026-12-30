@@ -111,6 +111,7 @@ OPENAI_PRICES: dict[str, tuple[float, float, float]] = {
     "gpt-5-nano": (0.05, 0.005, 0.4),
 }
 
+_LONG_CONTEXT_PRICES = {"gpt-6.3-astra": (16, 0.8, 60)}
 _lock = threading.Lock()
 
 
@@ -188,6 +189,9 @@ def codex_cost(model: str, usage: Mapping[str, Any]) -> float | None:
         return None
     fresh, cached_rate, out = price
     total_in = _count(usage, "inputTokens")
+    # Above the threshold the long-context rates apply to the whole request.
+    if total_in > 272_000 and (long_price := _price(_LONG_CONTEXT_PRICES, model)):
+        fresh, cached_rate, out = long_price
     cached = min(_count(usage, "cachedInputTokens"), total_in)
     output = _count(usage, "outputTokens")
     return ((total_in - cached) * fresh + cached * cached_rate + output * out) / 1e6

@@ -299,3 +299,10 @@ def test_a_moved_claude_folder_is_checked_for_a_billing_key(tmp_path):
     assert "apiKeyHelper" in api_credits.subscription_charged_elsewhere(
         {"CLAUDE_CONFIG_DIR": str(tmp_path)}
     )
+
+
+def test_astra_long_context_charges_the_whole_request():
+    usage = {"inputTokens": 272000, "cachedInputTokens": 100000, "outputTokens": 1000}
+    assert api_credits.codex_cost("gpt-6.3-astra", usage) == pytest.approx(1.456)
+    usage["inputTokens"] += 1
+    assert api_credits.codex_cost("gpt-6.3-astra", usage) == pytest.approx(2.892016)

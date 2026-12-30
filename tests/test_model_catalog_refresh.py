@@ -309,3 +309,34 @@ def test_the_refresh_interval_round_trips_through_settings(monkeypatch):
 
     monkeypatch.setattr(app, "_load_config", lambda: saved[-1])
     assert app._Settings().model_refresh_minutes == 0
+
+
+def test_codex_bundled_fallback_does_not_hide_astra_on_next_probe(monkeypatch, tmp_path):
+    import agent_backends
+
+    monkeypatch.setattr(app, "_probe_cache", {})
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    for name in ("codex", "codex.exe"):
+        binary = tmp_path / name
+        binary.touch()
+        binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    replies = iter(
+        [
+            None,
+            {"models": [{"slug": "old"}]},
+            {
+                "models": [
+                    {"slug": "gpt-6.3-astra", "supported_reasoning_levels": [{"effort": "max"}]}
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr(agent_backends, "_codex_model_payload", lambda *args: next(replies))
+    first = app._probe_codex_models(None, "codex")
+    assert first.error and first.models == ["old"]
+    assert app.cached_model_options(None, 60, app.BACKEND_CODEX) is None
+    assert app._probe_codex_models(None, "codex").models == ["gpt-6.3-astra"]
+    assert app.cached_model_options(None, 60, app.BACKEND_CODEX).model_efforts == {
+        "gpt-6.3-astra": ["max"]
+    }
