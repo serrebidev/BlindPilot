@@ -3,6 +3,8 @@
 - **"The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account":** this error means the Codex that BlindPilot ran is too old, not that your plan lacks the model. OpenAI asks for Codex 0.177.1 or later for GPT-6.3 Astra. BlindPilot can run its own copy of Codex, so updating the one in your terminal may not help. The error now says which Codex version ran, where it is, and how to update it: Model, Manage Backends, choose Codex, then Update Codex.
 - **New models in Chat:** with a ChatGPT plan account, Chat now reads the model list again by itself, once each time BlindPilot runs. Before, a new model was missing until you chose Refresh Models, and if it was your default model, Chat used the first model in the list instead.
 - **API credits:** BlindPilot now knows the price of GPT-6.3 Astra, so its cost is estimated instead of unknown.
+- **BlindPilot remote:** when an answer was regenerated or a message was edited, the other computer kept showing the old text. It now updates. Both computers need this version.
+- **Chats used from two computers:** if a message from the other computer starts a reply while you are deleting or editing a message, the delete now stops and says so, and your edit is saved without disturbing the reply.
 
 # BlindPilot 0.84.0
 

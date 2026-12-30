@@ -8,6 +8,8 @@ OpenAI refuses GPT-6.3 Astra to an older Codex with "not supported when using Co
 
 Chat re-reads a ChatGPT-plan account's models once per run in the background. A default model missing from the saved list is selected when the new list has it, unless another model was picked. GPT-6.3 Astra has a price in the API credits table.
 
+Remote watch replies carry a hash of the message history. An answer regenerated or a message edited in place keeps the message count, so a watching computer went on showing the old text; a mismatch now sends the messages again. Both computers need this version. In Chat, Delete stops if a remote message started a reply while its question was open, and an edit saved at that moment no longer drops the row the reply streams into. muse.ai windows clear their status text when a step is done.
+
 ## v0.84.0 - 2026-12-28
 
 Model, muse.ai gains Chats, Search Messages, Messages in This Chat, Files in This Chat, Activity, Connected Services, Mail, People, Spaces, Devices, Travelers, Voices and Account, each a list with an Actions button and context menu. Schedules can be paused, resumed and deleted; the feed takes reactions, new instructions and a request for a new one; goals show their activity. muse.ai messages take attachments up to 25 MB a file and can reply to one message.
