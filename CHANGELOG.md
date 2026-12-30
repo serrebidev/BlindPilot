@@ -2,7 +2,7 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.85.0 - unreleased
+## v0.85.0 - 2026-12-30
 
 The slash command picker is grouped into Everyday commands, More commands, and Skills and your own commands, with a search through all of them; it was one list of up to 200. For Claude Code it now reads the `commands` of the `initialize` answer, so built-ins such as `/goal`, `/recap` and `/code-review`, skills and project commands are listed.
 
@@ -21,6 +21,8 @@ A Codex tool's sign-in page is named and confirmed before the browser opens. Aut
 Dialogs: Yes and No questions on Windows can be left with Escape, which means No; Windows' own box ignores Escape there. Close and Cancel are worded one way and have no access key, windows that drop changes say Cancel, titles match their menu items, and controls shown together no longer share an access key.
 
 ## v0.84.1 - 2026-12-30
+
+Tagged but not published on its own; these changes ship in 0.85.0.
 
 OpenAI refuses GPT-6.3 Astra to an older Codex with "not supported when using Codex with a ChatGPT account", which reads as a limit of the plan. That failure now names the version of the running app-server and the path it was started from, and points to Model, Manage Backends, Update Codex.
 
