@@ -94,15 +94,25 @@ def test_new_chat_and_new_session_share_a_key():
     assert menu_label("&New Chat\tCtrl+T") == "&New Chat\tF9"
 
 
+def test_a_key_is_named_as_the_system_names_it(monkeypatch):
+    monkeypatch.setattr(shortcuts.sys, "platform", "linux")
+    assert shortcuts.spoken("Ctrl+Alt+F") == "Ctrl+Alt+F"
+    monkeypatch.setattr(shortcuts.sys, "platform", "darwin")
+    assert shortcuts.spoken("Ctrl+Alt+F") == "Command+Option+F"
+    assert shortcuts.spoken("RawCtrl+F") == "Control+F"
+
+
 def test_the_window_filters_changes_and_removes(bar, monkeypatch):
     kept, said = [], []
     dialog = shortcuts.ShortcutsDialog(
         None, shortcuts.commands(bar), {}, lambda c: kept.append(c) or True, said.append
     )
     try:
-        assert dialog.list.GetString(0) == "Find It, Ctrl+F, Conversation"
+        assert dialog.list.GetString(0) == f"Find It, {shortcuts.spoken('Ctrl+F')}, Conversation"
         dialog.filter.SetValue("links")
-        assert dialog.list.GetStrings() == ["Links Here, Ctrl+Shift+L, Conversation, Browse"]
+        assert dialog.list.GetStrings() == [
+            f"Links Here, {shortcuts.spoken('Ctrl+Shift+L')}, Conversation, Browse"
+        ]
         dialog.set_key("F9")
         assert "F9, changed" in dialog.list.GetString(0)
         dialog.set_key("")
