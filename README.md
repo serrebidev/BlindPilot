@@ -143,7 +143,7 @@ Everything is in the menu bar, so if you forget a key, it's there.
   - **Prompt:** Attach Files (Ctrl+Shift+A), Slash Command (Ctrl+/), Saved Prompts (Ctrl+Shift+P), Prompt History, Mention a File, Queued Messages.
   - **Browse:** Code Blocks (Ctrl+Shift+B), Links (Ctrl+Shift+L), Commands (Ctrl+Shift+X), Decisions (Ctrl+Shift+Y), Task List (Ctrl+Shift+J).
   - **Branch and Rewind:** Branch from Here, Retry from Here, Rewind Before Here, Ask Aside, Side Chat in This Folder.
-  - **Send and Export:** Send Response to Another Session (Ctrl+Shift+O), Pass On the Waiting Reply, Copy Session Link, Export Conversation (Ctrl+E).
+  - **Send and Export:** Send Response to Another Session (Ctrl+Shift+O), Pass On the Waiting Reply, Copy Session Link, Export Conversation (Ctrl+E), Open in the Agent's Terminal.
 - **Projects:** Open Project, New Project, Continue Last Conversation, Changed Files (Ctrl+Shift+D), Show Projects Folder, Set Projects Folder. Agent mode only.
 - **Utilities:** Assistant, Voice Input, Call Muse (Ctrl+Shift+G), What Agents Know (Ctrl+Shift+I), Connected Tools, Computer Use, Background Tasks, Usage Limits and Spending (Ctrl+Shift+4, or Cmd+Option+4 on a Mac), Create Desktop Shortcut. Claude Code sessions also have Claude Code Tools here: Send to Background (Ctrl+B), Remote Control, Other Machines (Ctrl+Shift+U), API Credits, Claude MCP Servers. Codex sessions have Codex Tools instead.
 - **BlindPilot remote:** Sign in, Devices and sharing, Listen for requests, Open a BlindPilot remote conversation, Project Launcher, Remote Hermes.
@@ -207,8 +207,12 @@ Some commands only work in an agent's own terminal, so BlindPilot does them itse
 - **`/copy`**, **`/export`**, **`/rename [name]`** and **`/fork`** copy the last response, export, rename or branch this conversation.
 - **`/diff`** opens Changed Files, **`/permissions`** opens Chat Permissions, and **`/permissions [mode]`** sets the mode.
 - **`/plan [task]`** turns on plan mode (Muse Code has its own), and **`/effort [level]`** sets the effort where the agent has one.
+- **`/add-dir [folder]`** adds another folder in Claude Code, Antigravity, Gemini and Copilot sessions. **`/init`** and **`/recap`** ask for project instructions or a short summary where the agent doesn't do it itself.
+- **`/usage`**, **`/voice`**, **`/keymap`** and **`/stop`** open your usage, voice input and the keyboard shortcuts, and stop the running task.
 - **`/memory`** and **`/skills`** open What Agents Know, **`/mcp`** the connected tools, **`/settings`** the agent's settings files, and **`/login`** Manage Backends.
-- **`/rewind`** and **`/tasks`**, in Claude Code, open Rewind Before Here and Background Tasks.
+- **`/rewind`** goes back to before the selected message. In Claude Code, **`/tasks`** opens Background Tasks and **`/remote-control`** opens Remote Control.
+
+A few commands draw their own screen or change the agent's terminal, such as `/hooks` and `/theme` in Claude Code or `/goal` in Muse Code. They are in the list under Commands for the agent's own terminal. Choose one and send it, and BlindPilot offers to open this conversation in a terminal window, where you type the command. **`/terminal`**, or Conversation, Send and Export, Open in the Agent's Terminal, does the same at any time. Close the agent in the terminal before you send from BlindPilot again; your next message carries on from there, but what was said in the terminal isn't added to the list in this tab.
 
 **`/prompts`** opens your saved prompts with every agent, and **`/help`** opens this list. If you have a skill or command of your own with one of these names, yours runs once the list has been opened in that folder.
 

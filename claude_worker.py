@@ -25,7 +25,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from agent_backends import (
     BACKEND_CLAUDE,
@@ -263,6 +263,7 @@ class ClaudeWorker(threading.Thread):
         agent: str = "",
         allow_fable_overage: bool = False,
         computer: ComputerDrive | None = None,
+        additional_dirs: Sequence[str] = (),
     ):
         super().__init__(daemon=True)
         # {"enabled", "name", "reattach"}: Remote Control as the tab wants it.
@@ -286,6 +287,7 @@ class ClaudeWorker(threading.Thread):
         self._fork_source = fork_source
         self._fork_at = fork_at
         self._agent = agent
+        self._additional_dirs = tuple(additional_dirs or ())
         self._cwd = cwd
         self._permission_mode = permission_mode
         self._model = model
@@ -788,6 +790,7 @@ class ClaudeWorker(threading.Thread):
             api_key=self._api_key,
             suggestions=claude_session.use_suggestions and self._on_suggestion is not None,
             agent=self._agent,
+            additional_dirs=getattr(self, "_additional_dirs", ()),
             computer=self._computer is not None,
         )
         held = claude_session.held_session(self._held_for) if self._api_key else None

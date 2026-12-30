@@ -8,6 +8,8 @@ The slash command picker is grouped into Everyday commands, More commands, and S
 
 Commands that only an agent's terminal can do (`/copy`, `/diff`, `/effort`, `/export`, `/fork`, `/help`, `/login`, `/mcp`, `/memory`, `/permissions`, `/plan`, `/rename`, `/rewind`, `/settings`, `/skills`, `/tasks`) now open BlindPilot's own version instead of being refused or sent as text. `/prompts` opens Saved Prompts with every backend. A user's skill or command of the same name takes precedence once the list was read.
 
+Every command in the "/" lists of Claude Code 2.1.358, Codex 0.180.0 and Muse Code 1.5.5 is now listed; a test holds the three lists. Those that need the terminal itself are in a group of their own and offer to reopen the conversation there, as do `/terminal` and Conversation, Send and Export. The tab lets go of its agent process first, so two never write one conversation. Claude Code, Antigravity, Gemini and Copilot take `/add-dir`. muse.ai schedules show their recent runs, and Account shows the avatar.
+
 Menus: Options, Live Activity holds the four live-activity items. Model, muse.ai has submenus for chats, connections and account, down from 19 items to 9. Chat's message menu has Compacting. No command was removed, and no two items in the muse.ai menu or Chat's message menu share an access key.
 
 ## v0.84.1 - 2026-12-30

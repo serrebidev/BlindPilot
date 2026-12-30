@@ -33,7 +33,7 @@ EXEMPT = {
     ("earcons.py", "_spawn"): "POSIX audio players",
     ("earcons.py", "_loop_unix"): "POSIX audio players",
     # Deliberate: the user is meant to see and use this console.
-    ("blindpilot_app.py", "_launch_login_terminal"): "interactive sign-in console",
+    ("terminal_handoff.py", "open_terminal"): "a terminal the user asked for",
     ("computer_use.py", "open"): "launches the app the user asked to drive",
     # Wrappers: the caller supplies the flags.
     ("app_updater.py", "_spawn_detached"): "builds its own creationflags in **extra",

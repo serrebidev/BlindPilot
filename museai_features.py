@@ -822,6 +822,11 @@ def _account() -> View:
         (
             Action(tr("&Wake muse.ai's computer"), wake, for_item=False),
             Action(
+                tr("A&vatar"),
+                lambda _i, _v: Show(tr("Avatar"), _text(_read("avatar"))),
+                for_item=False,
+            ),
+            Action(
                 tr("&Download all my muse.ai data"),
                 lambda _i, _v: _save("export-data"),
                 for_item=False,
@@ -891,6 +896,14 @@ def _schedule_actions() -> tuple[Action, ...]:
             tr("R&esume"),
             _change(tr("Schedule resumed."), task("task-resume")),
             when=lambda s: bool(s.get("pausable")) and s.get("enabled") is False,
+        ),
+        Action(
+            tr("Recent r&uns"),
+            lambda s, _v: Show(
+                tr("Recent runs"),
+                _text(_read("task-runs", f"--job={museai_backend._museai_id(s, 'id')}"))
+                or tr("Nothing recorded yet."),
+            ),
         ),
         Action(
             tr("&Delete schedule…"),

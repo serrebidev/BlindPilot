@@ -212,12 +212,17 @@ def test_schedules_offer_pause_or_resume_never_both():
     def offered(item):
         return [a.label.replace("&", "") for a in actions if a.when(item)]
 
-    assert offered({"id": "1", "enabled": True, "pausable": True}) == ["Pause", "Delete schedule…"]
-    assert offered({"id": "1", "enabled": False, "pausable": True}) == [
-        "Resume",
+    assert offered({"id": "1", "enabled": True, "pausable": True}) == [
+        "Pause",
+        "Recent runs",
         "Delete schedule…",
     ]
-    assert offered({"id": "heartbeat", "is_heartbeat": True, "enabled": True}) == []
+    assert offered({"id": "1", "enabled": False, "pausable": True}) == [
+        "Resume",
+        "Recent runs",
+        "Delete schedule…",
+    ]
+    assert offered({"id": "heartbeat", "is_heartbeat": True, "enabled": True}) == ["Recent runs"]
 
 
 def test_an_expired_sign_in_is_renewed_and_only_a_read_runs_again(cli, monkeypatch):

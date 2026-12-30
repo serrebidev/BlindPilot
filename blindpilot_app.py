@@ -79,6 +79,7 @@ from backend_updates import BackendUpdateResult, BackendUpdateService, BackendUp
 import claude_fable
 import claude_mcp
 import claude_session
+import terminal_handoff
 import project_launcher
 import museai_call
 
@@ -1310,51 +1311,106 @@ _BLINDPILOT_SLASH_COMMANDS: list[tuple[str, str]] = [
 _HELP_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/help", "Open this list of commands [BlindPilot]"),
 ]
+_TERMINAL_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/terminal", "Open this conversation in the agent's own terminal [BlindPilot]"),
+]
 _CHAT_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/copy", "Copy the last response [BlindPilot]"),
     ("/export", "Export this conversation to a file [BlindPilot]"),
     ("/rename [name]", "Rename this conversation [BlindPilot]"),
     *_HELP_SLASH_COMMANDS,
+    *_TERMINAL_SLASH_COMMANDS,
 ]
-_SETTINGS_SLASH_COMMANDS: list[tuple[str, str]] = [
+_WINDOW_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/settings", "Open this agent's settings files [BlindPilot]"),
+    ("/usage", "Show your account, usage and limits [BlindPilot]"),
+    ("/voice", "Set up speaking to BlindPilot [BlindPilot]"),
+    ("/keymap", "List every keyboard shortcut [BlindPilot]"),
 ]
 _CODING_SLASH_COMMANDS: list[tuple[str, str]] = [
     *_CHAT_SLASH_COMMANDS,
     ("/diff", "Open Changed Files [BlindPilot]"),
-    ("/plan [task]", "Enter plan mode, optionally sending a planning task [BlindPilot]"),
     ("/permissions [mode]", "See what this session may do, or set the mode [BlindPilot]"),
     ("/fork", "Branch this conversation from the newest message [BlindPilot]"),
     ("/memory", "Read and change what your agents remember [BlindPilot]"),
     ("/skills", "Read and change your agents' skills [BlindPilot]"),
     ("/mcp", "List the connected tools (MCP servers) [BlindPilot]"),
     ("/login", "Install, update or sign in to an agent [BlindPilot]"),
-    *_SETTINGS_SLASH_COMMANDS,
+    ("/rewind", "Go back to before the selected message [BlindPilot]"),
+    ("/stop", "Stop the running task [BlindPilot]"),
+    *_WINDOW_SLASH_COMMANDS,
+]
+_PLAN_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/plan [task]", "Enter plan mode, optionally sending a planning task [BlindPilot]"),
 ]
 _EFFORT_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/effort [level]", "Pick or set the effort level [BlindPilot]"),
 ]
+_FOLDER_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/add-dir [folder]", "Add another folder; bare command lists them [BlindPilot]"),
+]
+_RECAP_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/recap", "Ask for a short summary of this conversation so far [BlindPilot]"),
+]
+# Sent as a full request: these agents have no /init of their own here.
+_INIT_SLASH_COMMANDS: list[tuple[str, str]] = [
+    ("/init", "Ask the agent to create project instructions [BlindPilot]"),
+]
 _SHARED_SLASH_COMMANDS: dict[str, list[tuple[str, str]]] = {
     BACKEND_CLAUDE: [
         *_CODING_SLASH_COMMANDS,
+        *_PLAN_SLASH_COMMANDS,
         *_EFFORT_SLASH_COMMANDS,
-        ("/rewind", "Go back to before the selected message, with or without files [BlindPilot]"),
+        *_FOLDER_SLASH_COMMANDS,
         ("/tasks", "Read or stop background tasks [BlindPilot]"),
+        ("/remote-control", "Reach this session from claude.ai, or turn that off [BlindPilot]"),
     ],
     # Codex has its own versions of the rest, below.
-    BACKEND_CODEX: [*_HELP_SLASH_COMMANDS, *_SETTINGS_SLASH_COMMANDS],
+    BACKEND_CODEX: [
+        *_HELP_SLASH_COMMANDS,
+        *_TERMINAL_SLASH_COMMANDS,
+        *_WINDOW_SLASH_COMMANDS,
+    ],
+    BACKEND_COMMANDCODE: _TERMINAL_SLASH_COMMANDS,
+    BACKEND_HERMES: _TERMINAL_SLASH_COMMANDS,
     BACKEND_FREEBUFF: _CHAT_SLASH_COMMANDS,
     BACKEND_MUSEAI: _CHAT_SLASH_COMMANDS,
     # Muse Code has a /plan skill of its own.
     BACKEND_MUSE: [
-        *(row for row in _CODING_SLASH_COMMANDS if row[0] != "/plan [task]"),
+        *_CODING_SLASH_COMMANDS,
         *_EFFORT_SLASH_COMMANDS,
+        *_INIT_SLASH_COMMANDS,
+        *_RECAP_SLASH_COMMANDS,
+        ("/side [message]", "Open a side-chat tab in this directory [BlindPilot]"),
     ],
-    BACKEND_OPENCODE: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
-    BACKEND_ANTIGRAVITY: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
-    BACKEND_COPILOT: [*_CODING_SLASH_COMMANDS, *_EFFORT_SLASH_COMMANDS],
-    BACKEND_GEMINI: _CODING_SLASH_COMMANDS,
+    # opencode lists an /init of its own.
+    BACKEND_OPENCODE: [
+        *_CODING_SLASH_COMMANDS,
+        *_PLAN_SLASH_COMMANDS,
+        *_EFFORT_SLASH_COMMANDS,
+        *_RECAP_SLASH_COMMANDS,
+    ],
+    **{
+        backend: [
+            *_CODING_SLASH_COMMANDS,
+            *_PLAN_SLASH_COMMANDS,
+            *(_EFFORT_SLASH_COMMANDS if backend != BACKEND_GEMINI else ()),
+            *_FOLDER_SLASH_COMMANDS,
+            *_INIT_SLASH_COMMANDS,
+            *_RECAP_SLASH_COMMANDS,
+        ]
+        for backend in (BACKEND_ANTIGRAVITY, BACKEND_COPILOT, BACKEND_GEMINI)
+    },
 }
+# The same commands under the names the agents' own terminals give them.
+_SHARED_SLASH_ALIASES = {
+    "/branch": "/fork",
+    "/config": "/settings",
+    "/keybindings": "/keymap",
+    "/name": "/rename",
+}
+# Claude Code runs a /config of its own from a message.
+_CLAUDE_KEEPS = frozenset({"/config"})
 
 _CLAUDE_SLASH_COMMANDS: list[tuple[str, str]] = [
     ("/compact [instructions]", "Compact with custom summary instructions"),
@@ -1582,11 +1638,17 @@ def _static_slash_commands_for_backend(backend: str) -> list[tuple[str, str]]:
     elif backend == BACKEND_COMMANDCODE:
         commands.extend(_COMMANDCODE_SLASH_COMMANDS)
     commands.extend(_SHARED_SLASH_COMMANDS.get(backend, ()))
+    commands.extend(terminal_handoff.TERMINAL_COMMANDS.get(backend, ()))
     return commands
 
 
 # Ends the description of a command that is not a skill or the user's own.
-_COMMAND_TAGS = ("[BlindPilot]", "[Claude Code]", "[Command Code console]")
+_COMMAND_TAGS = (
+    "[BlindPilot]",
+    "[Claude Code]",
+    "[Command Code console]",
+    terminal_handoff.TAG,
+)
 
 
 def _add_live_commands(commands: list[tuple[str, str]], live: list[tuple[str, str]]) -> None:
@@ -1599,8 +1661,12 @@ def _add_live_commands(commands: list[tuple[str, str]], live: list[tuple[str, st
     for name, description in live:
         word = name.split()[0].lower()
         same = [row for row in commands if row[0].split()[0].lower() == word]
-        if same and (
-            description.endswith(_COMMAND_TAGS) or not all(row[0] in shared for row in same)
+        # One the agent now runs from a message no longer needs its terminal.
+        terminal = all(row[1].endswith(terminal_handoff.TAG) for row in same)
+        if (
+            same
+            and not terminal
+            and (description.endswith(_COMMAND_TAGS) or not all(row[0] in shared for row in same))
         ):
             continue
         for row in same:
@@ -1681,8 +1747,9 @@ def _slash_commands_for_backend(backend: str, cwd: Optional[str] = None) -> list
 _SLASH_EVERYDAY = "Everyday commands"
 _SLASH_MORE = "More commands"
 _SLASH_SKILLS = "Skills and your own commands"
+_SLASH_TERMINAL = "Commands for the agent's own terminal"
 _SLASH_EVERYTHING = "Everything"
-_SLASH_GROUPS = (_SLASH_EVERYDAY, _SLASH_MORE, _SLASH_SKILLS)
+_SLASH_GROUPS = (_SLASH_EVERYDAY, _SLASH_MORE, _SLASH_SKILLS, _SLASH_TERMINAL)
 
 _EVERYDAY_SLASH_COMMANDS = frozenset(
     "/btw /clear /compact /copy /diff /export /goal /help /init /mention /model /permissions "
@@ -1704,7 +1771,9 @@ def _slash_command_groups(backend: str, commands: list[tuple[str, str]]) -> list
             # Hermes lists its skills apart from its commands, and not here.
             or normalize_backend(backend) == BACKEND_HERMES
         )
-        if known and bare in _EVERYDAY_SLASH_COMMANDS and bare not in seen:
+        if description.endswith(terminal_handoff.TAG):
+            groups.append(_SLASH_TERMINAL)
+        elif known and bare in _EVERYDAY_SLASH_COMMANDS and bare not in seen:
             groups.append(_SLASH_EVERYDAY)
         else:
             groups.append(_SLASH_MORE if known else _SLASH_SKILLS)
@@ -12355,17 +12424,46 @@ class SessionPanel(wx.Panel):
             return False
         parts = raw.split(maxsplit=1)
         typed, argument = parts[0].lower(), parts[1].strip() if len(parts) > 1 else ""
-        # What Claude Code and Muse Code call them.
-        name = {"/branch": "/fork", "/name": "/rename"}.get(typed, typed)
-        if name not in {row[0].split()[0] for row in _SHARED_SLASH_COMMANDS.get(backend, ())}:
+        name = _SHARED_SLASH_ALIASES.get(typed, typed)
+        if backend == BACKEND_CLAUDE and typed in _CLAUDE_KEEPS:
+            return False
+        in_terminal = typed in {
+            row[0] for row in terminal_handoff.TERMINAL_COMMANDS.get(backend, ())
+        }
+        shared = {row[0].split()[0] for row in _SHARED_SLASH_COMMANDS.get(backend, ())}
+        if name not in shared and not in_terminal:
             return False
         for command, description in cached_slash_commands(backend, self.cwd) or ():
-            if command.split()[0].lower() == typed and not description.endswith(_COMMAND_TAGS):
-                # The user's own command or skill of that name: the agent runs it.
+            if command.split()[0].lower() == typed and not description.endswith(
+                ("[BlindPilot]", terminal_handoff.TAG) if in_terminal else _COMMAND_TAGS
+            ):
+                # The user's own command or skill of that name, or one the
+                # agent turned out to run from a message.
                 return False
-        if name in ("/copy", "/diff", "/export", "/fork", "/plan", "/rename") or (
-            name == "/permissions" and argument
-        ):
+        if in_terminal:
+            wx.CallAfter(self.open_in_terminal, raw)
+            return True
+        if name == "/side":
+            self.prompt.SetValue("")
+            self._on_side_chat(self.cwd, argument)
+            return True
+        if name == "/add-dir":
+            SessionPanel._add_directory(self, argument)
+            self.prompt.SetValue("")
+            return True
+        if name == "/usage":
+            # /usage reset and Codex's /usage daily are further down _on_send.
+            return False
+        if name in (
+            "/copy",
+            "/diff",
+            "/export",
+            "/fork",
+            "/init",
+            "/plan",
+            "/recap",
+            "/rename",
+        ) or (name == "/permissions" and argument):
             return SessionPanel._codex_command(self, f"{name} {argument}".strip())
         if name == "/effort" and argument:
             known = cached_model_options(self.cwd, PROBE_TTL_SECONDS, backend)
@@ -12391,15 +12489,96 @@ class SessionPanel(wx.Panel):
                 "/mcp": lambda: frame._connected_tools_active(),
                 "/memory": lambda: frame._claude_files_active(),
                 "/permissions": lambda: self.open_chat_permissions(),
-                "/rewind": lambda: frame._put_files_back_active(),
+                "/keymap": lambda: frame._show_keyboard_shortcuts(),
+                "/remote-control": lambda: self.remote_control_menu(),
+                "/rewind": lambda: (
+                    frame._put_files_back_active()
+                    if backend == BACKEND_CLAUDE
+                    else frame._recover_active(True)
+                ),
                 "/settings": lambda: frame._settings_files_active(),
                 "/skills": lambda: frame._claude_files_active(),
+                "/stop": lambda: self._on_stop(),
                 "/tasks": lambda: frame._stop_background_task_active(),
+                "/terminal": lambda: self.open_in_terminal(),
+                "/voice": lambda: voice_assistant.show_settings(frame),
             }[name]
         self.prompt.SetValue("")
         # After this key is done with, so a dialog opens over the window.
         wx.CallAfter(action)
         return True
+
+    def open_in_terminal(self, command: str = "") -> None:
+        """Open this conversation in the agent's own terminal, after asking.
+
+        ``command`` is the one that needs it; the person types it there.
+        """
+        backend = self.selected_backend()
+        agent = backend_label(backend)
+        if backend == BACKEND_HERMES and REMOTE_HERMES.url():
+            self._announce(tr("Error: This Hermes runs on another computer"))
+            return
+        if self._run_in_progress():
+            self._announce(tr("Error: Wait for the running task to finish, then open the terminal"))
+            return
+        why = (
+            tr("{command} works only in {agent}'s own terminal.", command=command, agent=agent)
+            + " "
+            if command
+            else ""
+        )
+        then = (
+            " " + tr("When it is ready, type {command} there.", command=command) if command else ""
+        )
+        asked = tr(
+            "Open this conversation in a terminal window? Background tasks of this tab stop. "
+            "Close {agent} in the terminal before you send from here again.",
+            agent=agent,
+        )
+        answer = wx.MessageBox(
+            why + asked + then,
+            tr("Open in Terminal"),
+            wx.YES_NO | wx.ICON_QUESTION,
+            self,
+        )
+        if answer != wx.YES or self._run_in_progress():
+            self.prompt.SetFocus()
+            return
+        if command:
+            self.prompt.SetValue("")
+        # Two processes must not write one conversation.
+        self._drop_held_backends()
+        session = self._session_id if self._session_backend == backend else None
+        cwd = self.cwd or ""
+
+        def work() -> None:
+            resumed = False
+            try:
+                program = terminal_handoff.agent_program(backend)
+                if not program:
+                    raise OSError(f"{agent} was not found")
+                args, resumed = terminal_handoff.agent_command(backend, program, session)
+                terminal_handoff.open_terminal(args, cwd)
+            except (OSError, ValueError) as exc:
+                _call_after_alive(done, str(exc), False)
+                return
+            _call_after_alive(done, "", resumed)
+
+        def done(error: str, resumed: bool) -> None:
+            if not self:
+                return
+            if error:
+                self._announce(tr("Error: Could not open a terminal: {error}", error=error))
+            elif resumed:
+                self._announce(
+                    tr("{agent} is opening this conversation in a terminal", agent=agent)
+                )
+            else:
+                self._announce(
+                    tr("{agent} is opening in a terminal, in a new conversation", agent=agent)
+                )
+
+        threading.Thread(target=work, name="open-terminal", daemon=True).start()
 
     def _codex_command(self, raw: str) -> bool:
         """Dispatch Codex equivalents without sending terminal commands as prompts.
@@ -13527,7 +13706,15 @@ class SessionPanel(wx.Panel):
             self.prompt.SetValue("")
             wx.CallAfter(self.mention_file)
             return
-        if import_context is None and worker_extra is None and raw.lower() == "/prompts":
+        if (
+            import_context is None
+            and worker_extra is None
+            and raw.lower()
+            in (
+                "/prompts",
+                "/presets",
+            )
+        ):
             self.prompt.SetValue("")
             wx.CallAfter(self._pick_saved_prompt)
             return
@@ -13593,7 +13780,7 @@ class SessionPanel(wx.Panel):
             else:
                 self.open_model_dialog(force_refresh=low == "/models")
             return
-        if low == "/exit":
+        if low in ("/exit", "/quit"):
             self.prompt.SetValue("")
             # The frame owns the session; this panel only knows it has one
             # somewhere above it, which is why the method is looked up rather
@@ -13796,8 +13983,11 @@ class SessionPanel(wx.Panel):
             extra.update(self._museai_worker_extra(outgoing_files))
         elif selected_backend == BACKEND_CLAUDE:
             extra.update(self._claude_worker_extra())
+            extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
             if allow_fable_overage:
                 extra["allow_fable_overage"] = True
+        elif selected_backend in (BACKEND_ANTIGRAVITY, BACKEND_COPILOT, BACKEND_GEMINI):
+            extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
         elif selected_backend == BACKEND_COMMANDCODE:
             extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
             extra["auto_free_fallback"] = self.model == AUTO_MODEL
@@ -18038,30 +18228,7 @@ class SetupWizard(wx.Dialog):
         windows = platform.system() == "Windows"
         command = subprocess.list2cmdline(args) if windows else shlex.join(args)
         try:
-            if windows:
-                # start opens a console window of its own; the empty title
-                # argument is what keeps a quoted path from being read as one.
-                subprocess.Popen(["cmd", "/c", "start", "", *args], close_fds=True)
-            elif platform.system() == "Darwin":
-                quoted = command.replace("\\", "\\\\").replace('"', '\\"')
-                script = f'tell application "Terminal" to do script "{quoted}"'
-                subprocess.Popen(["osascript", "-e", script], close_fds=True)
-            else:
-                # xterm is last: a screen reader cannot read it.
-                for terminal, *how in (
-                    ("x-terminal-emulator", "-e", *args),
-                    ("gnome-terminal", "--", *args),
-                    ("ptyxis", "--", *args),
-                    ("mate-terminal", "-e", command),
-                    ("xfce4-terminal", "-e", command),
-                    ("konsole", "-e", *args),
-                    ("xterm", "-e", *args),
-                ):
-                    if shutil.which(terminal):
-                        subprocess.Popen([terminal, *how], close_fds=True)
-                        break
-                else:
-                    raise OSError("no terminal emulator found")
+            terminal_handoff.open_terminal(args)
         except (OSError, ValueError):
             wx.CallAfter(self._on_login_terminal_opened, command, False)
             return
@@ -21978,6 +22145,12 @@ class MainFrame(wx.Frame):
             "E&xport Conversation…\tCtrl+E",
             "Save this conversation to a Markdown or text file",
             self._export_active,
+        )
+        add(
+            share,
+            "Open in the Agent's &Terminal…",
+            "Open this conversation in the agent's own terminal, for commands that only work there",
+            lambda: self._panel_action("open_in_terminal"),
         )
         self._agent_menu_items.append(
             menu.AppendSubMenu(

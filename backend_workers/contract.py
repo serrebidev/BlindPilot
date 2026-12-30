@@ -65,6 +65,7 @@ class ClaudeOptions:
     api_key: str = ""
     agent: str = ""
     allow_fable_overage: bool = False
+    additional_dirs: tuple[str, ...] = ()
 
 
 _UNSET = object()

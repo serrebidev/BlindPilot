@@ -3,6 +3,9 @@
 - **Shorter slash command list:** Ctrl+/ now opens on the everyday commands, about twenty at most, instead of up to 200 at once. Tab to Show for the rest and for your skills, or to the search box, which looks through all of them. Nothing was removed.
 - **Claude Code's own commands:** the list now includes what your Claude Code offers, such as `/goal`, `/recap` and `/code-review`, plus your skills and your project's commands.
 - **Commands that used to need a terminal:** `/copy`, `/diff`, `/export`, `/rename`, `/fork`, `/permissions`, `/plan`, `/effort`, `/memory`, `/skills`, `/mcp`, `/settings`, `/login` and `/help` now work in Claude Code, Muse Code, opencode, Antigravity, Gemini and Copilot sessions, where the agent has the feature. Claude Code also gets `/rewind` and `/tasks`. `/prompts` opens your saved prompts with every agent.
+- **Every command of Claude Code, Codex and Muse Code is covered:** the ones that only work in the agent's own terminal, such as `/hooks` or `/theme`, are in a group of their own. Send one, and BlindPilot offers to open this conversation in a terminal, where you type it. `/terminal` does the same with every agent, and so does Conversation, Send and Export, Open in the Agent's Terminal.
+- **More folders:** `/add-dir` and a folder lets Claude Code, Antigravity, Gemini and Copilot work in that folder too.
+- **muse.ai:** a schedule's Actions now has Recent runs, and Account has Avatar.
 - **Tidier menus:** in Options, the four settings for what you hear during a run are now under Live Activity. In Model, muse.ai, the windows are grouped into Chats and Messages, Connections, and Account and Voice. In Chat, a message's menu has its compacting choices under Compacting. Shortcuts are unchanged.
 - The new texts are translated into Italian.
 

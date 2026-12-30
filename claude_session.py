@@ -338,6 +338,8 @@ class Wants:
     # for its own. Fixed at start, so a change starts a new process.
     agent: str = ""
     computer: bool = False
+    # Folders besides cwd that Claude may work in (/add-dir). Fixed at start.
+    additional_dirs: tuple[str, ...] = ()
 
 
 ASK_THROUGH_THE_TOOL = ask_through_the_tool("AskUserQuestion")
@@ -526,6 +528,8 @@ def build_command(binary: str, wants: Wants, prompt_tool: str) -> list[str]:
         cmd.extend(["--prompt-suggestions", "true"])
     if wants.agent and is_safe_agent(wants.agent):
         cmd.extend(["--agent", wants.agent])
+    for folder in wants.additional_dirs:
+        cmd.append(f"--add-dir={folder}")
     if wants.fork_source:
         if wants.session_id or not wants.fork_at:
             raise ValueError("A fork needs a source boundary and no destination session yet.")
@@ -980,6 +984,8 @@ class ClaudeSession:
             return False
         if self.wants.api_key != wants.api_key:
             # Kept, it would go on charging the account it was started with.
+            return False
+        if self.wants.additional_dirs != wants.additional_dirs:
             return False
         if (self.wants.cwd, self.wants.effort, self.wants.suggestions, self.wants.agent) != (
             wants.cwd,
