@@ -264,6 +264,9 @@ class ClaudeWorker(threading.Thread):
         allow_fable_overage: bool = False,
         computer: ComputerDrive | None = None,
         additional_dirs: Sequence[str] = (),
+        instructions: str = "",
+        note: str = "",
+        output_style: str = "",
     ):
         super().__init__(daemon=True)
         # {"enabled", "name", "reattach"}: Remote Control as the tab wants it.
@@ -288,6 +291,9 @@ class ClaudeWorker(threading.Thread):
         self._fork_at = fork_at
         self._agent = agent
         self._additional_dirs = tuple(additional_dirs or ())
+        self._instructions, self._output_style = instructions, output_style
+        # A command is run by Claude Code itself, and has no room for a note.
+        self._note = "" if (prompt or "").lstrip().startswith("/") else note
         self._cwd = cwd
         self._permission_mode = permission_mode
         self._model = model
@@ -791,6 +797,8 @@ class ClaudeWorker(threading.Thread):
             suggestions=claude_session.use_suggestions and self._on_suggestion is not None,
             agent=self._agent,
             additional_dirs=getattr(self, "_additional_dirs", ()),
+            instructions=getattr(self, "_instructions", ""),
+            output_style=getattr(self, "_output_style", ""),
             computer=self._computer is not None,
         )
         held = claude_session.held_session(self._held_for) if self._api_key else None
@@ -907,7 +915,9 @@ class ClaudeWorker(threading.Thread):
         if self._cancelled or self._fable_credit_blocked():
             # Stop can land while Remote Control is being asked for.
             return
-        if self._prompt is not None and not session.send_user(self._prompt):
+        if self._prompt is not None and not session.send_user(
+            self._prompt, getattr(self, "_note", "")
+        ):
             self._fail("Could not send the prompt to Claude Code")
             return
         self._accepting_input.set()

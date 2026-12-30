@@ -277,6 +277,9 @@ def _content_text(content: object, kinds: Sequence[str]) -> str:
         if not isinstance(block, dict) or block.get("type") not in kinds:
             continue
         piece = str(block.get("text") or "").strip()
+        if piece.startswith("<system-reminder>") and piece.endswith("</system-reminder>"):
+            # Told to the agent beside the message, by it or by BlindPilot.
+            continue
         if piece:
             parts.append(piece)
     return "\n\n".join(parts)

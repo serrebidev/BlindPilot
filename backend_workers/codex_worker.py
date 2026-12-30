@@ -64,7 +64,15 @@ class CodexWorker(_TurnWorker):
 
     _backend = ab.BACKEND_CODEX
 
-    def __init__(self, *args, additional_dirs: tuple[str, ...] = (), **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        additional_dirs: tuple[str, ...] = (),
+        instructions: str = "",
+        **kwargs,
+    ) -> None:
+        # This tab's own instructions (Model and Effort).
+        self._instructions = instructions
         # Extra writable folders (/add-dir), added to a workspace-write sandbox.
         self._additional_dirs = tuple(additional_dirs or ())
         super().__init__(*args, **kwargs)
@@ -768,6 +776,9 @@ class CodexWorker(_TurnWorker):
                     params["model"] = self._model
                 if self._effort:
                     params["effort"] = self._effort
+                if self._instructions:
+                    entry = {"kind": "application", "value": self._instructions}
+                    params["additionalContext"] = {"blindpilot.instructions": entry}
                 if self._service_tier:
                     params["serviceTier"] = self._service_tier
                 turn_request = self._next_id()

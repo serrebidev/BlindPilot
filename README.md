@@ -139,9 +139,10 @@ Type in the prompt and press Enter to send. Shift+Enter starts a new line. Ctrl+
 Everything is in the menu bar, so if you forget a key, it's there.
 
 - **File:** New Session (Ctrl+T), Recent Conversations (Ctrl+O), Hermes Conversations (Ctrl+G, only when Hermes is the agent), Find in All Conversations (Ctrl+Shift+S), Import, Export and Back Up, Open Sessions, Next and Previous Session, Close Session (Ctrl+W), Quit (Ctrl+Q).
-- **Conversation:** Stop Task (Ctrl+.), Compact Conversation (Ctrl+Shift+K), Start New Conversation (Ctrl+Shift+N), Find in Responses (Ctrl+F), Jump to Latest Response (Ctrl+R), Repeat Last Announcement (Ctrl+Shift+R), and four submenus:
+- **Conversation:** Stop Task (Ctrl+.), Compact Conversation (Ctrl+Shift+K), Start New Conversation (Ctrl+Shift+N), Find in Responses (Ctrl+F), Jump to Latest Response (Ctrl+R), and five submenus:
   - **Prompt:** Attach Files (Ctrl+Shift+A), Slash Command (Ctrl+/), Saved Prompts (Ctrl+Shift+P), Prompt History, Mention a File, Queued Messages.
-  - **Browse:** Code Blocks (Ctrl+Shift+B), Links (Ctrl+Shift+L), Commands (Ctrl+Shift+X), Decisions (Ctrl+Shift+Y), Task List (Ctrl+Shift+J).
+  - **Topics:** New Topic, Reply in This Topic, Go to Topic, Next Topic (F8), Previous Topic (Shift+F8), Rename Topic, Export Topic.
+  - **Browse:** Code Blocks (Ctrl+Shift+B), Links (Ctrl+Shift+L), Commands (Ctrl+Shift+X), Decisions (Ctrl+Shift+Y), Task List (Ctrl+Shift+J), Favorite Messages, Repeat Last Announcement (Ctrl+Shift+R).
   - **Branch and Rewind:** Branch from Here, Retry from Here, Rewind Before Here, Ask Aside, Side Chat in This Folder.
   - **Send and Export:** Send Response to Another Session (Ctrl+Shift+O), Pass On the Waiting Reply, Copy Session Link, Export Conversation (Ctrl+E), Open in the Agent's Terminal.
 - **Projects:** Open Project, New Project, Continue Last Conversation, Changed Files (Ctrl+Shift+D), Show Projects Folder, Set Projects Folder. Agent mode only.
@@ -152,9 +153,41 @@ Everything is in the menu bar, so if you forget a key, it's there.
 - **Model:** Backend, Model and Effort (Ctrl+Shift+E), Permission Mode, Chat Permissions, Session Status, Turn Status (Ctrl+Shift+T), Properties (Alt+Enter), Backend Settings, Manage Backends, Connect a Provider. Agent mode only.
 - **Options:** Live Activity (what is listed and spoken while a run is working), Message times in lists, Answer Detail, Narration, Sounds (with the working sound), System Speech, and Preferences (Ctrl+Comma). Preferences has four tabs: Reading, Agents, Sounds and General. Ctrl+1 to Ctrl+4 go to one. On a Mac, Preferences is in the app menu on Cmd+Comma like every other Mac app.
 - **Chat:** accounts, profiles, models, usage and logs. In Chat mode it takes the place of Model and Projects.
-- **Help:** Keyboard Shortcuts (F1), Check for Updates, Open Log Folder, Report a Bug, About.
+- **Help:** Keyboard Shortcuts (F1), Customize Keyboard Shortcuts, Check for Updates, Open Log Folder, Report a Bug, About.
 
 Report a Bug asks what happened, what you expected, and how to make it happen. It shows you exactly what else goes in the report (versions and settings, never anything from your conversations), then opens GitHub with it filled in or copies it for you.
+
+### Topics
+
+A topic is a separate question in the same tab. Conversation, Topics, New Topic starts one: the earlier messages stay in the list, but the agent is not sent them. F8 and Shift+F8 move between topic titles. Reply in This Topic sends your next message to the topic of the selected message, which carries on where it was. Topics work with every agent except muse.ai.
+
+### Favorite messages
+
+Ctrl+D on a message makes it a favorite, or takes it off. Conversation, Browse, Favorite Messages lists them from every conversation. Enter goes to the message, and opens its conversation if it is closed.
+
+### Queued messages
+
+A message sent while the agent works waits its turn. Conversation, Prompt, Queued Messages lists the waiting ones: Edit puts one back in the prompt, Send Next moves it to the front, and Delete removes it.
+
+### Instructions and output style
+
+In Model and Effort (Ctrl+Shift+E), Instructions and Style gives this tab instructions of its own, such as "Answer in British English". They work with Claude Code and Codex. For Claude Code you can also choose an output style. Both are kept until the tab closes.
+
+### Your own keyboard shortcuts
+
+Help, Customize Keyboard Shortcuts lists every command with its key and its menu. Type in Filter to find one. Enter changes its key: press the keys you want, and you hear which command has them now. Delete takes the key away, and Reset to Default gives it back. The menus show your keys, and F1 lists them first.
+
+### Sounds
+
+Options, Sounds has a switch for each sound. More Sounds adds five: an agent needs your answer (on), and a queued message, a stopped turn, a tool step and a compacted conversation (off until you choose them). Hear and Change Sounds lists every sound: Space plays one, even with sounds off, and Choose File gives it a file of your own.
+
+### Backups by themselves
+
+File, Import, Export and Back Up, Backup Schedule backs up every day or every week while BlindPilot is open. Choose a folder, and how many backups to keep. Each backup is checked before an older one is deleted, and only backups this computer made this way are ever deleted. They are not encrypted.
+
+### What each line says
+
+In Recent Conversations and Express, the menu on a row (Applications key) has What Each Line Says. Space reads a part or leaves it out, and Alt+Up and Alt+Down move it. Put Status first in Express, for example, to hear who needs you before the title.
 
 ### Express
 
@@ -182,7 +215,7 @@ The folder box starts on the folder you opened last, and Up and Down go through 
 
 ### Agent conversations
 
-Ctrl+Shift+O hands the selected answer, or the newest, to another session: a Codex tab can review what Claude Code just wrote, or the other way round. You pick the session and can change the message before it goes; it starts with who wrote it. Tick Keep passing replies between the two tabs to make it an agent conversation: each session's next answer goes to the other by itself, up to the number of hand-offs you choose (6 to start with). Each hand-off is announced. It stops at the limit, when a reply is empty or repeats the last one, when an agent ends its reply with DONE, when a turn fails, or when you press Stop in any of its sessions. Permission prompts and questions still come to you.
+Ctrl+Shift+O hands the selected answer, or the newest, to another session: a Codex tab can review what Claude Code just wrote, or the other way round. You pick the session and can change the message before it goes; it starts with who wrote it. Tick Keep passing replies between the two sessions to make it an agent conversation: each session's next answer goes to the other by itself, up to the number of hand-offs you choose (6 to start with). Each hand-off is announced. It stops at the limit, when a reply is empty or repeats the last one, when an agent ends its reply with DONE, when a turn fails, or when you press Stop in any of its sessions. Permission prompts and questions still come to you.
 
 Tick Ask me before each hand-off to hold every reply instead: when an agent answers, you hear that its reply is waiting, and Pass On the Waiting Reply (Conversation, Send and Export) shows it to you, lets you change it, and sends it on. The hand-off counts only once it goes.
 
@@ -299,7 +332,7 @@ Help, Keyboard Shortcuts (F1) shows all of this inside the app.
 - Ctrl+S: in a muse.ai session, start a new side chat in its own tab.
 - Ctrl+O or Ctrl+Shift+H: reopen an old conversation. Ctrl+G: Hermes conversations, including ones still running.
 - Ctrl+Shift+K: shrink this conversation. Ctrl+Shift+N: start a fresh one.
-- Ctrl+F: search the answers. F3 and Shift+F3: next and previous match. Ctrl+R: jump to the latest answer.
+- Ctrl+F: search the answers. F3 and Shift+F3: next and previous match. Ctrl+R: jump to the latest answer. F8 and Shift+F8: next and previous topic. Ctrl+D: make the selected message a favorite, or take it off.
 - Ctrl+Shift+B: browse all code blocks. Ctrl+Shift+L: browse links. Both work in Agent and Chat mode, under Conversation, Browse. Filter searches full item text; Read Item reads it, and Copy preserves the code or address. Open Link opens a selected web link only when requested. In the Agent answers, the row's actions menu can limit either list to that response.
 - Ctrl+Shift+R: say the last announcement again, if a keypress cut it off.
 - Ctrl+E: save the conversation as Markdown, a web page, or plain text.

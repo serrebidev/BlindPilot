@@ -66,6 +66,12 @@ class ClaudeOptions:
     agent: str = ""
     allow_fable_overage: bool = False
     additional_dirs: tuple[str, ...] = ()
+    # What the conversation starts with. Claude Code keeps these when it is
+    # resumed whatever it is started with then, so a later change is a `note`
+    # beside each message.
+    instructions: str = ""
+    note: str = ""
+    output_style: str = ""
 
 
 _UNSET = object()
@@ -93,6 +99,8 @@ class CodexOptions:
     profile: str = ""
     # Folders Codex may write in beside the conversation's own (/add-dir).
     additional_dirs: tuple[str, ...] = ()
+    # The tab's own instructions, sent with each message.
+    instructions: str = ""
 
 
 @dataclass(frozen=True)

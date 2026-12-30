@@ -7,6 +7,17 @@
 - **More folders:** `/add-dir` and a folder lets Claude Code, Antigravity, Gemini and Copilot work in that folder too.
 - **muse.ai:** a schedule's Actions now has Recent runs, and Account has Avatar.
 - **Tidier menus:** in Options, the four settings for what you hear during a run are now under Live Activity. In Model, muse.ai, the windows are grouped into Chats and Messages, Connections, and Account and Voice. In Chat, a message's menu has its compacting choices under Compacting. Shortcuts are unchanged.
+- **Topics:** ask something separate in the same tab, without sending the agent everything said before. Conversation, Topics, New Topic. F8 and Shift+F8 move between topics. Every agent except muse.ai.
+- **Favorite messages:** Ctrl+D marks a message. Conversation, Browse, Favorite Messages lists them from every conversation.
+- **Your own keyboard shortcuts:** Help, Customize Keyboard Shortcuts gives any command another key, or none.
+- **More sounds:** you now hear a sound when an agent needs your answer. Four more are off until you choose them in Options, Sounds, More Sounds. Hear and Change Sounds plays each one.
+- **Backups by themselves:** every day or every week, while BlindPilot is open. File, Import, Export and Back Up, Backup Schedule. These backups are not encrypted.
+- **Instructions for one tab:** in Model and Effort, for Claude Code and Codex. Claude Code sessions can also have an output style.
+- **Shorter lines:** in Recent Conversations and Express, What Each Line Says chooses what is read and in what order.
+- **Queued messages:** edit one, or send it next.
+- **New sessions:** Preferences, Agents can start them with your last model and effort, and start Codex in Plan mode, which only reads.
+- **Codex:** before a tool's sign-in page opens, you hear its address and can say no. Decisions now also lists what Codex's automatic review decided.
+- **Clearer dialogs:** Escape now answers No to a Yes or No question on Windows. Close, Cancel, titles and Alt letters follow one pattern in every window.
 - The new texts are translated into Italian.
 
 # BlindPilot 0.84.1

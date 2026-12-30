@@ -83,6 +83,7 @@ import favorites
 import terminal_handoff
 import backup_schedule
 import line_parts
+from session_options import WITHDRAWN, SessionOptions, SessionOptionsDialog
 import shortcuts
 import topics
 import yes_no
@@ -5430,8 +5431,12 @@ class ModelDialog(wx.Dialog):
         backend_id: str = "",
         api_credits_on: bool = False,
         on_refresh=None,
+        session_options: Optional[SessionOptions] = None,
+        output_styles: Optional[Sequence[str]] = None,
     ):
-        super().__init__(parent, title=tr("Model"))
+        super().__init__(parent, title=tr("Model and Effort"))
+        self.session_options = session_options
+        self._output_styles = output_styles
         self._options = options
         self._backend_name = backend_name
         self._backend_id = backend_id
@@ -5546,6 +5551,13 @@ class ModelDialog(wx.Dialog):
         about_button = wx.Button(self, label=tr("A&bout models…"))
         about_button.Bind(wx.EVT_BUTTON, lambda _e: self._open_about())
         sizer.Add(about_button, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
+        if session_options is not None:
+            label = (
+                tr("&Instructions…") if output_styles is None else tr("&Instructions and style…")
+            )
+            self.options_button = wx.Button(self, label=label)
+            self.options_button.Bind(wx.EVT_BUTTON, lambda _e: self._open_session_options())
+            sizer.Add(self.options_button, 0, wx.LEFT | wx.RIGHT | wx.TOP, pad)
         if buttons is not None:
             sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, pad)
         self.SetSizerAndFit(sizer)
@@ -5650,6 +5662,15 @@ class ModelDialog(wx.Dialog):
         finally:
             dlg.Destroy()
         self.model_box.SetFocus()
+
+    def _open_session_options(self) -> None:
+        with SessionOptionsDialog(
+            self, self.session_options or SessionOptions(), self._output_styles, announce
+        ) as dialog:
+            if dialog.ShowModal() == wx.ID_OK:
+                self.session_options = dialog.options()
+                announce(tr("OK keeps it for your next message."))
+        self.options_button.SetFocus()
 
     def _use_about_model(self, model: str) -> None:
         shown = next((c for c, m in self._model_by_choice.items() if m == model), "")
@@ -9440,6 +9461,9 @@ class SessionPanel(wx.Panel):
         # Run as agent (Model and Effort): "" is Claude Code's own.
         # ponytail: per tab for this run only; save it with the tab if asked.
         self.claude_agent = ""
+        self.session_options = SessionOptions()
+        # Whether this tab ever had any: taking them back has to be said.
+        self._instructions_changed = False
         # The generation of a wake-up that arrived while the last turn's `done`
         # was still in the mailbox, or None. The late turn starts once it
         # drains, if the conversation it belongs to is still the one here.
@@ -10178,6 +10202,12 @@ class SessionPanel(wx.Panel):
             backend_id=provider,
             api_credits_on=bool(getattr(self, "api_credits", False)),
             on_refresh=self._refresh_models_into,
+            session_options=self.session_options
+            if provider in (BACKEND_CLAUDE, BACKEND_CODEX)
+            else None,
+            output_styles=claude_session.output_styles.get(self.cwd or "", [])
+            if provider == BACKEND_CLAUDE
+            else None,
         )
         try:
             if dlg.ShowModal() != wx.ID_OK:
@@ -10185,6 +10215,10 @@ class SessionPanel(wx.Panel):
                 return
             model, effort = dlg.selection()
             agent = dlg.agent() if provider == BACKEND_CLAUDE else self.claude_agent
+            if dlg.session_options is not None:
+                if dlg.session_options.instructions != self.session_options.instructions:
+                    self._instructions_changed = True
+                self.session_options = dlg.session_options
         finally:
             dlg.Destroy()
         if agent != self.claude_agent:
@@ -10719,6 +10753,7 @@ class SessionPanel(wx.Panel):
     def property_lines(self) -> list[str]:
         """This session as "Property: value" lines (Properties, Alt+Enter)."""
         backend = self._session_backend or self.selected_backend()
+        options = getattr(self, "session_options", SessionOptions())
         rows = self._rows
         sources = [(row.kind, row.source or row.payload) for row in rows if row.kind == "header"]
         lines = [
@@ -10742,6 +10777,14 @@ class SessionPanel(wx.Panel):
             f"Code blocks: {len(collect_items(sources, 'code'))}",
             f"Links: {len(collect_items(sources, 'links'))}",
             f"Decisions: {len(self.decisions)}",
+            *(
+                f"{name}: {value}"
+                for name, value in (
+                    ("Instructions for this tab", options.instructions),
+                    ("Output style", options.output_style),
+                )
+                if value
+            ),
         ]
         progress = self.task_list.progress()
         return lines + ([progress] if progress else [])
@@ -14217,6 +14260,7 @@ class SessionPanel(wx.Panel):
             extra["service_tier"] = getattr(self, "_codex_tier", "")
             extra["skills"] = codex_mentioned_skills(send_text or "", self.cwd)
             extra["profile"] = getattr(self, "_codex_profile", "")
+            extra["instructions"] = SessionPanel._tab_instructions(self)
             extra["additional_dirs"] = getattr(self, "_additional_dirs", ())
             if getattr(self, "api_credits", False):
                 import api_credits
@@ -14298,6 +14342,8 @@ class SessionPanel(wx.Panel):
         return {
             "held_for": self,
             "agent": getattr(self, "claude_agent", ""),
+            **SessionPanel._claude_instructions(self),
+            "output_style": getattr(self, "session_options", SessionOptions()).output_style,
             "computer": getattr(self, "_computer_drive", None),
             "on_unsolicited": wake,
             "on_suggestion": suggest,
@@ -14305,6 +14351,21 @@ class SessionPanel(wx.Panel):
             "remote_control": remote,
             "api_key": charged,
         }
+
+    def _claude_instructions(self) -> dict[str, str]:
+        """The instructions this conversation began with, and any change since."""
+        now = SessionPanel._tab_instructions(self)
+        if not getattr(self, "_session_id", None):
+            self._began_with = now
+            return {"instructions": now}
+        began = getattr(self, "_began_with", "")
+        note = "" if now == began else f"Instructions for this conversation:\n{now}"
+        return {"instructions": began, "note": note}
+
+    def _tab_instructions(self) -> str:
+        """This tab's instructions, or that the ones it had no longer count."""
+        own = getattr(self, "session_options", SessionOptions()).instructions
+        return own or (WITHDRAWN if getattr(self, "_instructions_changed", False) else "")
 
     def _on_suggestion(self, generation: int, text: str) -> None:
         """Put Claude's suggested next message in an empty message box, selected.
@@ -15177,6 +15238,9 @@ class SessionPanel(wx.Panel):
             self._replay_done = True
             return
         if kind == "notice":
+            if "Automatic review " in text[:30]:
+                # Decisions lists what was decided for the person too.
+                self.decisions.append((text.strip(), tr("Decided by Codex's automatic review")))
             if text.strip():
                 self._say(text.strip(), "notice")
             return
@@ -25338,6 +25402,9 @@ Ctrl+Shift+P: saved prompts. In its list, Enter inserts one and Delete removes i
 Ctrl+/: slash commands. It opens on the everyday ones; Tab goes to Show, for the rest and your skills, and to a search through all of them. Ctrl+Shift+A: attach files. Ctrl+V: paste a picture as an attachment.
 Ctrl+Period or Shift+Escape: stop the running task.
 Ctrl+B: ask Claude Code to move waiting commands and agents to the background.
+F8, Shift+F8: next and previous topic.
+Ctrl+D: make the selected message a favorite, or take it off.
+Help, Customize Keyboard Shortcuts: give a command another key.
 Utilities, Background Tasks: read output or stop one task.
 Ctrl+Shift+K: compact the conversation. Ctrl+Shift+N: start a fresh one.
 Ctrl+E: export the conversation.

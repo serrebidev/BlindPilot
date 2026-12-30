@@ -12,6 +12,14 @@ Every command in the "/" lists of Claude Code 2.1.358, Codex 0.180.0 and Muse Co
 
 Menus: Options, Live Activity holds the four live-activity items. Model, muse.ai has submenus for chats, connections and account, down from 19 items to 9. Chat's message menu has Compacting. No command was removed, and no two items in the muse.ai menu or Chat's message menu share an access key.
 
+From a comparison with The Chat Place 0.6.9 and 0.7.0 (`docs/aichat-parity-0.7.0.md`): topics, each a separate agent conversation in one tab; favorite messages; editing and reordering queued messages; the share of tokens read from cache in Session Status; repositories from your organizations in From GitHub; keyboard shortcuts of your own, kept by the command's English name in `shortcuts`; five more sounds and one list to hear and change them all; scheduled backups; the parts and order of list lines; instructions and a Claude output style per tab. Preferences can start sessions with the last model and effort, and Codex sessions in Plan mode.
+
+Claude Code keeps the appended system prompt a conversation began with and ignores a new one on `--resume`. A tab's changed instructions therefore go beside each message, in a `<system-reminder>` block that history leaves out.
+
+A Codex tool's sign-in page is named and confirmed before the browser opens. Automatic review decisions for subagents are said and offered in `/approve`, and Decisions lists every one.
+
+Dialogs: Yes and No questions on Windows can be left with Escape, which means No; Windows' own box ignores Escape there. Close and Cancel are worded one way and have no access key, windows that drop changes say Cancel, titles match their menu items, and controls shown together no longer share an access key.
+
 ## v0.84.1 - 2026-12-30
 
 OpenAI refuses GPT-6.3 Astra to an older Codex with "not supported when using Codex with a ChatGPT account", which reads as a limit of the plan. That failure now names the version of the running app-server and the path it was started from, and points to Model, Manage Backends, Update Codex.

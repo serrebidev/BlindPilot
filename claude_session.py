@@ -11,6 +11,7 @@ panel, which starts a turn to receive it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -152,9 +153,37 @@ def fable_in_plan(binary: str, cwd: Optional[str]) -> bool:
     )
 
 
+# The output styles each folder offered when its agents were last asked for.
+output_styles: dict[str, list[str]] = {}
+
+
 def fetch_agents(binary: str, cwd: Optional[str]) -> Optional[list[Agent]]:
-    """The agents Claude Code offers in `cwd`; see `_ask_initialize`."""
-    return agents_from_init(_ask_initialize(binary, cwd))
+    """The agents Claude Code offers in `cwd`; see `_ask_initialize`.
+
+    The same answer names the output styles, so they are kept from it.
+    """
+    body = _ask_initialize(binary, cwd)
+    styles = body.get("available_output_styles") if isinstance(body, dict) else None
+    if isinstance(styles, list):
+        output_styles[cwd or ""] = [name for name in styles if isinstance(name, str)]
+    return agents_from_init(body)
+
+
+def _start_file(text: str, kind: str) -> str:
+    """A file holding a start option too long or too quoted for a command line.
+
+    npm's `claude.cmd` on Windows cuts a long line and changes quotes. The name
+    comes from the text, so a text used again is one file.
+    """
+    from agent_backends import blindpilot_config_dir
+
+    folder = blindpilot_config_dir() / "claude-start"
+    folder.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+    path = folder / f"{digest}.{kind}"
+    if not path.is_file():
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return str(path)
 
 
 def fetch_commands(cwd: Optional[str]) -> Optional[list[tuple[str, str]]]:
@@ -340,6 +369,9 @@ class Wants:
     computer: bool = False
     # Folders besides cwd that Claude may work in (/add-dir). Fixed at start.
     additional_dirs: tuple[str, ...] = ()
+    # This tab's own instructions and output style. Both fixed at start.
+    instructions: str = ""
+    output_style: str = ""
 
 
 ASK_THROUGH_THE_TOOL = ask_through_the_tool("AskUserQuestion")
@@ -513,8 +545,15 @@ def build_command(binary: str, wants: Wants, prompt_tool: str) -> list[str]:
     if thinking_display:
         cmd.extend(["--thinking-display", "summarized"])
     if prompt_tool:
-        cmd.extend(["--append-system-prompt", ASK_THROUGH_THE_TOOL])
+        if not wants.instructions:
+            cmd.extend(["--append-system-prompt", ASK_THROUGH_THE_TOOL])
         cmd.extend(["--permission-prompt-tool", prompt_tool])
+    if wants.instructions:
+        both = [wants.instructions, *([ASK_THROUGH_THE_TOOL] if prompt_tool else [])]
+        cmd.extend(["--append-system-prompt-file", _start_file("\n\n".join(both), "txt")])
+    if wants.output_style:
+        chosen = json.dumps({"outputStyle": wants.output_style})
+        cmd.extend(["--settings", _start_file(chosen, "json")])
     if wants.permission_mode:
         cmd.extend(["--permission-mode", wants.permission_mode])
     if wants.model:
@@ -892,13 +931,13 @@ class ClaudeSession:
             return False
         return True
 
-    def send_user(self, text: str) -> bool:
-        return self.write_json(
-            {
-                "type": "user",
-                "message": {"role": "user", "content": [{"type": "text", "text": text}]},
-            }
-        )
+    def send_user(self, text: str, note: str = "") -> bool:
+        """Send a message, with an optional note the history does not show."""
+        content = [{"type": "text", "text": text}]
+        if note:
+            reminder = f"<system-reminder>\n{note}\n</system-reminder>"
+            content.append({"type": "text", "text": reminder})
+        return self.write_json({"type": "user", "message": {"role": "user", "content": content}})
 
     def send_control(
         self, subtype: str, timeout: Optional[float] = None, **fields: object
@@ -986,6 +1025,11 @@ class ClaudeSession:
             # Kept, it would go on charging the account it was started with.
             return False
         if self.wants.additional_dirs != wants.additional_dirs:
+            return False
+        if (self.wants.instructions, self.wants.output_style) != (
+            wants.instructions,
+            wants.output_style,
+        ):
             return False
         if (self.wants.cwd, self.wants.effort, self.wants.suggestions, self.wants.agent) != (
             wants.cwd,
