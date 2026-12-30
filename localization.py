@@ -8,6 +8,10 @@ from localization_it import ITALIAN
 DEFAULT_LANGUAGE: Final = "en"
 CATALOGS: dict[str, Mapping[str, str]] = {"it": ITALIAN}
 _catalog: Mapping[str, str] = {}
+# Keys the person chose, by command name; `shortcuts` fills this in.
+chosen_keys: Mapping[str, str] = {}
+# Shown menu text to the English label it came from, with its own key.
+menu_sources: dict[str, str] = {}
 
 
 def configure_language(system_language: str, override: str = "") -> str:
@@ -26,7 +30,15 @@ def tr(message: str, /, **fields: object) -> str:
     return translated.format(**fields) if fields else translated
 
 
+def command_name(message: str) -> str:
+    """The English menu text a command is known by: no access key."""
+    return message.replace("&", "")
+
+
 def menu_label(label: str) -> str:
-    """Translate a menu label while keeping its explicit shortcut."""
-    message, separator, shortcut = label.partition("\t")
-    return tr(message) + separator + shortcut
+    """Translate a menu label, with the command's own key or the chosen one."""
+    message, _separator, shortcut = label.partition("\t")
+    shown = tr(message)
+    menu_sources[shown] = label
+    shortcut = chosen_keys.get(command_name(message), shortcut)
+    return f"{shown}\t{shortcut}" if shortcut else shown

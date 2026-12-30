@@ -46,6 +46,12 @@ CUE_SECONDS_DEFAULT = 10
 CUE_SECONDS_MIN = 2
 CUE_SECONDS_MAX = 120
 
+# One-shots beside the first four: the key the settings, a sound pack and a
+# file of the person's own all use.
+MORE_CUES = ("needs_you", "queued", "stopped", "tool", "compacted")
+# Tool steps come in bursts. A tick this soon after any sound is left out.
+TOOL_GAP_SECONDS = 0.4
+
 
 def cue_suffixes() -> tuple[str, ...]:
     """The sound files this platform's own player can play, best first.
@@ -130,6 +136,7 @@ class Earcons:
         # sound this process started, which would also cut a one-shot that had
         # just begun. So the purge only runs while there is a cue to stop.
         self._cue_sounding = False
+        self._last_played = 0.0
         # One-shot players still running. They stay referenced until reaped so
         # the garbage collector never runs `Popen.__del__` on a live process -
         # that raises an unraisable exception, which CI's `-W error` turns
@@ -141,6 +148,7 @@ class Earcons:
         self.received = self._resolve("received", "Recieved")
         self.in_progress = self._resolve("in-progress", "in_progress")
         self.error = self._resolve("error")
+        self.more = {cue: self._resolve(cue, cue.replace("_", "-")) for cue in MORE_CUES}
         # Made from the send cue, so they go with the one they were made from.
         self._send_variants: dict[str, Optional[str]] = {}
 
@@ -181,8 +189,11 @@ class Earcons:
         return None
 
     def _play_once(self, path: Optional[str]) -> None:
-        if not self.enabled or not path:
-            return
+        if self.enabled and path:
+            self._start(path)
+
+    def _start(self, path: str) -> None:
+        self._last_played = time.monotonic()
         try:
             if self._system == "Windows":
                 import winsound
@@ -226,6 +237,38 @@ class Earcons:
                     pass
 
         threading.Thread(target=_reap, daemon=True).start()
+
+    def play(self, cue: str) -> bool:
+        """Play one of MORE_CUES. False when it is off or has no sound."""
+        path = self.more.get(cue) if self._wanted(cue) else None
+        if not path:
+            return False
+        if cue == "tool":
+            looping = getattr(self._settings, "progress_cue", CUE_PERIODIC) == CUE_LOOP
+            if time.monotonic() - self._last_played < TOOL_GAP_SECONDS or (
+                # Windows plays one sound at a time: a tick would end the loop.
+                self._system == "Windows" and self._cue_sounding and looping
+            ):
+                return False
+        self._play_once(path)
+        return True
+
+    def preview(self, cue: str, path: str = "") -> bool:
+        """Play a cue on request, muted or not; `path` instead of the one in use."""
+        built_in = {"send": self.send, "received": self.received, "in_progress": self.in_progress}
+        found = path or built_in.get(cue) or self.more.get(cue)
+        if cue == "error" and not path:
+            found = self.error
+            if not found:
+                try:
+                    self._play_system_error()
+                except Exception:
+                    return False
+                return self._system in ("Windows", "Darwin")
+        if not found or not os.path.isfile(found):
+            return False
+        self._start(found)
+        return True
 
     def play_send(self, backend: str = "") -> None:
         """The send cue, pitched per backend while tabs use more than one.

@@ -81,6 +81,9 @@ import claude_mcp
 import claude_session
 import favorites
 import terminal_handoff
+import backup_schedule
+import line_parts
+import shortcuts
 import topics
 import yes_no
 import project_launcher
@@ -3317,14 +3320,23 @@ NARRATION_MODES = (
 # is not tool narration and must not be muted along with it.
 _ALWAYS_SPOKEN = ("assistant", "notice")
 
-# The four cues, in the order the menu offers them. The key is what the
+# The cues, in the order the menu offers them. The key is what the
 # configuration stores, so it must not change; the rest is only wording.
 SOUND_CUES: tuple[tuple[str, str, str], ...] = (
     ("send", "Message &sent", "Play a sound when a message is sent"),
     ("working", "&Working", "Play a sound for as long as a turn is running"),
     ("received", "&Answer received", "Play a sound when the answer arrives"),
     ("error", "So&mething went wrong", "Play a sound when a turn fails"),
+    ("needs_you", "&Needs your answer", "Play a sound when an agent waits for your answer"),
+    ("queued", "Message &queued", "Play a sound when a message waits for the turn to end"),
+    ("stopped", "You &stopped a turn", "Play a sound when the turn you stopped has ended"),
+    ("tool", "Agent used a &tool", "Play a soft tick for each tool the agent uses"),
+    ("compacted", "Conversation &compacted", "Play a sound when a conversation is compacted"),
 )
+# How many of them the Sounds menu itself shows; the rest are in More Sounds.
+FIRST_CUES = 4
+# Off until chosen: these add to what is already heard on every turn.
+_CUES_OFF_AT_FIRST = ("queued", "stopped", "tool", "compacted")
 
 
 # How the cue settings are read, and the cue behaviour itself, live in
@@ -3443,7 +3455,10 @@ class _Settings:
         # written by a newer version cannot mute or break this one.
         stored = cfg.get("sound_cues")
         stored = stored if isinstance(stored, dict) else {}
-        self.sound_cues = {cue: bool(stored.get(cue, True)) for cue, _label, _help in SOUND_CUES}
+        self.sound_cues = {
+            cue: bool(stored.get(cue, cue not in _CUES_OFF_AT_FIRST))
+            for cue, _label, _help in SOUND_CUES
+        }
         self.text_view = bool(cfg.get("text_view", False))
         self.show_thinking = bool(cfg.get("show_thinking", False))
         # Whether a question a turn only wrote into its answer opens the same
@@ -3461,6 +3476,7 @@ class _Settings:
         # sent: dictation and paste put text in the prompt nobody heard.
         self.read_back_sent = bool(cfg.get("read_back_sent", True))
         self.remember_model = bool(cfg.get("remember_model", False))
+        self.line_parts = cfg.get(line_parts.CONFIG_KEY)
         self.codex_read_only = bool(cfg.get("codex_read_only", False))
         # Send only with Ctrl+Enter: plain Enter inserts a new line instead
         # of sending, so a stray Enter cannot send an unfinished message.
@@ -3528,6 +3544,8 @@ class _Settings:
         cfg["notify_in_background"] = self.notify_in_background
         cfg["read_back_sent"] = self.read_back_sent
         cfg["remember_model"] = self.remember_model
+        if self.line_parts is not None:
+            cfg[line_parts.CONFIG_KEY] = self.line_parts
         cfg["codex_read_only"] = self.codex_read_only
         cfg["send_with_ctrl_enter"] = self.send_with_ctrl_enter
         cfg["claude_chrome"] = self.claude_chrome
@@ -6358,6 +6376,17 @@ class SessionFilterDialog(wx.Dialog):
         announce(self.count.GetValue())
 
 
+def _choose_line_parts(parent: wx.Window, which: str) -> bool:
+    """Ask what the lines of one list say, and keep it. True when it changed."""
+    chosen = line_parts.ask(parent, SETTINGS.line_parts, which, announce)
+    if chosen is None:
+        return False
+    SETTINGS.line_parts = chosen
+    if not SETTINGS.save():
+        announce(_SAVE_FAILED)
+    return True
+
+
 @dataclass
 class ExpressRow:
     """One tab as Express shows it: name, backend, state and newest line."""
@@ -6370,11 +6399,15 @@ class ExpressRow:
 
     @property
     def label(self) -> str:
-        extra = ", new reply" if getattr(self.panel, "_new_reply", False) else ""
-        status = claude_session.waiting_status(self.panel)
-        if status:
-            extra += ", " + status.rstrip(".")
-        return f"{self.title}, {self.backend}, {self.state}{extra}: {self.newest}"
+        values = {
+            "title": self.title,
+            "agent": self.backend,
+            "state": self.state,
+            "new": "new reply" if getattr(self.panel, "_new_reply", False) else "",
+            "waiting": (claude_session.waiting_status(self.panel) or "").rstrip("."),
+            "reply": self.newest,
+        }
+        return line_parts.line(SETTINGS.line_parts, line_parts.EXPRESS, values)
 
     def categories(self):
         return {
@@ -6696,6 +6729,10 @@ class ExpressDialog(wx.Dialog):
         self.list.SetFocus()
         announce(tr("Closed {title}.{kept}", title=row.title, kept=kept))
 
+    def _choose_line(self) -> None:
+        if _choose_line_parts(self, line_parts.EXPRESS):
+            self._refresh()
+
     def _show_menu(self) -> None:
         if self._selected_row() is None:
             return
@@ -6709,6 +6746,7 @@ class ExpressDialog(wx.Dialog):
             ("Code &Blocks…\tCtrl+Shift+B", lambda: self._items("code")),
             ("&Properties\tAlt+Enter", self._properties),
             ("Close Sessi&on\tDelete", self._close_tab),
+            (tr("&What Each Line Says…"), self._choose_line),
         )
         by_id = {menu.Append(wx.ID_ANY, label).GetId(): action for label, action in actions}
         # After the menu has gone, so a dialog opens over the list.
@@ -8030,6 +8068,10 @@ class HistoryDialog(wx.Dialog):
         self.CentreOnParent()
 
     # ----- Actions -----
+    def _choose_line(self) -> None:
+        if _choose_line_parts(self, line_parts.HISTORY):
+            self._refresh()
+
     def _build_actions_menu(self) -> wx.Menu:
         """Everything done to the selected conversation, or to the list."""
         menu = wx.Menu()
@@ -8059,6 +8101,7 @@ class HistoryDialog(wx.Dialog):
         add("&Bring Back\tDelete" if hidden else "Hi&de\tDelete", self._toggle_hidden, chosen)
         menu.AppendSeparator()
         add("E&xport Shown…", self._export_shown, bool(self._shown))
+        add(tr("&What Each Line Says…"), self._choose_line)
         show = menu.AppendCheckItem(wx.ID_ANY, menu_label("&Show Hidden Conversations"))
         show.Check(self._show_hidden)
         menu.Bind(
@@ -8158,21 +8201,21 @@ class HistoryDialog(wx.Dialog):
         return self._hidden_keys
 
     def _label_for(self, entry: HistoryEntry) -> str:
-        parts = [self._title(entry) or "(untitled)", describe_age(entry.modified)]
-        if not entry.resumable:
-            parts.append("FreeBuff Desktop, read only")
-        if _history_key(entry) in getattr(self, "_pinned", ()):
-            parts.append(tr("pinned"))
-        if _history_key(entry) in self._hidden():
-            parts.append("hidden")
-        groups = getattr(self, "_groups", {}).get(_history_key(entry))
-        if groups:
-            parts.append(("group " if len(groups) == 1 else "groups ") + ", ".join(groups))
-        if self._selected_cwd() is None and entry.folder:
-            parts.append(entry.folder)
-        if self._selected_backend() is None:
-            parts.append(backend_label(entry.backend))
-        return " — ".join(parts)
+        key = _history_key(entry)
+        groups = getattr(self, "_groups", {}).get(key) or []
+        values = {
+            "title": self._title(entry) or "(untitled)",
+            "age": describe_age(entry.modified),
+            "read_only": "" if entry.resumable else "FreeBuff Desktop, read only",
+            "pinned": tr("pinned") if key in getattr(self, "_pinned", ()) else "",
+            "hidden": "hidden" if key in self._hidden() else "",
+            "groups": ("group " if len(groups) == 1 else "groups ") + ", ".join(groups)
+            if groups
+            else "",
+            "folder": entry.folder if self._selected_cwd() is None else "",
+            "agent": backend_label(entry.backend) if self._selected_backend() is None else "",
+        }
+        return line_parts.line(SETTINGS.line_parts, line_parts.HISTORY, values)
 
     def _categories(self, entry):
         key = _history_key(entry)
@@ -11878,6 +11921,7 @@ class SessionPanel(wx.Panel):
         # The turn waits on this, so someone in another window needs to know.
         _notify_if_away(self, asking)
         self._earcons.stop_progress()
+        self._earcons.play("needs_you")
         self._hide_working()
         always = next(
             (
@@ -11986,6 +12030,7 @@ class SessionPanel(wx.Panel):
         # The progress loop means "still working", and it is not: the run is
         # waiting on this dialog, and a loop under a question is only noise.
         self._earcons.stop_progress()
+        self._earcons.play("needs_you")
         self._hide_working()
         dlg = QuestionDialog(
             self, backend_label(backend), questions, announce=announce, ended_turn=ended_turn
@@ -12395,7 +12440,8 @@ class SessionPanel(wx.Panel):
         self._pending_messages = pending
         self.prompt.SetValue("")
         self._attachments = []
-        self._earcons.play_send(self._session_backend)
+        if steering or not self._earcons.play("queued"):
+            self._earcons.play_send(self._session_backend)
         if steering:
             stopped = self._worker is not None and self._worker.is_alive() and not self._stopping
             if stopped:
@@ -14447,6 +14493,7 @@ class SessionPanel(wx.Panel):
         """Close out a turn the user stopped, without reporting it as failed."""
         self._flush_live_answer()
         self._earcons.stop_progress()
+        self._earcons.play("stopped")
         self._hide_working()
         partial = self._streamed_assistant.strip()
         if self._turns and not self._turns[-1].response:
@@ -15122,6 +15169,8 @@ class SessionPanel(wx.Panel):
             if text.strip() and (not notices or notices[-1] != text.strip()):
                 notices.append(text.strip())
                 del notices[:-50]
+        if text.startswith(("Conversation compacted", "Compacting the conversation")):
+            self._earcons.play("compacted")
         if kind == "replay_end":
             # The transcript a reopened Hermes conversation replays is over;
             # whatever follows is the attached turn itself.
@@ -15151,6 +15200,7 @@ class SessionPanel(wx.Panel):
             if not getattr(self, "_replaying", False) or getattr(self, "_replay_done", False):
                 # A replayed history row is an old step, not what this turn did.
                 self._last_step = text.strip()
+                self._earcons.play("tool")
         on_call = getattr(self, "_museai_on_call", False)
         if not SETTINGS.live_rows and not self._replaying and not on_call:
             return
@@ -19492,6 +19542,8 @@ def _readable_status_bar(bar: wx.StatusBar) -> wx.StaticText:
 class MainFrame(wx.Frame):
     def __init__(self, initial_cwd: str):
         super().__init__(None, title=APP_NAME)
+        # Before any menu is built: the labels carry the keys.
+        shortcuts.set_chosen(shortcuts.valid(_load_config().get(shortcuts.CONFIG_KEY)))
         self.SetSize(self.FromDIP(wx.Size(900, 760)))
         # Below this the tab strip, prompt and button row start to overlap.
         self.SetMinSize(self.FromDIP(wx.Size(640, 480)))
@@ -19573,6 +19625,8 @@ class MainFrame(wx.Frame):
         # upstream drops out of the picker on a window left open. Watched only
         # once the window is shown, like the links timer above.
         self._model_timer: Optional[wx.Timer] = None
+        self._backup_timer: Optional[wx.Timer] = None
+        self._backup_runner: Optional[backup_schedule.Runner] = None
         self._desktop_shortcut_serial = 0
         self._desktop_shortcut_running = False
         menubar = wx.MenuBar()
@@ -19705,7 +19759,7 @@ class MainFrame(wx.Frame):
             tr("How many seconds between working sounds in the every-few-seconds mode"),
         )
         sounds_menu.Insert(
-            1 + len(SOUND_CUES),
+            1 + FIRST_CUES,
             wx.ID_ANY,
             menu_label("Wor&king Sound"),
             working_menu,
@@ -19837,6 +19891,12 @@ class MainFrame(wx.Frame):
             "&Keyboard Shortcuts\tF1",
             "List every keyboard shortcut, grouped by where it works",
             self._show_keyboard_shortcuts,
+        )
+        self._menu_item(
+            help_menu,
+            "&Customize Keyboard Shortcuts…",
+            "Give a command another key, or none",
+            self._customize_shortcuts,
         )
         help_menu.AppendSeparator()
         logs_item = help_menu.Append(
@@ -20121,26 +20181,30 @@ class MainFrame(wx.Frame):
             lambda: self._recent_conversations_active(),
         )
 
+        # The keys nobody can change, then the ones Customize Keyboard
+        # Shortcuts can, by the name of their command.
         accel_entries = [
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("L"), id_focus_prompt),
             wx.AcceleratorEntry(wx.ACCEL_CTRL, wx.WXK_TAB, id_next_tab),
             wx.AcceleratorEntry(wx.ACCEL_CTRL | wx.ACCEL_SHIFT, wx.WXK_TAB, id_prev_tab),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("]"), id_next_tab),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("["), id_prev_tab),
-            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("M"), id_cycle_mode),
-            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("A"), id_attach),
-            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("F"), id_attach),
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("0"), id_express),
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("B"), id_background),
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("D"), id_favorite),
-            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("S"), id_muse_side),
-            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("H"), id_recent),
-            wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("U"), id_machines),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_ESCAPE, id_stop),
             wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_F6, id_next_pane),
             wx.AcceleratorEntry(wx.ACCEL_SHIFT, wx.WXK_F6, id_prev_pane),
         ]
+        self._keyed_commands: tuple[tuple[str, str, int], ...] = (
+            ("Focus the Prompt", "Ctrl+L", id_focus_prompt),
+            ("Next Permission Mode", "Ctrl+Shift+M", id_cycle_mode),
+            ("Attach Files…", "Ctrl+Shift+A", id_attach),
+            ("Attach Files…", "Ctrl+Shift+F", id_attach),
+            ("Jump to Latest Response", "Ctrl+R", id_jump_response),
+            ("Express", "Ctrl+0", id_express),
+            ("Send to Background", "Ctrl+B", id_background),
+            ("Favorite", "Ctrl+D", id_favorite),
+            ("New Side Chat", "Ctrl+S", id_muse_side),
+            ("Recent Conversations…", "Ctrl+Shift+H", id_recent),
+            ("Other Machines…", "Ctrl+Shift+U", id_machines),
+        )
         self._tab_jump_ids: list[wx.WindowIDRef] = []
         for n in range(1, 10):
             tid = wx.NewIdRef()
@@ -20150,7 +20214,8 @@ class MainFrame(wx.Frame):
             )
             accel_entries.append(wx.AcceleratorEntry(wx.ACCEL_CMD, ord(str(n)), tid))
 
-        self.SetAcceleratorTable(wx.AcceleratorTable(accel_entries))
+        self._fixed_accelerators = accel_entries
+        self._bind_keys()
         # EVT_KEY_DOWN is too late for Tab on native Windows Choice controls:
         # wxWidgets has already performed dialog navigation. A frame-level
         # character hook sees it first and routes only the page boundaries.
@@ -21076,8 +21141,40 @@ class MainFrame(wx.Frame):
         with BugReportDialog(self, bug_report_facts(backend, self._app_mode)) as dlg:
             dlg.ShowModal()
 
+    def _bind_keys(self) -> None:
+        """Set the frame's keys, with any the person chose in place of the usual."""
+        entries = list(self._fixed_accelerators)
+        seen: set[tuple[str, str]] = set()
+        for name, usual, bind_id in self._keyed_commands:
+            key = shortcuts.key_of(name, usual)
+            chord = shortcuts.parse(key)
+            if chord and (name, key) not in seen:
+                seen.add((name, key))
+                entries.append(wx.AcceleratorEntry(chord[0], chord[1], bind_id))
+        self.SetAcceleratorTable(wx.AcceleratorTable(entries))
+
+    def _shortcut_commands(self) -> list[shortcuts.Command]:
+        others = [(name, usual) for name, usual, _id in self._keyed_commands]
+        return shortcuts.commands(self.GetMenuBar(), others)
+
+    def _customize_shortcuts(self) -> None:
+        def apply(chosen: dict[str, str]) -> bool:
+            shortcuts.set_chosen(chosen)
+            shortcuts.relabel(self.GetMenuBar())
+            self._bind_keys()
+            return _save_config({**_load_config(), shortcuts.CONFIG_KEY: chosen})
+
+        chosen = shortcuts.valid(_load_config().get(shortcuts.CONFIG_KEY))
+        with shortcuts.ShortcutsDialog(
+            self, self._shortcut_commands(), chosen, apply, announce
+        ) as dialog:
+            dialog.ShowModal()
+
     def _show_keyboard_shortcuts(self) -> None:
-        dlg = ReadView(self, KEYBOARD_SHORTCUTS, "Keyboard Shortcuts")
+        chosen = shortcuts.valid(_load_config().get(shortcuts.CONFIG_KEY))
+        changed = shortcuts.changed_lines(self._shortcut_commands(), chosen)
+        text = f"{changed}\n\n{KEYBOARD_SHORTCUTS}" if changed else KEYBOARD_SHORTCUTS
+        dlg = ReadView(self, text, "Keyboard Shortcuts")
         try:
             dlg.ShowModal()
         finally:
@@ -22175,6 +22272,12 @@ class MainFrame(wx.Frame):
             "&Back Up BlindPilot…",
             "Save the Chat database and settings to one archive file",
             lambda: self._backup_history_active(),
+        )
+        self._menu_item(
+            archive,
+            "Backup Sc&hedule…",
+            "Back up every day or every week by itself",
+            lambda: self._backup_schedule_active(),
         )
         self._menu_item(
             archive,
@@ -23574,8 +23677,11 @@ class MainFrame(wx.Frame):
         """
         menu = wx.Menu()
         self._sound_cue_items: dict[str, wx.MenuItem] = {}
-        for cue, label, help_text in SOUND_CUES:
-            item = menu.AppendCheckItem(wx.ID_ANY, menu_label(label), tr(help_text))
+        more = wx.Menu()
+        for index, (cue, label, help_text) in enumerate(SOUND_CUES):
+            item = (menu if index < FIRST_CUES else more).AppendCheckItem(
+                wx.ID_ANY, menu_label(label), tr(help_text)
+            )
             item.Check(SETTINGS.sound_cues.get(cue, True))
             item.Enable(SETTINGS.sounds_enabled)
             self._sound_cue_items[cue] = item
@@ -23584,6 +23690,7 @@ class MainFrame(wx.Frame):
                 self._toggle_sound_cue(key)
 
             self.Bind(wx.EVT_MENU, _gui_work(f"Sound cue: {label}", toggle_cue), item)
+        menu.AppendSubMenu(more, menu_label("Mo&re Sounds"), tr("Sounds for other moments"))
         menu.AppendSeparator()
         self._menu_item(
             menu,
@@ -23593,8 +23700,8 @@ class MainFrame(wx.Frame):
         )
         self._menu_item(
             menu,
-            "&Custom Cue Sounds…",
-            "Give each cue its own sound file",
+            "&Hear and Change Sounds…",
+            "Listen to every sound, and give any of them a file of your own",
             lambda: self._custom_cues_active(),
         )
         return menu
@@ -24975,6 +25082,34 @@ class MainFrame(wx.Frame):
         """
         self._sync_model_timer()
 
+    def watch_backups(self) -> None:
+        """Look for a due backup soon after the start, then every hour."""
+
+        def report(text: str) -> None:
+            wx.CallAfter(lambda: announce(text) if self else None)
+
+        runner = backup_schedule.Runner(_load_config, _save_config, report)
+        timer = wx.Timer(self)
+
+        def look(_event: wx.TimerEvent) -> None:
+            runner.check()
+            timer.Start(backup_schedule.CHECK_MS)
+
+        self._backup_runner, self._backup_timer = runner, timer
+        self.Bind(wx.EVT_TIMER, _gui_work("Timer: scheduled backup", look), timer)
+        timer.StartOnce(backup_schedule.FIRST_CHECK_MS)
+
+    def _backup_schedule_active(self) -> None:
+        from accessible_ai.storage.paths import app_data_dir
+
+        if (
+            backup_schedule.show_schedule_dialog(
+                self, _load_config(), _save_config, announce, app_data_dir()
+            )
+            and self._backup_runner is not None
+        ):
+            self._backup_runner.check()
+
     def _sync_model_timer(self) -> None:
         """Arm, re-arm or disarm the catalog timer to match the setting.
 
@@ -25027,6 +25162,10 @@ class MainFrame(wx.Frame):
         if timer is not None:
             timer.Stop()
             self._model_timer = None
+        timer = getattr(self, "_backup_timer", None)
+        if timer is not None:
+            timer.Stop()
+            self._backup_timer = None
         chat_book = getattr(self, "chat_book", None)
         if chat_book is not None:
             for index in range(chat_book.GetPageCount()):
@@ -25422,6 +25561,7 @@ def main() -> int:
         voice_assistant.startup(frame)
         frame.watch_for_links()
         frame.watch_model_catalogs()
+        frame.watch_backups()
         if link:
             wx.CallAfter(frame.open_session_link, link)
         frame.Raise()

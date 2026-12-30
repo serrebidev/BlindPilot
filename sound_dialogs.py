@@ -23,6 +23,11 @@ CUE_LABELS = (
     ("received", "Response received"),
     ("in_progress", "Working (progress)"),
     ("error", "Error"),
+    ("needs_you", "Needs your answer"),
+    ("queued", "Message queued"),
+    ("stopped", "You stopped a turn"),
+    ("tool", "Agent used a tool"),
+    ("compacted", "Conversation compacted"),
 )
 
 
@@ -149,86 +154,108 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
     import wx
 
     class CuesDialog(wx.Dialog):
+        """Every sound by name: hear it, or give it a file of your own."""
+
         def __init__(self):
             super().__init__(
                 parent,
-                title=tr("Custom Cue Sounds"),
+                title=tr("Hear and Change Sounds"),
                 style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
             )
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
-            self._rows = []
-            overrides = _config().get("sound_overrides") or {}
+            saved = _config().get("sound_overrides") or {}
+            self.files = {cue: str(saved.get(cue) or "") for cue, _label in CUE_LABELS}
             outer.Add(
-                wx.StaticText(self, label=tr("Each cue can use its own file instead of the pack.")),
+                wx.StaticText(
+                    self, label=tr("&Sounds. Space plays one, even when sounds are off:")
+                ),
                 0,
                 wx.ALL,
                 pad,
             )
-            for cue, label in CUE_LABELS:
-                row = wx.BoxSizer(wx.HORIZONTAL)
-                row.Add(wx.StaticText(self, label=f"{label}:"), 0, wx.RIGHT, pad)
-                field = wx.TextCtrl(self)
-                field.SetName(tr("{label} sound file", label=label))
-                field.SetValue(str(overrides.get(cue) or ""))
-                row.Add(field, 1, wx.RIGHT, pad)
-                # No Alt letters: every cue row has the same two buttons.
-                choose = wx.Button(self, label=tr("Choose…"))
-                choose.Bind(wx.EVT_BUTTON, lambda _e, f=field: self._choose(f))
-                row.Add(choose, 0, wx.RIGHT, pad)
-                clear = wx.Button(self, label=tr("Clear"))
-                clear.Bind(wx.EVT_BUTTON, lambda _e, f=field: f.SetValue(""))
-                row.Add(clear, 0, 0, 0)
-                self._rows.append((cue, field))
-                outer.Add(row, 0, wx.EXPAND | wx.ALL, pad)
+            self.list = wx.ListBox(self, name=tr("Sounds"), size=self.FromDIP(wx.Size(480, 200)))
+            outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.save = wx.Button(self, label=tr("&Save"))
+            self.play = wx.Button(self, label=tr("&Play"))
+            self.choose = wx.Button(self, label=tr("Choose &File…"))
+            self.clear = wx.Button(self, label=tr("&Remove File"))
+            self.save = wx.Button(self, label=tr("Sa&ve"))
             close = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
-            row.Add(self.save, 0, wx.RIGHT, pad)
-            row.Add(close, 0, wx.RIGHT, pad)
+            for button in (self.play, self.choose, self.clear, self.save, close):
+                row.Add(button, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
             self.SetSizer(outer)
+            self.list.Set([self._line(cue, label) for cue, label in CUE_LABELS])
+            self.list.SetSelection(0)
+            self.list.Bind(wx.EVT_LISTBOX, lambda _e: self._sync())
+            self.list.Bind(wx.EVT_KEY_DOWN, self._on_key)
+            self.play.Bind(wx.EVT_BUTTON, lambda _e: self._play())
+            self.choose.Bind(wx.EVT_BUTTON, lambda _e: self._choose())
+            self.clear.Bind(wx.EVT_BUTTON, lambda _e: self._set_file(""))
             self.save.Bind(wx.EVT_BUTTON, self._save)
             self.save.SetDefault()
-            close.Bind(wx.EVT_BUTTON, self._close)
-            self.Bind(wx.EVT_CLOSE, self._close)
-            self._rows[0][1].SetFocus()
+            self._sync()
+            self.list.SetFocus()
             self.CentreOnParent()
 
-        def _choose(self, field) -> None:
+        def _line(self, cue: str, label: str) -> str:
+            path = self.files[cue]
+            return f"{tr(label)}: {Path(path).name}" if path else tr(label)
+
+        def _sync(self) -> None:
+            self.clear.Enable(bool(self.files[self._cue()]))
+
+        def _cue(self) -> str:
+            return CUE_LABELS[max(0, self.list.GetSelection())][0]
+
+        def _on_key(self, event) -> None:
+            if event.GetKeyCode() == wx.WXK_SPACE and not event.HasAnyModifiers():
+                self._play()
+            else:
+                event.Skip()
+
+        def _play(self) -> None:
+            path = self.files[self._cue()]
+            if path and not Path(path).is_file():
+                speak(tr("That sound file is missing."))
+            elif not earcons.preview(self._cue(), path):
+                speak(tr("No sound"))
+
+        def _set_file(self, path: str) -> None:
+            index = max(0, self.list.GetSelection())
+            cue, label = CUE_LABELS[index]
+            self.files[cue] = path
+            self.list.SetString(index, self._line(cue, label))
+            self.list.SetSelection(index)
+            # Off the button first: disabling the focused one loses the focus.
+            self.list.SetFocus()
+            self._sync()
+
+        def _choose(self) -> None:
             wanted = ";".join(f"*{suffix}" for suffix in cue_suffixes())
-            dialog = wx.FileDialog(
+            with wx.FileDialog(
                 self,
                 tr("Choose a sound file"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
                 wildcard=f"Audio files ({wanted})|{wanted}",
-            )
-            try:
-                if dialog.ShowModal() == wx.ID_OK and dialog.GetPath():
-                    field.SetValue(dialog.GetPath())
-            finally:
-                dialog.Destroy()
+            ) as dialog:
+                if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
+                    return
+                path = dialog.GetPath()
+            if not path.lower().endswith(cue_suffixes()):
+                kinds = ", ".join(suffix[1:].upper() for suffix in cue_suffixes())
+                speak(tr("Not used. The file must be one of these kinds: {kinds}.", kinds=kinds))
+                return
+            self._set_file(path)
+            self._play()
 
         def _save(self, _event) -> None:
-            saved = {}
-            for _cue, field in self._rows:
-                value = str(field.GetValue()).strip()
-                if value and not value.lower().endswith(cue_suffixes()):
-                    kinds = ", ".join(suffix[1:].upper() for suffix in cue_suffixes())
-                    speak(f"Not saved. {field.GetName()} must be one of these kinds: {kinds}.")
-                    field.SetFocus()
-                    return
-            for cue, field in self._rows:
-                value = str(field.GetValue()).strip()
-                if value:
-                    saved[cue] = value
-                earcons.set_override(cue, value or None)
-            ok = _save({"sound_overrides": saved})
-            speak(tr("Custom cue sounds saved.") if ok else tr("Custom cue sounds (not saved)."))
-            self.EndModal(wx.ID_CLOSE)
-
-        def _close(self, _event) -> None:
+            for cue, path in self.files.items():
+                earcons.set_override(cue, path or None)
+            ok = _save({"sound_overrides": {cue: path for cue, path in self.files.items() if path}})
+            speak(tr("Sounds saved.") if ok else tr("Sounds changed, but not saved."))
             self.EndModal(wx.ID_CLOSE)
 
     with CuesDialog() as dialog:

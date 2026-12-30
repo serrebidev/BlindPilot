@@ -17,6 +17,9 @@ class Earcons:
     itself something tests assert on, and a count is `calls.count(...)` away.
     """
 
+    def play(self, _cue):
+        return False
+
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.enabled = True

@@ -34,7 +34,9 @@ def _answer(monkeypatch: pytest.MonkeyPatch, choice: int, note: str = "") -> tup
     modes: list[str] = []
     tab = SimpleNamespace(
         _announce=lambda text, **_kw: said.append(text),
-        _earcons=SimpleNamespace(stop_progress=lambda: None, start_progress=lambda: None),
+        _earcons=SimpleNamespace(
+            play=lambda _cue: False, stop_progress=lambda: None, start_progress=lambda: None
+        ),
         _hide_working=lambda: None,
         _show_working=lambda: None,
         _worker=None,

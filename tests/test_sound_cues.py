@@ -18,7 +18,8 @@ from earcons import Earcons
 
 # "error" joined these when failure got a cue of its own; it is the one
 # without a shipped audio file, using the platform's own error sound.
-CUES = ["send", "working", "received", "error"]
+CUES = [cue for cue, _label, _help in app.SOUND_CUES]
+AT_FIRST = {cue: cue not in app._CUES_OFF_AT_FIRST for cue in CUES}
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def test_every_cue_is_on_for_a_fresh_configuration(monkeypatch):
     settings = app._Settings()
 
     assert settings.sounds_enabled is True
-    assert settings.sound_cues == dict.fromkeys(CUES, True)
+    assert settings.sound_cues == AT_FIRST
 
 
 def test_a_configuration_written_before_this_existed_still_reads(monkeypatch):
@@ -59,7 +60,7 @@ def test_a_configuration_written_before_this_existed_still_reads(monkeypatch):
     settings = app._Settings()
 
     assert settings.sounds_enabled is False
-    assert settings.sound_cues == dict.fromkeys(CUES, True)
+    assert settings.sound_cues == AT_FIRST
 
 
 def test_a_cue_this_version_does_not_know_is_dropped(monkeypatch):
@@ -68,7 +69,7 @@ def test_a_cue_this_version_does_not_know_is_dropped(monkeypatch):
 
     settings = app._Settings()
 
-    expected = dict.fromkeys(CUES, True)
+    expected = dict(AT_FIRST)
     expected["send"] = False
     assert settings.sound_cues == expected
 
@@ -82,7 +83,7 @@ def test_the_choice_is_saved_alongside_the_master_switch(monkeypatch):
 
     settings.save()
 
-    expected = dict.fromkeys(CUES, True)
+    expected = dict(AT_FIRST)
     expected["working"] = False
     assert written[-1]["sound_cues"] == expected
     assert written[-1]["sounds_enabled"] is True
@@ -201,7 +202,8 @@ def test_the_submenu_offers_one_switch_per_cue(frame):
     menu = app.MainFrame._build_sound_cue_menu(frame)
     try:
         items = [item for item in menu.GetMenuItems() if item.GetKind() == wx.ITEM_CHECK]
-        assert len(items) == len(CUES)
+        more = next(item.GetSubMenu() for item in menu.GetMenuItems() if item.IsSubMenu())
+        assert len(items) + len(list(more.GetMenuItems())) == len(CUES)
         labels = " ".join(item.GetItemLabelText().lower() for item in items)
         for word in ("sent", "working", "received", "wrong"):
             assert word in labels
@@ -219,3 +221,26 @@ def test_the_submenu_is_greyed_out_while_the_master_switch_is_off(frame, monkeyp
         assert not any(item.IsEnabled() for item in checks)
     finally:
         menu.Destroy()
+
+
+def test_the_newer_cues_have_files_and_follow_their_switches(monkeypatch):
+    folder = app.Path(app.__file__).parent / "EarCons"
+    box = Earcons(str(folder))
+    started: list[str] = []
+    monkeypatch.setattr(box, "_start", lambda path: started.append(app.Path(path).stem))
+    for cue in ("needs_you", "queued", "stopped", "tool", "compacted"):
+        assert box.play(cue)
+    assert started == ["needs-you", "queued", "stopped", "tool", "compacted"]
+    box.cues = {"queued": False}
+    assert not box.play("queued")
+    box.enabled = False
+    assert not box.play("stopped")
+    # Asked for in Hear and Change Sounds, a sound plays all the same.
+    assert box.preview("stopped") and started[-1] == "stopped"
+
+
+def test_a_burst_of_tools_is_one_tick(monkeypatch):
+    box = Earcons(str(app.Path(app.__file__).parent / "EarCons"))
+    monkeypatch.setattr(box, "_system", "Nowhere")
+    monkeypatch.setattr(box, "_unix_player", lambda: None)
+    assert [box.play("tool") for _ in range(3)] == [True, False, False]

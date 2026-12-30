@@ -1,7 +1,8 @@
 """Import sound packs: folders of files named after cue sounds.
 
-A pack is a zip holding files named after the four cues (``send``,
-``received``, ``in_progress``, ``error``; any supported audio extension),
+A pack is a zip holding files named after the cues (``send``,
+``received``, ``in_progress``, ``error`` and `earcons.MORE_CUES`; any
+supported audio extension),
 optionally inside one folder. Importing extracts to ``<packs_dir>/<name>/``
 atomically and reports cue names it does not know instead of installing
 them. Traversal, links and oversize entries are rejected.
@@ -16,9 +17,9 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from earcons import cue_suffixes
+from earcons import MORE_CUES, cue_suffixes
 
-CUE_NAMES = ("send", "received", "in_progress", "error")
+CUE_NAMES = ("send", "received", "in_progress", "error", *MORE_CUES)
 _MAX_PACK_BYTES = 64 * 1024 * 1024
 
 
