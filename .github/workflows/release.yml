@@ -26,7 +26,7 @@ jobs:
             asset: BlindPilot-Windows-x64.zip
             kind: windows
           - label: macOS Apple Silicon
-            runner: xcode-27
+            runner: macos-26
             asset: BlindPilot-macOS-arm64.zip
             kind: macos
           - label: Linux x64
