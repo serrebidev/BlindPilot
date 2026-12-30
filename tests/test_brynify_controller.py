@@ -145,3 +145,43 @@ def test_long_reasoning_still_fits_the_servers_limit():
     reply = build_watch_reply(view, WatchFrom(messages=1))
     assert len(json.dumps(reply)) < 64 * 1024
     assert reply["text"] == "answer"
+
+
+def test_an_answer_regenerated_in_place_replaces_the_old_one():
+    # The count stays the same, so only the content says it changed.
+    remote = RemoteConversation("c1")
+    old = [_msg(1, "user", "question"), _msg(2, content="old answer")]
+    remote.apply_watch(build_watch_reply(_view(old), WatchFrom()))
+    streaming = _view(old, text="new answer", running=True)
+    remote.apply_watch(build_watch_reply(streaming, remote.next_from()))
+    assert remote.stream_text == "new answer"
+
+    new = [_msg(1, "user", "question"), _msg(2, content="new answer")]
+    remote.apply_watch(build_watch_reply(_view(new), remote.next_from()))
+    assert [m["content"] for m in remote.messages] == ["question", "new answer"]
+    assert remote.stream_text == ""
+
+
+def test_an_edit_early_in_a_long_conversation_arrives_in_pages():
+    remote = RemoteConversation("c1")
+    messages = [_msg(i, content=f"{i} " + "x" * 9000) for i in range(1, 13)]
+
+    def catch_up(view):
+        for _ in range(10):
+            reply = build_watch_reply(view, WatchFrom.from_json(remote.next_from().to_json()))
+            remote.apply_watch(reply)
+            if not reply["hasMore"]:
+                return
+        raise AssertionError("never caught up")
+
+    catch_up(_view(messages))
+    messages[0] = _msg(1, content="edited")
+    catch_up(_view(messages))
+    assert [m["content"] for m in remote.messages] == [m["content"] for m in messages]
+    quiet = build_watch_reply(_view(messages), remote.next_from())
+    assert "messages" not in quiet
+
+
+def test_an_older_controller_is_not_sent_everything_again():
+    view = _view([_msg(1), _msg(2)])
+    assert "messages" not in build_watch_reply(view, WatchFrom(messages=2))

@@ -36,6 +36,7 @@ ITALIAN = {
     "Only text can be queued while a response is running.": "Durante una risposta puoi mettere in coda solo testo.",
     "Queued messages: {count}. Ctrl+Shift+Backspace takes the last one back.": "Messaggi in coda: {count}. Ctrl+Maiusc+Backspace recupera l’ultimo.",
     "Queued text returned to the message box.": "Testo in coda riportato nella casella del messaggio.",
+    "This chat changed while you were deciding. Nothing was deleted.": "La chat è cambiata mentre decidevi. Non è stato eliminato nulla.",
     "Wait for the history update to finish.": "Attendi il completamento dell’aggiornamento della cronologia.",
     "pinned": "in evidenza",
     "Pinned.": "Fissata.",

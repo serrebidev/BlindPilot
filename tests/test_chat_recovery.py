@@ -186,3 +186,40 @@ def test_recovery_completion_after_shutdown_cannot_touch_ui(panel, source):
     result.shutdown()
     jobs.pop()()
     assert result.current_conversation_id == source_id
+
+
+def test_deleting_stops_when_a_remote_reply_started_during_the_question(panel, source, monkeypatch):
+    import wx
+
+    result, jobs, spoken = panel
+    db, source_id, _, _ = source
+
+    def answer(*_args):
+        result.generating = True  # What a message from another computer does.
+        return wx.YES
+
+    monkeypatch.setattr(wx, "MessageBox", answer)
+    result.history_list.SetSelection(1)
+    result._delete_selected(False)
+    assert not jobs and not result._recovery_busy
+    assert len(db.list_messages(source_id)) == 2
+    assert "Nothing was deleted" in spoken[-1]
+
+
+def test_an_edit_is_kept_when_a_remote_reply_started_during_it(panel, source, monkeypatch):
+    from accessible_ai.models import Message
+
+    result, _, _ = panel
+    db, source_id, _, _ = source
+
+    def edit(_entry):
+        result.generating = True
+        result.history_entries.append(Message(role="assistant", content=""))
+        return "edited question"
+
+    monkeypatch.setattr(result, "_prompt_for_history_edit", edit)
+    result.history_list.SetSelection(0)
+    result.on_edit_history_item(None)
+    assert db.list_messages(source_id)[0].content == "edited question"
+    assert result.history_entries[0].content == "edited question"
+    assert len(result.history_entries) == 3  # The row the reply streams into is still there.

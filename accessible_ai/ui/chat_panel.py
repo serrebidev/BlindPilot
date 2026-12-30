@@ -926,6 +926,10 @@ class ChatPanel(wx.Panel):
             != wx.YES
         ):
             return
+        if self.generating or self.current_conversation_id != conversation:
+            # A remote message can start a reply here while the question is open.
+            self._speak(tr("This chat changed while you were deciding. Nothing was deleted."))
+            return
         self._recovery_busy = True
         self.send_button.Disable()
 
@@ -1033,6 +1037,9 @@ class ChatPanel(wx.Panel):
         if self.generating:
             self.SetStatusText(tr("Stop generation before editing history."))
             return
+        if self._recovery_busy:
+            self._speak(tr("Wait for the history update to finish."))
+            return
         replacement = self._prompt_for_history_edit(entry)
         if replacement is None:
             self._keep_history_selection_on_focus = True
@@ -1040,7 +1047,13 @@ class ChatPanel(wx.Panel):
             return
         message_id = int(entry.id)
         self.db.update_message_content(message_id, replacement)
-        self._render_conversation()
+        if self.generating:
+            # A remote message started a reply while the dialog was open, and
+            # rebuilding the list now would drop the row it streams into.
+            entry.content = replacement
+            self._refresh_history_entry(entry)
+        else:
+            self._render_conversation()
         for new_index, candidate in enumerate(self.history_entries):
             if candidate.id == message_id:
                 self.history_list.SetSelection(new_index)

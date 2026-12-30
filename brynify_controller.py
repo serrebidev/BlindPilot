@@ -5,7 +5,8 @@ into a local model a window (or the Android app, which mirrors this logic)
 can show. The merge rules are the protocol's contract:
 
 * ``messages`` in a reply are the next slice after what the host was told
-  the controller has, or all of them again when the conversation shrank;
+  the controller has, or all of them again when the conversation shrank or
+  an earlier message changed; ``messagesFrom`` is where the slice starts;
   ``messageCount`` is the host's total, so the two stitch without gaps.
 * A streaming response arrives either whole (``text`` replaces the local
   stream) or as a byte-counted tail (``stream`` offset: keep the local
@@ -69,6 +70,7 @@ class RemoteConversation:
             messages=len(self.messages),
             stream=self._watch.stream,
             prompt_round=self._watch.prompt_round,
+            history=self._watch.history,
         )
 
     def apply_watch(self, reply: Any) -> None:
@@ -96,6 +98,7 @@ class RemoteConversation:
             if "details" not in reply:
                 self.details = None
         self._apply_messages(reply)
+        self._watch.history = str(reply.get("history") or "")
         self._apply_stream(reply)
         if "running" in reply:
             self.running = bool(reply["running"])
@@ -119,7 +122,10 @@ class RemoteConversation:
         fresh = [rp.message_from_json(entry) for entry in incoming]
         count = reply.get("messageCount")
         count = count if isinstance(count, int) else len(self.messages) + len(fresh)
-        if count < len(self.messages) or count <= len(fresh):
+        start = reply.get("messagesFrom")
+        if isinstance(start, int) and start >= 0:
+            self.messages = self.messages[:start] + fresh
+        elif count < len(self.messages) or count <= len(fresh):
             self.messages = fresh
         else:
             keep = count - len(fresh)

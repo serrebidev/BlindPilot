@@ -325,6 +325,17 @@ def view_rev(view: HostView) -> str:
     return digest.hexdigest()[:16]
 
 
+def history_mark(messages: list[dict]) -> str:
+    """A hash of whole messages, so one edited or regenerated in place is
+    noticed even though the count is the same."""
+    digest = hashlib.sha256()
+    for message in messages:
+        for key in ("role", "content"):
+            digest.update(str(message.get(key) or "").encode("utf-8", "replace"))
+            digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
 @dataclass
 class WatchFrom:
     """What a controller already has: the previous reply's state."""
@@ -333,6 +344,7 @@ class WatchFrom:
     messages: int = 0  # how many messages it has
     stream: int = 0  # bytes of the streaming text it has (UTF-8)
     prompt_round: int = 0
+    history: str = ""  # the reply's ``history``; "" from an older controller
 
     def to_json(self) -> dict:
         return {
@@ -340,6 +352,7 @@ class WatchFrom:
             "messages": self.messages,
             "stream": self.stream,
             "promptRound": self.prompt_round,
+            "history": self.history,
         }
 
     @staticmethod
@@ -349,6 +362,7 @@ class WatchFrom:
             messages=max(0, _json_int(payload, "messages")),
             stream=max(0, _json_int(payload, "stream")),
             prompt_round=max(0, _json_int(payload, "promptRound")),
+            history=_json_str(payload, "history"),
         )
 
 
@@ -410,7 +424,9 @@ def build_watch_reply(
     messages: list[dict] = []
     has_more = False
     sent = frm.messages
-    if sent > len(view.messages):
+    if sent > len(view.messages) or (
+        frm.history and frm.history != history_mark(view.messages[:sent])
+    ):
         sent = 0
     index = sent
     while index < len(view.messages):
@@ -427,6 +443,8 @@ def build_watch_reply(
     if messages or len(view.messages) < frm.messages:
         reply["messages"] = messages
         reply["messageCount"] = len(view.messages)
+        reply["messagesFrom"] = sent
+    reply["history"] = history_mark(view.messages[:index])
 
     text = view.text
     reasoning = view.reasoning

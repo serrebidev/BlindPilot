@@ -4179,6 +4179,8 @@ class MuseAiDialog(wx.Dialog):
             self.status.SetLabel(message)
             announce(message)
             return
+        # Finished: a step that only opens a window has nothing else to say here.
+        self.status.SetLabel("")
         try:
             done(result)
         except ValueError as exc:
