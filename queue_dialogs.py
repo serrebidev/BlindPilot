@@ -34,14 +34,19 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             outer.Add(self.status, 0, wx.ALL, pad)
             row = wx.BoxSizer(wx.HORIZONTAL)
             self.remove = wx.Button(self, label=tr("&Remove selected"))
-            self.clear = wx.Button(self, label=tr("&Clear all"))
+            self.edit = wx.Button(self, label=tr("&Edit"))
+            self.now = wx.Button(self, label=tr("Send &Next"))
+            self.clear = wx.Button(self, label=tr("C&lear all"))
             self.pause = wx.Button(self, label=tr("&Pause queue"))
             close = wx.Button(self, wx.ID_CANCEL, tr("&Close"))
-            for button in (self.remove, self.clear, self.pause):
+            for button in (self.edit, self.now, self.remove, self.clear, self.pause):
                 row.Add(button, 0, wx.RIGHT, pad)
             row.Add(close, 0, wx.RIGHT, pad)
             outer.Add(row, 0, wx.ALL, pad)
             self.SetSizer(outer)
+            self.edit.Bind(wx.EVT_BUTTON, self._edit)
+            self.now.Bind(wx.EVT_BUTTON, self._send_next)
+            self.list.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
             self.remove.Bind(wx.EVT_BUTTON, self._remove)
             self.clear.Bind(wx.EVT_BUTTON, self._clear)
             self.pause.Bind(wx.EVT_BUTTON, self._pause)
@@ -61,11 +66,58 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
                 self.list.Append(text if text and text.strip() else "Attached files")
             paused = bool(getattr(self._panel, "_queue_paused", False))
             self.pause.SetLabel(tr("&Resume queue") if paused else tr("&Pause queue"))
-            self.remove.Enable(bool(pending))
+            for button in (self.edit, self.now, self.remove):
+                button.Enable(bool(pending))
             self.clear.Enable(bool(pending))
             self.status.SetLabel(
                 f"{len(pending)} waiting." + (" The queue is paused." if paused else "")
             )
+
+        def _one(self):
+            """The one queued message chosen, if it has not been sent meanwhile."""
+            selections = self.list.GetSelections()
+            if len(selections) != 1:
+                speak(tr("Select one queued message."))
+                return None
+            item = self._shown[selections[0]]
+            if any(one is item for one in self._pending()):
+                return item
+            speak(tr("That message has already been sent."))
+            self._refresh()
+            return None
+
+        def _edit(self, _event) -> None:
+            """Take a message back into the prompt, with its files."""
+            item = self._one()
+            if item is None:
+                return
+            if self._panel.prompt.GetValue().strip() or self._panel._attachments:
+                speak(tr("Send or clear what is in the prompt first."))
+                return
+            self._panel._pending_messages = [one for one in self._pending() if one is not item]
+            text, files, _backend = item
+            self._panel._attachments = list(files)
+            self._panel.prompt.SetValue(text)
+            self._panel.prompt.SetInsertionPointEnd()
+            speak(tr("Queued message is back in the prompt."))
+            self.EndModal(wx.ID_OK)
+
+        def _send_next(self, _event) -> None:
+            """Put a message first, so it goes when the running turn ends."""
+            item = self._one()
+            if item is None:
+                return
+            rest = [one for one in self._pending() if one is not item]
+            self._panel._pending_messages = [item, *rest]
+            self._refresh()
+            self.list.SetSelection(0)
+            speak(tr("This message is sent next."))
+
+        def _on_list_key(self, event) -> None:
+            if event.GetKeyCode() == wx.WXK_DELETE:
+                self._remove(event)
+            else:
+                event.Skip()
 
         def _remove(self, _event) -> None:
             selections = self.list.GetSelections()
@@ -104,4 +156,6 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             self.EndModal(wx.ID_CLOSE)
 
     with QueueDialog() as dialog:
-        dialog.ShowModal()
+        edited = dialog.ShowModal() == wx.ID_OK
+    if edited:
+        panel.prompt.SetFocus()

@@ -118,7 +118,7 @@ CONVERSATION_ITEMS = [
     "Prompt",
     "Find in Responses",
     "Jump to Latest Response",
-    "Repeat Last Announcement",
+    "Topics",
     "Browse",
     "Branch and Rewind",
     "Send and Export",

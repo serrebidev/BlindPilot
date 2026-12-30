@@ -1117,6 +1117,10 @@ class ClaudeWorker(threading.Thread):
                         if used:
                             window = getattr(self, "context_tokens", (0, 0))[1]
                             self.context_tokens = (used, window)
+                            read = int(usage.get("cache_read_input_tokens") or 0)
+                            wrote = int(usage.get("cache_creation_input_tokens") or 0)
+                            fresh = int(usage.get("input_tokens") or 0)
+                            self.cache_tokens = (read, wrote, read + wrote + fresh)
                             # The window is this model's, not a subagent's.
                             self._context_model = str(message.get("model") or "")
                 for block in message.get("content") or []:

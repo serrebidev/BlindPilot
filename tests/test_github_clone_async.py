@@ -65,14 +65,14 @@ def test_list_and_clone_start_after_the_button_callback(frame, tmp_path, monkeyp
 
     def run(_self, command, _timeout, _cancelled):
         commands.append(command)
-        output = "owner/repo\n" if command[2] == "list" else ""
+        output = "Organization big/one\nUser owner/repo\n" if command[1] == "api" else ""
         if command[2] == "clone":
             os.mkdir(command[-1])
         return subprocess.CompletedProcess(command, 0, output, ""), ""
 
     class Choice:
         def __init__(self, _parent, _message, _title, choices):
-            assert choices == ["Type a repository name (owner/name)\u2026", "owner/repo"]
+            assert choices == ["Type a repository name (owner/name)\u2026", "owner/repo", "big/one"]
 
         def __enter__(self):
             return self
@@ -97,7 +97,9 @@ def test_list_and_clone_start_after_the_button_callback(frame, tmp_path, monkeyp
 
         workers.pop(0)()
         _deliver(callbacks)
-        assert len(workers) == 1 and commands[0][:3] == ["gh", "repo", "list"]
+        assert len(workers) == 1 and commands[0][:2] == ["gh", "api"]
+        # Your own, your organizations' and those you were invited to.
+        assert "affiliation=owner,collaborator,organization_member" in commands[0][3]
         assert dialog.github_cancel.IsShown()
 
         workers.pop(0)()
@@ -120,7 +122,7 @@ def test_cancel_discards_late_listing(frame, tmp_path, monkeypatch, queued):
         app.NewSessionDialog,
         "_run_github",
         lambda _self, command, *_args: (
-            subprocess.CompletedProcess(command, 0, "owner/repo", ""),
+            subprocess.CompletedProcess(command, 0, "User owner/repo", ""),
             "",
         ),
     )
@@ -147,7 +149,7 @@ def test_destroyed_dialog_discards_a_late_result(frame, tmp_path, monkeypatch, q
         app.NewSessionDialog,
         "_run_github",
         lambda _self, command, *_args: (
-            subprocess.CompletedProcess(command, 0, "owner/repo", ""),
+            subprocess.CompletedProcess(command, 0, "User owner/repo", ""),
             "",
         ),
     )
@@ -166,7 +168,7 @@ def test_cancelled_clone_does_not_fill_the_folder(frame, tmp_path, monkeypatch, 
         "_run_github",
         lambda _self, command, *_args: (
             subprocess.CompletedProcess(
-                command, 0, "owner/repo" if command[2] == "list" else "", ""
+                command, 0, "User owner/repo" if command[1] == "api" else "", ""
             ),
             "",
         ),

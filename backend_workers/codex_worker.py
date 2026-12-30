@@ -933,6 +933,9 @@ class CodexWorker(_TurnWorker):
                 if used:
                     window = ab._as_number(usage.get("modelContextWindow")) or 0
                     self.context_tokens = (int(used), int(window))
+                    total = int(ab._as_number(last.get("inputTokens")) or 0)
+                    read = int(ab._as_number(last.get("cachedInputTokens")) or 0)
+                    self.cache_tokens = (min(read, total), 0, total)
             elif method == "item/commandExecution/outputDelta":
                 item_id = str(params.get("itemId") or "")
                 delta = str(params.get("delta") or "")

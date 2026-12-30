@@ -36,6 +36,9 @@ class _PanelStub:
     def _action_copy_response(self, row: Row) -> None:
         self.calls.append("copy_response")
 
+    def _favorite_item(self, row: Row) -> None:
+        return None
+
     def _action_copy_conversation(self) -> None:
         self.calls.append("copy_conversation")
 

@@ -46,4 +46,4 @@ def test_with_nothing_said_yet_it_says_so(speaker, monkeypatch):
     monkeypatch.setattr(app, "_enqueue_windows_announcement", app._speak_windows_announcement)
     app.repeat_last_announcement()
 
-    assert speaker.said == ["Nothing has been announced yet"]
+    assert speaker.said == ["No announcement to repeat yet."]

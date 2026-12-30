@@ -79,7 +79,9 @@ from backend_updates import BackendUpdateResult, BackendUpdateService, BackendUp
 import claude_fable
 import claude_mcp
 import claude_session
+import favorites
 import terminal_handoff
+import topics
 import project_launcher
 import museai_call
 
@@ -330,7 +332,7 @@ def _linux_announce(text: str) -> bool:
 def repeat_last_announcement() -> None:
     """Say the last announcement again (Conversation menu, Ctrl+Shift+R)."""
     with _ANNOUNCEMENT_LOCK:
-        text = _last_announcement or "Nothing has been announced yet"
+        text = _last_announcement or tr("No announcement to repeat yet.")
     announce(text)
 
 
@@ -7308,8 +7310,9 @@ class NewSessionDialog(wx.Dialog):
 
         def work() -> None:
             listed, error = self._run_github(
-                ["gh", "repo", "list", "--limit", "300", "--json", "nameWithOwner",
-                 "--jq", ".[].nameWithOwner"], 60, cancelled,
+                ["gh", "api", "--paginate", "user/repos?per_page=100&sort=pushed"
+                 "&affiliation=owner,collaborator,organization_member",
+                 "--jq", '.[] | .owner.type + " " + .full_name'], 60, cancelled,
             )  # fmt: skip
             _call_after_alive(self._github_listed, serial, listed, error)
 
@@ -7418,10 +7421,13 @@ class NewSessionDialog(wx.Dialog):
         if listed is None:
             return
         if listed.returncode:
-            detail = (listed.stderr or "").strip() or "gh repo list failed."
+            detail = (listed.stderr or "").strip() or "gh could not list repositories."
             self._reject(f"The GitHub CLI could not list your repositories:\n{detail}")
             return
-        repos = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+        # People's repositories first: one organization can hold a thousand.
+        found = [line.split(maxsplit=1) for line in listed.stdout.splitlines()]
+        found = [pair for pair in found if len(pair) == 2]
+        repos = [name.strip() for _owner, name in sorted(found, key=lambda pair: pair[0] != "User")]
         typed_choice = "Type a repository name (owner/name)\u2026"
         self.github_btn.SetFocus()
         with wx.SingleChoiceDialog(
@@ -10500,7 +10506,22 @@ class SessionPanel(wx.Panel):
                 else []
             ),
             _context_line(*SessionPanel._known_context(self)),
+            *SessionPanel._cache_lines(self),
         ]
+
+    def _cache_lines(self) -> list[str]:
+        """How much of the last request came from the cache, which costs less."""
+        owner, seen = getattr(self, "_cache_seen", (None, None))
+        if not seen or not seen[2] or owner != SessionPanel._context_owner(self):
+            return []
+        read, written, total = seen
+        said = tr(
+            "Cache: {percent}% of the last request was read from the cache",
+            percent=round(100 * read / total),
+        )
+        if written:
+            said += tr(", {percent}% written to it", percent=round(100 * written / total))
+        return [said]
 
     def turn_status(self) -> None:
         """How long this turn has run and what it did last (Ctrl+Shift+T).
@@ -13937,7 +13958,12 @@ class SessionPanel(wx.Panel):
                 sent_prompt=send_text,
             )
         )
-        if len(self._turns) == 1 and not str(getattr(self, "_session_title", "") or "").strip():
+        if (
+            len(self._turns) == 1
+            and not str(getattr(self, "_session_title", "") or "").strip()
+            # A later topic does not rename the tab that holds them all.
+            and not topics.topics(self)
+        ):
             # A conversation with no name of its own is named by its first
             # message, the title Recent Conversations lists it under. A name
             # typed in the New Session dialog is never replaced: it is the one
@@ -15727,6 +15753,9 @@ class SessionPanel(wx.Panel):
             self._set_auto_route(f"Switched to {fallback_model} after a Command Code stop.")
         self._replay_done = False
         SessionPanel._note_context(self, getattr(self._worker, "context_tokens", None))
+        cache = getattr(self._worker, "cache_tokens", None)
+        if cache:
+            self._cache_seen = (SessionPanel._context_owner(self), cache)
         SessionPanel._drop_step_rows(self)
         SessionPanel._move_newest_decision_to_bottom(self)
         if getattr(self, "_session_backend", "") == BACKEND_MUSEAI:
@@ -15891,6 +15920,9 @@ class SessionPanel(wx.Panel):
         visible = []
         hidden = TOOL_DETAIL[SETTINGS.tool_detail][1]
         for row in candidates:
+            if row.kind == topics.KIND and not term:
+                visible.append(row)
+                continue
             if kinds is not None and row.kind not in kinds:
                 continue
             if name == "Commands" and not row.label.lower().startswith(
@@ -16272,6 +16304,174 @@ class SessionPanel(wx.Panel):
             messages.append((row.label, source))
         _show_conversation_items(self, messages, kind, getattr(self, "cwd", ""))
 
+    # ----- Favorite messages -----
+    def _favorite_item(self, row: Row) -> Optional[dict]:
+        """The whole message a row belongs to, as a favorite, or None."""
+        topic = topics.at_row(self, row)
+        session = topic.session_id if topic and topic is not topics.current(self) else None
+        session = session or self._session_id
+        if row.kind == "you":
+            who, text = "You", row.payload
+        elif row.response_number > 0:
+            who = backend_label(self._session_backend)
+            header = next(
+                (
+                    one
+                    for one in self._rows
+                    if one.kind == "header" and one.response_number == row.response_number
+                ),
+                None,
+            )
+            text = (header.source or header.payload) if header is not None else ""
+        else:
+            return None
+        if not session or not text.strip():
+            return None
+        return {
+            "backend": self._session_backend,
+            "session": session,
+            "title": topic.title if topic else self.tab_title,
+            "who": who,
+            "text": text,
+        }
+
+    def toggle_favorite(self, row: Optional[Row] = None) -> None:
+        """Mark the selected message to come back to, or take that back (Ctrl+D)."""
+        if row is None:
+            index = self._selected_row()
+            row = self._displayed[index] if 0 <= index < len(self._displayed) else None
+        item = self._favorite_item(row) if row is not None else None
+        if item is None:
+            self._announce(tr("Select a finished message to make it a favorite."))
+            return
+        kept, added = favorites.toggled(favorites.read(_load_config()), item)
+        if _save_or_announce({favorites.CONFIG_KEY: kept}):
+            self._announce(
+                tr("Message added to favorites") if added else tr("Message removed from favorites")
+            )
+
+    def focus_message(self, item: dict) -> None:
+        """Go to a favorite in this conversation, clearing a search that hides it."""
+        if getattr(self, "_row_view", 0) != 0 or self._search_term:
+            self._search_term = ""
+            self._row_view = 0
+            self._refresh_list()
+        yours = item.get("who") == "You"
+        for position, row in enumerate(self._displayed):
+            if (yours and row.kind == "you" and row.payload == item["text"]) or (
+                not yours and row.kind == "header" and item["text"] in (row.source, row.payload)
+            ):
+                self._focus_row(position)
+                return
+        self._announce(tr("That message is no longer in this conversation."))
+
+    # ----- Topics -----
+    def _can_change_topic(self) -> bool:
+        if self._session_backend == BACKEND_MUSEAI:
+            why = tr("Error: muse.ai keeps its own chats. Use Side Chat for a separate question.")
+        elif self.selected_backend() != self._session_backend:
+            why = tr("Error: Switch back to this conversation's backend first")
+        else:
+            why = topics.why_not(self)
+        if why:
+            self._announce(why)
+        return not why
+
+    def new_topic(self) -> None:
+        if not self._turns:
+            self._announce(tr("Error: Send a message before starting another topic"))
+            return
+        if not self._can_change_topic():
+            return
+        number = 1 + max((t.number for t in topics.topics(self)), default=1)
+        with wx.TextEntryDialog(
+            self,
+            tr(
+                "Name for the new topic. Earlier messages stay in the list but are not sent "
+                "with your next one."
+            ),
+            tr("New Topic"),
+            tr("Topic {number}", number=number),
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            name = " ".join(dialog.GetValue().split()) or tr("Topic {number}", number=number)
+        if not self._can_change_topic():
+            return  # A reply can have begun while the name was typed.
+        topic = topics.start(self, name)
+        self.prompt.SetFocus()
+        self._announce(tr("Your next message starts {topic}", topic=topic.title))
+
+    def _topic_here(self) -> Optional["topics.Topic"]:
+        found = topics.topics(self)
+        if not found:
+            self._announce(tr("This tab has one topic. New Topic starts another."))
+            return None
+        index = self._selected_row()
+        row = self._displayed[index] if 0 <= index < len(self._displayed) else None
+        return (topics.at_row(self, row) if row is not None else None) or found[-1]
+
+    def reply_in_topic(self) -> None:
+        topic = self._topic_here()
+        if topic is None or not self._can_change_topic():
+            return
+        topics.go_back_to(self, topic)
+        self.prompt.SetFocus()
+        self._announce(tr("Your next message goes to {topic}", topic=topic.title))
+
+    def go_to_topic(self) -> None:
+        here = self._topic_here()
+        if here is None:
+            return
+        found = sorted(topics.topics(self), key=lambda topic: topic.number)
+        with wx.SingleChoiceDialog(
+            self, tr("Topics in this tab:"), tr("Go to Topic"), [topic.title for topic in found]
+        ) as dialog:
+            dialog.SetSelection(found.index(here))
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            wanted = str(found[dialog.GetSelection()].number)
+        # The newest title: that is where the topic's last messages are.
+        for position in range(len(self._displayed) - 1, -1, -1):
+            row = self._displayed[position]
+            if row.kind == topics.KIND and row.decision_id == wanted:
+                self._jump_to_row(position, row.label, self._announce)
+                return
+
+    def _step_topic(self, direction: int) -> None:
+        if self._topic_here() is None:
+            return
+        position = topics.step(self, direction)
+        if position is None:
+            self._announce(tr("No next topic") if direction > 0 else tr("No previous topic"))
+            return
+        self._jump_to_row(position, self._displayed[position].label, self._announce)
+
+    def next_topic(self) -> None:
+        self._step_topic(1)
+
+    def previous_topic(self) -> None:
+        self._step_topic(-1)
+
+    def rename_topic(self) -> None:
+        topic = self._topic_here()
+        if topic is None:
+            return
+        with wx.TextEntryDialog(
+            self, tr("New name for this topic:"), tr("Rename Topic"), topic.name
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            name = " ".join(dialog.GetValue().split())
+        if name:
+            topics.rename(self, topic, name)
+            self._announce(tr("Renamed to {topic}", topic=topic.title))
+
+    def export_topic(self) -> None:
+        topic = self._topic_here()
+        if topic is not None:
+            self.export_conversation(topics.rows_of(self, topic))
+
     def _build_row_menu(self, row: Row) -> wx.Menu:
         """The actions offered for one row.
 
@@ -16281,6 +16481,19 @@ class SessionPanel(wx.Panel):
         conversation stayed on screen.
         """
         menu = wx.Menu()
+        if row.kind == topics.KIND:
+            for label, run in (
+                ("&Reply in This Topic", self.reply_in_topic),
+                ("Rena&me Topic…", self.rename_topic),
+                ("&Export Topic…", self.export_topic),
+            ):
+                item = menu.Append(wx.ID_ANY, menu_label(label))
+
+                def on_topic(_event: wx.CommandEvent, action: Callable[[], None] = run) -> None:
+                    action()
+
+                menu.Bind(wx.EVT_MENU, _gui_work(label, on_topic), item)
+            return menu
         formatted = menu.Append(
             wx.ID_ANY, menu_label("&Read Response as Formatted Page\tShift+Enter")
         )
@@ -16320,6 +16533,16 @@ class SessionPanel(wx.Panel):
             self._action_copy_response(row)
 
         menu.Bind(wx.EVT_MENU, _gui_work("Copy whole response", copy_response), copy_item)
+        favorite = menu.Append(wx.ID_ANY, menu_label("&Favorite\tCtrl+D"), kind=wx.ITEM_CHECK)
+        item_now = self._favorite_item(row)
+        favorite.Enable(item_now is not None)
+        favorite.Check(
+            item_now is not None
+            and any(favorites.same(one, item_now) for one in favorites.read(_load_config()))
+        )
+        menu.Bind(
+            wx.EVT_MENU, _gui_work("Favorite", lambda _e: self.toggle_favorite(row)), favorite
+        )
         copy_all_item = menu.Append(wx.ID_ANY, menu_label("Copy Whole Con&versation"))
         menu.Bind(
             wx.EVT_MENU,
@@ -16425,7 +16648,7 @@ class SessionPanel(wx.Panel):
         n = len(self._rows)
         self._announce(f"Copied whole conversation, {n} {'row' if n == 1 else 'rows'}")
 
-    def export_conversation(self) -> None:
+    def export_conversation(self, rows: Optional[List[Row]] = None) -> None:
         """Save every row to a file (Conversation menu, Ctrl+E).
 
         The same text Copy Whole Conversation puts on the clipboard, so a long
@@ -16435,10 +16658,13 @@ class SessionPanel(wx.Panel):
         Documents rather than the project folder, where a stray transcript
         would end up in somebody's commit.
         """
-        if not self._rows:
+        rows = self._rows if rows is None else rows
+        if not rows:
             self._announce(tr("Error: Nothing to export yet"))
             return
         name = _tab_label(getattr(self, "tab_title", ""), self.cwd)
+        if rows and rows is not self._rows and rows[0].kind == topics.KIND:
+            name = rows[0].payload
         name = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", name).split()).strip(".")
         name = name or "Conversation"
         documents = os.path.join(os.path.expanduser("~"), "Documents")
@@ -16471,9 +16697,9 @@ class SessionPanel(wx.Panel):
             ):
                 return
         if kind == ".txt":
-            text = reassemble_all(self._rows)
+            text = reassemble_all(rows)
         else:
-            text = reassemble_all(self._rows, header="## Response {}")
+            text = reassemble_all(rows, header="## Response {}")
         if kind in (".html", ".htm"):
             text = markdown_page(text, name)
         try:
@@ -19814,6 +20040,7 @@ class MainFrame(wx.Frame):
         id_jump_response = wx.NewIdRef()
         id_stop = wx.NewIdRef()
         id_background = wx.NewIdRef()
+        id_favorite = wx.NewIdRef()
         id_machines = wx.NewIdRef()
         id_recent = wx.NewIdRef()
         id_muse_side = wx.NewIdRef()
@@ -19850,6 +20077,9 @@ class MainFrame(wx.Frame):
             id_background, "Ctrl+B, send to background", lambda: self._send_to_background_active()
         )
         self._bind_shortcut(
+            id_favorite, "Ctrl+D, favorite message", lambda: self._panel_action("toggle_favorite")
+        )
+        self._bind_shortcut(
             id_machines,
             "Ctrl+Shift+U, other machines",
             lambda: self._panel_action("other_machines"),
@@ -19875,6 +20105,7 @@ class MainFrame(wx.Frame):
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("R"), id_jump_response),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("0"), id_express),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("B"), id_background),
+            wx.AcceleratorEntry(wx.ACCEL_CMD, ord("D"), id_favorite),
             wx.AcceleratorEntry(wx.ACCEL_CMD, ord("S"), id_muse_side),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("H"), id_recent),
             wx.AcceleratorEntry(wx.ACCEL_CMD | wx.ACCEL_SHIFT, ord("U"), id_machines),
@@ -22047,13 +22278,29 @@ class MainFrame(wx.Frame):
             "Move to the newest response, then back through the ones before it",
             self._jump_to_latest_response,
         )
-        # Not an agent item: Chat mode speaks too, and losing a line to a
-        # keystroke is no less likely there.
-        self._menu_item(
-            menu,
-            "Repeat Last Announ&cement\tCtrl+Shift+R",
-            "Say again the last thing BlindPilot announced",
-            repeat_last_announcement,
+        topic_menu = wx.Menu()
+        for label, about, action in (
+            (
+                "&New Topic…",
+                "Ask something separate here: earlier messages stay in the list and are not sent",
+                "new_topic",
+            ),
+            (
+                "&Reply in This Topic",
+                "Send your next message to the topic of the selected message",
+                "reply_in_topic",
+            ),
+            ("&Go to Topic…", "List this tab's topics and go to one", "go_to_topic"),
+            ("Ne&xt Topic\tF8", "Move to the next topic's title", "next_topic"),
+            ("&Previous Topic\tShift+F8", "Move to the start of this topic", "previous_topic"),
+            ("Rena&me Topic…", "Give the selected message's topic another name", "rename_topic"),
+            ("&Export Topic…", "Save only the selected message's topic", "export_topic"),
+        ):
+            add(topic_menu, label, about, lambda name=action: self._panel_action(name))
+        self._agent_menu_items.append(
+            menu.AppendSubMenu(
+                topic_menu, menu_label("T&opics"), tr("Separate questions in one tab")
+            )
         )
         browse = wx.Menu()
         self._menu_item(
@@ -22085,6 +22332,20 @@ class MainFrame(wx.Frame):
             "Task L&ist…\tCtrl+Shift+J",
             "List the agent's task list: each step, and whether it is to do, in progress or done",
             self._task_list_active,
+        )
+        add(
+            browse,
+            "&Favorite Messages…",
+            "Read, copy or go to the messages you marked, from every conversation",
+            lambda: self._favorite_messages_active(),
+        )
+        # Not an agent item: Chat mode speaks too, and losing a line to a
+        # keystroke is no less likely there.
+        self._menu_item(
+            browse,
+            "Repeat Last &Announcement\tCtrl+Shift+R",
+            "Say again the last thing BlindPilot announced",
+            repeat_last_announcement,
         )
         menu.AppendSubMenu(
             browse, menu_label("&Browse"), tr("Lists of what this conversation holds")
@@ -24539,6 +24800,33 @@ class MainFrame(wx.Frame):
         if isinstance(page, SessionPanel):
             page.open_task_list()
 
+    def _favorite_messages_active(self) -> None:
+        """Every favorite message, and the way back to its conversation."""
+        dialog = favorites.FavoritesDialog(
+            self,
+            favorites.read(_load_config()),
+            save=lambda kept: _save_or_announce({favorites.CONFIG_KEY: kept}),
+            copy=_copy_to_clipboard,
+            announce=announce,
+        )
+        try:
+            if dialog.ShowModal() != wx.ID_OK or dialog.chosen is None:
+                return
+            item = dialog.chosen
+        finally:
+            dialog.Destroy()
+        backend, session_id = str(item.get("backend") or ""), item["session"]
+        for panel in self._session_panels():
+            if panel._session_id == session_id or any(
+                topic.session_id == session_id for topic in topics.topics(panel)
+            ):
+                self._select_session(self.notebook.FindPage(panel))
+                panel.focus_message(item)
+                return
+        self._find_conversation(
+            backend, session_id, lambda panel: wx.CallAfter(panel.focus_message, item)
+        )
+
     def _queued_messages_active(self) -> None:
         page = self.notebook.GetCurrentPage()
         if isinstance(page, SessionPanel):
@@ -24595,7 +24883,10 @@ class MainFrame(wx.Frame):
                 self._select_session(self.notebook.FindPage(panel))
                 announce(f"{_tab_label(panel.tab_title, panel.cwd)} is already open")
                 return
+        self._find_conversation(backend, session_id)
 
+    def _find_conversation(self, backend: str, session_id: str, on_open=None) -> None:
+        """Look a saved conversation up by its id, off this thread, and open it."""
         serial = getattr(self, "_linked_lookup_serial", 0) + 1
         self._linked_lookup_serial = serial
 
@@ -24605,17 +24896,21 @@ class MainFrame(wx.Frame):
             except Exception:
                 entries = []
             entry = next((e for e in entries if e.session_id == session_id), None)
-            _call_after_alive(self._open_linked, serial, entry)
+            _call_after_alive(self._open_linked, serial, entry, on_open)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _open_linked(self, serial: int, entry: Optional[HistoryEntry]) -> None:
+    def _open_linked(self, serial: int, entry: Optional[HistoryEntry], on_open=None) -> None:
         if not self or serial != getattr(self, "_linked_lookup_serial", 0):
             return
         if entry is None:
-            announce(tr("The conversation that link names was not found on this computer."))
+            announce(
+                tr("That conversation was not found on this computer.")
+                if on_open
+                else tr("The conversation that link names was not found on this computer.")
+            )
             return
-        self._resume_history(entry)
+        self._resume_history(entry, on_open=on_open)
 
     def watch_for_links(self) -> None:
         """Check every second for session links a second copy handed over."""

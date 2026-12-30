@@ -232,7 +232,7 @@ def test_browser_menu_keeps_shortcuts_available_in_chat_mode(frame):
             assert item.GetAccel() is not None
         # Commands, Decisions and Task List act on Agent sessions only.
         for item, chord in zip(
-            items[2:], ("Ctrl+Shift+X", "Ctrl+Shift+Y", "Ctrl+Shift+J"), strict=True
+            items[2:5], ("Ctrl+Shift+X", "Ctrl+Shift+Y", "Ctrl+Shift+J"), strict=True
         ):
             assert item in frame._agent_menu_items
             assert item.GetItemLabel().endswith(chord)
