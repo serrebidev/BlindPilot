@@ -9,6 +9,7 @@ from accessible_ai.services.generation_service import GenerationService
 from accessible_ai.services.model_service import ModelService
 from accessible_ai.storage.credentials import CredentialStore
 from accessible_ai.storage.database import Database
+from accessible_ai.ui import chat_panel
 from accessible_ai.ui.chat_panel import ChatPanel
 
 
@@ -136,6 +137,43 @@ def test_looking_at_accounts_keeps_the_model_picked_here(tmp_path):
         db.save_account(account)
         panel.reload_accounts()
         assert panel.model_combo.GetStringSelection() == "three"
+    finally:
+        frame.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_a_plan_model_released_since_the_last_refresh_is_found_and_used(tmp_path, monkeypatch):
+    """The default was missing from the saved list, so the first model was used."""
+    app = _app()
+    db = Database(tmp_path / "chat.sqlite3")
+    account = Account(
+        name="Plan", provider="chatgpt", base_url="https://example", default_model="gpt-6.3-astra"
+    )
+    db.save_account(account)
+    db.replace_model_cache(int(account.id), ["gpt-6-luna", "gpt-6-sol"])
+    reads = []
+
+    def refresh(service, asked):
+        reads.append(asked.id)
+        service.db.replace_model_cache(int(asked.id), ["gpt-6-luna", "gpt-6-sol", "gpt-6.3-astra"])
+
+    class Now:
+        """The background thread, run at once."""
+
+        def __init__(self, target, daemon):
+            self.start = target
+
+    monkeypatch.setattr(ModelService, "refresh_models", refresh)
+    monkeypatch.setattr(chat_panel.threading, "Thread", Now)
+    monkeypatch.setattr(chat_panel.wx, "CallAfter", lambda call, *args: call(*args))
+    frame = wx.Frame(None)
+    try:
+        panel = _panel(frame, db, "name_ascending")
+        assert panel.model_combo.GetStringSelection() == "gpt-6.3-astra"
+        panel.model_combo.SetStringSelection("gpt-6-sol")
+        panel.reload_accounts()
+        assert panel.model_combo.GetStringSelection() == "gpt-6-sol"
+        assert reads == [account.id]
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()

@@ -194,6 +194,11 @@ class ChatPanel(wx.Panel):
         self._recovery_busy = False
         self._computer_sessions: dict[int, Any] = {}
 
+        # ChatGPT-plan accounts whose model list was already re-read by itself.
+        self._models_read: set[int] = set()
+        # The model that was wanted when the list did not have it.
+        self._missing_model = ""
+
         self.refresh_models_item: _ActionState | wx.MenuItem = _ActionState()
         self.history_list_view_item: _ActionState | wx.MenuItem = _ActionState()
         self.history_text_view_item: _ActionState | wx.MenuItem = _ActionState()
@@ -1285,13 +1290,50 @@ class ChatPanel(wx.Panel):
             return
         if models is None:
             models = self.model_service.cached_models(account, self.model_order)
-        self.model_combo.Set(models)
+        if models != self.model_combo.GetItems():
+            self.model_combo.Set(models)
         preferred = preferred_model or account.default_model
         selected = self.model_combo.FindString(preferred) if preferred else wx.NOT_FOUND
+        self._missing_model = preferred if selected == wx.NOT_FOUND else ""
         if selected != wx.NOT_FOUND:
             self.model_combo.SetSelection(selected)
         elif models:
             self.model_combo.SetSelection(0)
+        self._read_plan_models(account)
+
+    def _read_plan_models(self, account: Account) -> None:
+        """Re-read a ChatGPT-plan account's models once per run, in the background.
+
+        The saved list is otherwise only as new as the last Refresh Models, so
+        a model released since was missing and the first one listed was used.
+        """
+        account_id = int(account.id or 0)
+        if account.provider != PROVIDER_CHATGPT or account_id in self._models_read:
+            return
+        self._models_read.add(account_id)
+
+        def work() -> None:
+            try:
+                self.model_service.refresh_models(account)
+            except Exception:
+                logger.info("Could not re-read the ChatGPT plan's models", exc_info=True)
+                return
+            if not self.closing:
+                wx.CallAfter(self._plan_models_read, account_id)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _plan_models_read(self, account_id: int) -> None:
+        current = self.selected_account()
+        if self.closing or current is None or current.id != account_id:
+            return
+        chosen = self.model_combo.GetStringSelection()
+        wanted = self._missing_model
+        models = self.model_service.cached_models(current, self.model_order)
+        # Only a model nobody picked gives way to the one that was missing.
+        if wanted in models and self.model_combo.GetSelection() <= 0:
+            chosen = wanted
+        self.load_cached_models(chosen, models=models)
 
     def set_model_order(self, order: str) -> None:
         """Reorder the current account's model list without changing its pick."""

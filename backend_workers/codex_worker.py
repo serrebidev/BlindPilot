@@ -1318,7 +1318,29 @@ class CodexWorker(_TurnWorker):
             else:
                 hint = "Codex is not signed in. Run `codex login` in a terminal, then try again."
             message = f"{hint} ({message})"
+        elif info == "modelNotFound" or "not supported when using Codex" in message:
+            message = f"{message} {self._model_refused_hint()}"
         return message
+
+    def _model_refused_hint(self) -> str:
+        """What to do about a model the service refused.
+
+        It hides newer models from an older Codex and words that as a limit of
+        the account, so say which Codex ran and how to update that copy.
+        """
+        if self._api_key:
+            return "Choose another model with /model."
+        server = self._server
+        version = getattr(server, "version", "") or "of an unknown version"
+        binary = getattr(server, "binary", "")
+        where = f", from {binary}" if binary else ""
+        return (
+            f"BlindPilot ran Codex {version}{where}. OpenAI refuses newer models to an older "
+            "Codex, whatever your plan. To update this copy, open Model, Manage Backends, "
+            "choose Codex, then Update Codex. If you updated it while BlindPilot was open, "
+            "restart BlindPilot. If it is already current, your account does not have this "
+            "model yet: choose another with /model."
+        )
 
     def _handle_server_request(self, message: dict) -> None:
         method = str(message.get("method") or "")

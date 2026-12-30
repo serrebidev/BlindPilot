@@ -16,6 +16,9 @@ import codex_requests
 from accessible_ai.providers import chatgpt
 from test_codex_tasks import _event, _run, _turn_done
 
+REFUSED_MODEL = (
+    "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account."
+)
 PWSH = "\"C:\\\\Program Files\\\\pwsh.exe\" -Command 'echo one; echo two'"
 
 
@@ -256,3 +259,26 @@ def test_accept_edits_asks_about_commands():
     )
     assert asked[0][0] == "echo one; echo two"
     assert sent.get_nowait() == {"id": 1, "result": {"decision": "accept"}}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        # Codex 0.165.0, then 0.160.0, recorded 2026-12-30.
+        {"message": REFUSED_MODEL, "codexErrorInfo": "modelNotFound"},
+        {
+            "message": json.dumps({"status": 400, "error": {"message": REFUSED_MODEL}}),
+            "codexErrorInfo": "other",
+        },
+    ],
+)
+def test_a_model_refused_to_an_old_codex_names_that_codex(monkeypatch, error):
+    def play(proc):
+        yield json.dumps({"id": 1, "result": {"userAgent": "blindpilot/0.165.0 (Fedora; x86_64)"}})
+        yield from _started(proc)
+        yield _event("turn/completed", turn={"id": "now", "status": "failed", "error": error})
+
+    failed = _run(monkeypatch, play)[3][0]
+    assert failed.startswith(REFUSED_MODEL)
+    assert "BlindPilot ran Codex 0.165.0." in failed
+    assert "Manage Backends" in failed

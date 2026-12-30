@@ -3915,6 +3915,10 @@ class CodexServer:
         self._borrowers = 0
         # The ChatGPT-plan account this process renews its token for, or 0.
         self.plan_account_id = 0
+        # What is running here, for a failure that depends on it. The version is
+        # the process's own: the file may have been updated under it since.
+        self.binary = ""
+        self.version = ""
 
     # ----- lifetime -----
 
@@ -4192,6 +4196,11 @@ class CodexServer:
         method = message.get("method")
         if method is None:
             # A reply. Only the turn that asked wants it.
+            opened = message.get("result")
+            agent = opened.get("userAgent") if isinstance(opened, dict) else None
+            if isinstance(agent, str) and not self.version:
+                # `initialize` answers "blindpilot/0.180.0 (Fedora ...) ...".
+                self.version = agent.partition("/")[2].partition(" ")[0]
             request_id = message.get("id")
             waiting = None
             if isinstance(request_id, int):
@@ -4467,6 +4476,7 @@ def _start_codex_server(
         **process_utils.no_window_kwargs(),
     )
     server = CodexServer(proc)
+    server.binary = binary
     if plan_account is not None and not api_key:
         server.plan_account_id = plan_account.account_id
     server.start_readers()

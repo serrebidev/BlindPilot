@@ -2,6 +2,12 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.84.1 - 2026-12-30
+
+OpenAI refuses GPT-6.3 Astra to an older Codex with "not supported when using Codex with a ChatGPT account", which reads as a limit of the plan. That failure now names the version of the running app-server and the path it was started from, and points to Model, Manage Backends, Update Codex.
+
+Chat re-reads a ChatGPT-plan account's models once per run in the background. A default model missing from the saved list is selected when the new list has it, unless another model was picked. GPT-6.3 Astra has a price in the API credits table.
+
 ## v0.84.0 - 2026-12-28
 
 Model, muse.ai gains Chats, Search Messages, Messages in This Chat, Files in This Chat, Activity, Connected Services, Mail, People, Spaces, Devices, Travelers, Voices and Account, each a list with an Actions button and context menu. Schedules can be paused, resumed and deleted; the feed takes reactions, new instructions and a request for a new one; goals show their activity. muse.ai messages take attachments up to 25 MB a file and can reply to one message.

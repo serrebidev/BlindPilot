@@ -1,3 +1,9 @@
+# BlindPilot 0.84.1
+
+- **"The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account":** this error means the Codex that BlindPilot ran is too old, not that your plan lacks the model. OpenAI asks for Codex 0.177.1 or later for GPT-6.3 Astra. BlindPilot can run its own copy of Codex, so updating the one in your terminal may not help. The error now says which Codex version ran, where it is, and how to update it: Model, Manage Backends, choose Codex, then Update Codex.
+- **New models in Chat:** with a ChatGPT plan account, Chat now reads the model list again by itself, once each time BlindPilot runs. Before, a new model was missing until you chose Refresh Models, and if it was your default model, Chat used the first model in the list instead.
+- **API credits:** BlindPilot now knows the price of GPT-6.3 Astra, so its cost is estimated instead of unknown.
+
 # BlindPilot 0.84.0
 
 - **Much more of muse.ai:** Model, muse.ai now also has Chats, Search Messages, Messages in This Chat, Files in This Chat, Activity, Connected Services, Mail, People, Spaces, Devices, Travelers, Voices, and Account. Each is a list. Enter reads an item, and Actions or the context menu has what you can do with it: reply to one message, rename, pin, archive or delete a chat, save files and mail attachments to the muse.ai folder in Downloads, sign in to a service again, or choose Muse's voice. Anything that deletes, publishes or connects asks first.

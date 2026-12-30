@@ -89,6 +89,7 @@ CLAUDE_PRICES: dict[str, tuple[float, float, float, float]] = {
 }
 # Input, cached input, output. Short-context Standard rates.
 OPENAI_PRICES: dict[str, tuple[float, float, float]] = {
+    "gpt-6.3-astra": (8, 0.4, 40),
     "gpt-6.2-astra": (8, 0.4, 40),
     "gpt-6.2-sol": (2, 0.1, 10),
     "gpt-6.1-sol": (2, 0.1, 10),
