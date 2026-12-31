@@ -1,4 +1,4 @@
-"""What differs in a copy of BlindPilot that the Microsoft Store installed."""
+"""What differs in a copy of BlindPilot that the Microsoft Store or a system package installed."""
 
 from __future__ import annotations
 
@@ -28,6 +28,19 @@ def store_app_id() -> str:
     name = ctypes.create_unicode_buffer(length.value)
     failed = ctypes.windll.kernel32.GetCurrentApplicationUserModelId(ctypes.byref(length), name)
     return "" if failed else name.value
+
+
+def updated_by_system() -> bool:
+    """Whether the system's own updates replace this copy, so BlindPilot must not.
+
+    The SerrebiOS DNF package puts .release-tag beside the program; the downloads from the
+    release page have no such file.
+    """
+    return (
+        sys.platform.startswith("linux")
+        and bool(getattr(sys, "frozen", False))
+        and Path(sys.executable).resolve().with_name(".release-tag").is_file()
+    )
 
 
 def alias_path() -> str:

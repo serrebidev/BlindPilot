@@ -517,7 +517,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.85.1"
+APP_VERSION = "0.85.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -19949,7 +19949,9 @@ class MainFrame(wx.Frame):
             tr("Quietly check at startup and report only when a new version is available"),
         )
         self._automatic_updates_item.Check(bool(cfg.get("check_for_updates_at_startup", True)))
-        self._automatic_updates_item.Enable(not store_copy.store_app_id())
+        self._automatic_updates_item.Enable(
+            not (store_copy.store_app_id() or store_copy.updated_by_system())
+        )
         help_menu.AppendSeparator()
         self._menu_item(
             help_menu,
@@ -21265,7 +21267,7 @@ class MainFrame(wx.Frame):
         Help, Check for Updates is `_show_update_dialog`, which does its own
         checking and installing.
         """
-        if self._update_checking or store_copy.store_app_id():
+        if self._update_checking or store_copy.store_app_id() or store_copy.updated_by_system():
             return
         self._update_checking = True
 
@@ -21316,6 +21318,9 @@ class MainFrame(wx.Frame):
         if store_copy.store_app_id():
             announce(tr("The Microsoft Store updates this copy. Opening it."))
             os.startfile(store_copy.STORE_UPDATES_URL)
+            return
+        if store_copy.updated_by_system():
+            announce(tr("Your system's software updates include BlindPilot."))
             return
         from update_dialog import UpdateDialog
 

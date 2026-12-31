@@ -1,6 +1,9 @@
 """A copy from the Microsoft Store leaves to Windows what Windows does not let it do."""
 
 import os
+from types import SimpleNamespace
+
+import pytest
 
 import agent_backends
 import store_copy
@@ -39,3 +42,25 @@ def test_only_a_store_copy_has_its_folder_created_by_another_program(monkeypatch
     folder.mkdir()
     store_copy.share_data_folder(folder)
     assert len(commands) == 1
+
+
+def test_a_system_package_leaves_updates_to_the_system(monkeypatch, tmp_path):
+    program = tmp_path / "BlindPilot"
+    monkeypatch.setattr(store_copy.sys, "platform", "linux")
+    monkeypatch.setattr(store_copy.sys, "executable", str(program))
+    monkeypatch.setattr(store_copy.sys, "frozen", True, raising=False)
+    assert not store_copy.updated_by_system()
+    (tmp_path / ".release-tag").write_text("v1.0.0\n", encoding="utf-8")
+    assert store_copy.updated_by_system()
+
+    import blindpilot_app
+
+    said = []
+    monkeypatch.setattr(blindpilot_app, "announce", said.append)
+    monkeypatch.setattr(
+        blindpilot_app.threading, "Thread", lambda **_options: pytest.fail("checked for updates")
+    )
+    frame = SimpleNamespace(_update_checking=False)
+    blindpilot_app.MainFrame.check_for_updates_silently(frame)
+    blindpilot_app.MainFrame._show_update_dialog(frame)
+    assert said == ["Your system's software updates include BlindPilot."]

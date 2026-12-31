@@ -1,3 +1,7 @@
+# BlindPilot 0.85.2
+
+- **SerrebiOS and other systems that install BlindPilot from the SerrebiOS DNF repository:** BlindPilot no longer updates itself there. New versions come with your system's software updates, and Help, Check for Updates says so. Before, its own updater replaced files that belong to the system package. Nothing changes on Windows, on the Mac, or for a copy you downloaded yourself.
+
 # BlindPilot 0.85.1
 
 - **GPT-6.3 Astra**. Chat checks for newly available OpenAI and ChatGPT models when you open an account. Codex checks again after a failed refresh. A rejected thinking setting on one account no longer disables thinking on another. API credit estimates now include the higher Astra rate above 272,000 input tokens.

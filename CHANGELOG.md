@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.85.2 - 2026-12-31
+
+A copy installed by the SerrebiOS DNF package has `.release-tag` beside the program and leaves updates to DNF. Before, BlindPilot's updater asked for the administrator password and replaced files that belong to the package.
+
 ## v0.85.1 - 2026-12-30
 
 Codex retries live model discovery after a bundled fallback. Chat refreshes OpenAI models as well as ChatGPT models and keeps account capabilities separate. OpenAI Chat Completions sends GPT-6 output limits as max_completion_tokens. Responses keeps the chosen effort when only summaries are refused. Codex API credit estimates include Astra 6.3 long-context rates.

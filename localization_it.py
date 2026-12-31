@@ -1607,6 +1607,7 @@ ITALIAN = {
     "The desktop shortcut could not be created: {error}": "Impossibile creare il collegamento sul desktop: {error}",
     "The files each coding agent reads its settings from. BlindPilot opens them in your editor; it never changes them.": "BlindPilot apre nell’editor i file delle impostazioni dei singoli agenti, senza modificarli.",
     "The install did not complete.": "L’installazione non è stata completata.",
+    "Your system's software updates include BlindPilot.": "Gli aggiornamenti di BlindPilot arrivano con quelli del sistema.",
     "The Microsoft Store updates this copy. Opening it.": "Gli aggiornamenti di questa copia si installano tramite Microsoft Store. Apertura in corso.",
     "The model will operate another app through its accessibility tree. BlindPilot itself cannot be operated.": "Il modello userà l’albero di accessibilità per interagire con un’altra app. BlindPilot è escluso.",
     "The port hermes serve listens on": "Porta su cui è in ascolto hermes serve",
