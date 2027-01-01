@@ -93,6 +93,7 @@ _MAX_HEAD_LINES = 400
 # Bound file-based transcript reads so a huge file cannot freeze the GUI.
 # Codex rollouts can legitimately exceed this; its database reader does not
 # read the rollout and applies this guard only when falling back to that file.
+# Claude Code transcripts exceed it too, and are read in full: see load_turns.
 _MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
 # The same guard for a backend that keeps every conversation in one store: how
@@ -2091,7 +2092,13 @@ def load_turns(entry: HistoryEntry) -> List[HistoryTurn]:
     # Codex also reads a shared database first. Its rollout may be hundreds of
     # megabytes of tool output even when the messages in the database are small.
     # Let its reader apply the file guard only if it needs the rollout fallback.
-    if backend not in (BACKEND_OPENCODE, BACKEND_HERMES, BACKEND_CODEX) and entry.resumable:
+    # Claude Code keeps every image and request it sent in the transcript, so a
+    # few hours of screenshots pass the limit around a short conversation. It is
+    # read a line at a time, on a worker thread.
+    if (
+        backend not in (BACKEND_OPENCODE, BACKEND_HERMES, BACKEND_CODEX, BACKEND_CLAUDE)
+        and entry.resumable
+    ):
         try:
             path = Path(entry.path)
             if path.is_file() and path.stat().st_size > _MAX_TRANSCRIPT_BYTES:
@@ -2112,21 +2119,15 @@ def restore_tasks(entry: HistoryEntry) -> TaskList:
     """The task list a past conversation left, replayed from its transcript.
 
     Claude Code's task tools (tool_use, then the tool_result that gives
-    TaskCreate its id) and Copilot's update_todo checklists. Other backends,
-    and a transcript too large to read, give an empty list.
+    TaskCreate its id) and Copilot's update_todo checklists. Other backends
+    give an empty list. Reads the whole transcript, so call it on a worker.
     """
     tasks = TaskList()
     backend = normalize_backend(entry.backend)
-    path = Path(entry.path)
-    try:
-        if backend not in (BACKEND_CLAUDE, BACKEND_COPILOT) or (
-            path.stat().st_size > _MAX_TRANSCRIPT_BYTES
-        ):
-            return tasks
-    except OSError:
+    if backend not in (BACKEND_CLAUDE, BACKEND_COPILOT):
         return tasks
     calls: dict[str, tuple[str, dict]] = {}
-    for record in _iter_jsonl(path):
+    for record in _iter_jsonl(Path(entry.path)):
         if backend == BACKEND_COPILOT:
             data = record.get("data")
             if record.get("type") == "tool.execution_start" and isinstance(data, dict):

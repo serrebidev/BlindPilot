@@ -128,6 +128,32 @@ def test_a_reopened_claude_conversation_gets_its_task_list_back(tmp_path):
     assert restore_tasks(HistoryEntry("codex", "s", "t", str(path), 0.0)).lines() == []
 
 
+def test_a_large_claude_transcript_still_gives_its_task_list(tmp_path, monkeypatch):
+    import json
+
+    import session_history
+
+    call = {
+        "type": "tool_use",
+        "id": "a",
+        "name": "TodoWrite",
+        "input": {"todos": [{"content": "Plan", "status": "completed"}]},
+    }
+    result = {"type": "tool_result", "tool_use_id": "a", "content": "ok"}
+    path = tmp_path / "s.jsonl"
+    path.write_text(
+        "\n".join(json.dumps({"message": {"content": [block]}}) for block in (call, result)),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(session_history, "_MAX_TRANSCRIPT_BYTES", 10)
+
+    tasks = session_history.restore_tasks(
+        session_history.HistoryEntry("claude", "s", "t", str(path), 0.0)
+    )
+
+    assert tasks.lines() == ["1. Done: Plan"]
+
+
 def test_a_reopened_copilot_conversation_gets_its_checklist_back(tmp_path):
     import json
 
