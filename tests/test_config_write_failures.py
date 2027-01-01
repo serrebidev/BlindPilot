@@ -312,6 +312,7 @@ def test_applying_preferences_that_cannot_be_saved_says_so(
         remember_model = False
         codex_read_only = False
         send_with_ctrl_enter = False
+        chat_auto_titles = False
         claude_chrome = True
         codex_browser = True
         prompt_suggestions = False
@@ -325,6 +326,7 @@ def test_applying_preferences_that_cannot_be_saved_says_so(
         model_refresh_minutes = app.SETTINGS.model_refresh_minutes
         check_updates_startup = False
         install_updates_automatically = False
+        update_agents_automatically = True
 
     app.MainFrame._apply_preferences(frame, _Dialog())
 

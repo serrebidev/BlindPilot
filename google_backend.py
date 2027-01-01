@@ -40,6 +40,7 @@ from typing import Optional
 
 import agent_backends
 from agent_backends import BACKEND_ANTIGRAVITY, BACKEND_GEMINI
+from localization import tr
 
 # Gemini CLI's own names for its models. "auto" lets the CLI route each request
 # between its pro and flash tiers, and is its default. They follow Google's
@@ -152,7 +153,7 @@ def antigravity_models(timeout: int = CLI_PROBE_TIMEOUT) -> tuple[list[tuple[str
     """
     binary = agent_backends.find_backend_cli(BACKEND_ANTIGRAVITY)
     if not binary:
-        return [], "Antigravity CLI was not found."
+        return [], tr("Antigravity CLI was not found.")
     code, text = _probe(binary, ["models"], timeout)
     models: list[tuple[str, str]] = []
     complaint = ""
@@ -168,7 +169,7 @@ def antigravity_models(timeout: int = CLI_PROBE_TIMEOUT) -> tuple[list[tuple[str
         if model_id and " " not in model_id:
             models.append((model_id, name.strip()))
     if not models and not complaint and code not in (0, None):
-        complaint = f"agy models exited with code {code}."
+        complaint = tr("agy models exited with code {code}.", code=code)
     return models, complaint
 
 
@@ -185,20 +186,23 @@ def gemini_account_lines() -> list[str]:
     configured = gemini_configured_auth()
     if configured == GEMINI_GOOGLE_SIGN_IN:
         if not gemini_credentials_path().is_file():
-            return ["Signed in: no", "Sign-in method: Google account, not finished"]
-        lines = ["Signed in: yes", "Sign-in method: Google account"]
+            return [tr("Signed in: no"), tr("Sign-in method: Google account, not finished")]
+        lines = [tr("Signed in: yes"), tr("Sign-in method: Google account")]
         account = gemini_google_account()
-        return lines + ([f"Account: {account}"] if account else [])
+        return lines + ([tr("Account: {account}", account=account)] if account else [])
     if configured:
-        return ["Signed in: yes", f"Sign-in method: {configured} (set in Gemini CLI)"]
-    return ["Signed in: no"]
+        return [
+            tr("Signed in: yes"),
+            tr("Sign-in method: {configured} (set in Gemini CLI)", configured=configured),
+        ]
+    return [tr("Signed in: no")]
 
 
 def antigravity_account_lines() -> list[str]:
     models, complaint = antigravity_models()
     if models:
-        return ["Signed in: yes", "Sign-in method: Google account"]
-    return ["Signed in: no"] + ([complaint] if complaint else [])
+        return [tr("Signed in: yes"), tr("Sign-in method: Google account")]
+    return [tr("Signed in: no")] + ([complaint] if complaint else [])
 
 
 def antigravity_quota_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> list[str]:
@@ -214,7 +218,11 @@ def antigravity_quota_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> li
     response = payload.get("response")
     if not isinstance(response, str):
         return []
-    return ["Quota: " + " ".join(line.split()) for line in response.splitlines() if "%" in line]
+    return [
+        tr("Quota: {text}", text=" ".join(line.split()))
+        for line in response.splitlines()
+        if "%" in line
+    ]
 
 
 def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> list[str]:
@@ -234,7 +242,7 @@ def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> 
     if not isinstance(payload, dict):
         return []
     if "no credits info" in str(payload.get("error") or ""):
-        return ["Credit balance: Antigravity CLI has no credits information for this account"]
+        return [tr("Credit balance: Antigravity CLI has no credits information for this account")]
     if payload.get("status") != "SUCCESS":
         return []
     # One tab-separated record a line; the purchase link is not a balance.
@@ -243,7 +251,7 @@ def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> 
         for line in str(payload.get("response") or "").splitlines()
         if line.strip() and "http" not in line
     ]
-    return [f"Credit balance: {', '.join(rows)}"] if rows else []
+    return [tr("Credit balance: {rows}", rows=", ".join(rows))] if rows else []
 
 
 # --------------------------------------------------------------------------
@@ -254,7 +262,7 @@ def antigravity_balance_lines(binary: str, timeout: int = CLI_PROBE_TIMEOUT) -> 
 def gemini_model_options() -> tuple[list[str], list[str], str, str, str]:
     """The picker's answer: (models, efforts, current model, current effort, error)."""
     if agent_backends.find_backend_cli(BACKEND_GEMINI) is None:
-        return [], [], "", "", "Gemini CLI was not found."
+        return [], [], "", "", tr("Gemini CLI was not found.")
     models = list(GEMINI_CLI_ALIASES)
     current = gemini_configured_model() or "auto"
     if current not in models:
@@ -265,10 +273,16 @@ def gemini_model_options() -> tuple[list[str], list[str], str, str, str]:
 def antigravity_model_options() -> tuple[list[str], list[str], str, str, str]:
     """The picker's answer: (models, efforts, current model, current effort, error)."""
     if agent_backends.find_backend_cli(BACKEND_ANTIGRAVITY) is None:
-        return [], [], "", "", "Antigravity CLI was not found."
+        return [], [], "", "", tr("Antigravity CLI was not found.")
     pairs, complaint = antigravity_models()
     if not pairs:
-        return [], [], "", "", complaint or "Could not read the model list from Antigravity CLI."
+        return (
+            [],
+            [],
+            "",
+            "",
+            complaint or tr("Could not read the model list from Antigravity CLI."),
+        )
     return [model_id for model_id, _name in pairs], list(ANTIGRAVITY_EFFORTS), "", "", ""
 
 

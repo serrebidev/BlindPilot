@@ -62,7 +62,7 @@ class ComputerDrive:
         elif sys.platform.startswith("linux"):
             self._portal_stop_key()
         if not self.hotkey and not ask:
-            raise RuntimeError("The stop key is unavailable. Choose Ask before each action.")
+            raise RuntimeError(tr("The stop key is unavailable. Choose Ask before each action."))
 
     def _portal_stop_key(self) -> None:
         import wx
@@ -75,7 +75,7 @@ class ComputerDrive:
 
         threading.Thread(
             target=portal.watch_shortcuts,
-            args=(self.portal, {"stop": ("Stop Computer Use", "CTRL+SHIFT+F12")}, notify),
+            args=(self.portal, {"stop": (tr("Stop Computer Use"), "CTRL+SHIFT+F12")}, notify),
             daemon=True,
             name="computer-use-stop-key",
         ).start()
@@ -100,7 +100,7 @@ class ComputerDrive:
 
     def _open(self) -> str:
         if not self.target:
-            self.target = self.session.open(app_path=self.app) or "Target app"
+            self.target = self.session.open(app_path=self.app) or tr("Target app")
         return self.target
 
     def executor(self, cancelled: Callable[[], bool]) -> ComputerUseExecutor:
@@ -227,8 +227,10 @@ def show_computer_use_dialog(
             outer.Add(
                 wx.StaticText(
                     self,
-                    label=(f"{STOP_KEY_LABEL} stops Computer Use from any app when available. ")
-                    + "Choose Computer Use again to stop.",
+                    label=tr(
+                        "{key} stops Computer Use from any app when available. Choose Computer Use again to stop.",
+                        key=STOP_KEY_LABEL,
+                    ),
                 ),
                 0,
                 wx.LEFT | wx.RIGHT | wx.BOTTOM,
@@ -249,9 +251,9 @@ def show_computer_use_dialog(
 
         def _browse(self, _event) -> None:
             folder, wildcard = {
-                "win32": ("C:\\Windows\\System32", "Applications (*.exe)|*.exe"),
-                "darwin": ("/Applications", "Applications (*.app)|*.app"),
-            }.get(sys.platform, ("/usr/bin", "All files (*)|*"))
+                "win32": ("C:\\Windows\\System32", tr("Applications") + " (*.exe)|*.exe"),
+                "darwin": ("/Applications", tr("Applications") + " (*.app)|*.app"),
+            }.get(sys.platform, ("/usr/bin", tr("All files") + " (*)|*"))
             dialog = wx.FileDialog(
                 self,
                 tr("Choose the app to open"),
@@ -293,13 +295,17 @@ def show_computer_use_dialog(
                 dialog.rehearse.GetValue(),
             )
         except Exception as exc:
-            speak(tr("Computer Use could not start: {exc}", exc=exc))
+            speak(tr("Computer Use could not start: {exc}", exc=tr(str(exc))))
             return None
     stop = (
-        f"Press {STOP_KEY_LABEL} to stop." if drive.hotkey else "Choose Computer Use again to stop."
+        tr("Press {key} to stop.", key=STOP_KEY_LABEL)
+        if drive.hotkey
+        else tr("Choose Computer Use again to stop.")
     )
     if not drive.hotkey and sys.platform.startswith("linux"):
-        stop += f" {STOP_KEY_LABEL} also stops it once the desktop confirms the shortcut."
-    target = drive.title or drive.app or "the window you switch to after sending your message"
+        stop += " " + tr(
+            "{key} also stops it once the desktop confirms the shortcut.", key=STOP_KEY_LABEL
+        )
+    target = drive.title or drive.app or tr("the window you switch to after sending your message")
     speak(tr("Computer Use is on for {target}. {stop}", target=target, stop=stop))
     return drive

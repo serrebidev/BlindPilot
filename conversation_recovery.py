@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, Sequence
 
+from localization import tr
+
 from session_history import HistoryEntry, HistoryTurn
 
 
@@ -54,9 +56,9 @@ def prepare_recovery(request: RecoveryRequest, turns: list[HistoryTurn]) -> Reco
     if request.operation not in {"branch", "retry"}:
         raise ValueError("Unknown recovery operation.")
     if not 0 <= request.selected_turn < len(turns):
-        raise ValueError("That conversation turn no longer exists.")
+        raise ValueError(tr("That conversation turn no longer exists."))
     if request.identity is not None and source_identity(request.source) != request.identity:
-        raise ValueError("The source conversation changed. Open it again before branching.")
+        raise ValueError(tr("The source conversation changed. Open it again before branching."))
     retry = request.operation == "retry"
     prefix = tuple(turns[: request.selected_turn + (not retry)])
     prompt = turns[request.selected_turn].prompt if retry else ""
@@ -72,7 +74,7 @@ def prepare_recovery(request: RecoveryRequest, turns: list[HistoryTurn]) -> Reco
         return RecoveryResult(
             prefix,
             prompt,
-            "Native conversation copy",
+            tr("Native conversation copy"),
             source.session_id,
             boundary,
             attachments=attachments,
@@ -86,7 +88,7 @@ def prepare_recovery(request: RecoveryRequest, turns: list[HistoryTurn]) -> Reco
     return RecoveryResult(
         prefix,
         prompt,
-        "New conversation with context copy",
+        tr("New conversation with context copy"),
         context=context,
         attachments=attachments,
     )

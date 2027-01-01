@@ -16,6 +16,7 @@ import wx
 from wx.lib.wordwrap import wordwrap
 
 from markdown_rows import Row
+from localization import tr
 
 
 @dataclass(frozen=True)
@@ -396,7 +397,7 @@ class RowsAccessible(wx.Accessible):
     def GetDefaultAction(self, childId):
         if childId != 0 and not 1 <= childId <= self._count():
             return (wx.ACC_INVALID_ARG, "")
-        return (wx.ACC_OK, "Open" if childId else "")
+        return (wx.ACC_OK, tr("Open") if childId else "")
 
     def GetValue(self, childId):
         return (wx.ACC_OK, "")

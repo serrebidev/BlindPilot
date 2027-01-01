@@ -138,3 +138,35 @@ def test_pressing_keys_says_who_has_them(bar):
         assert dialog.key == "" and not dialog.ok.IsEnabled()
     finally:
         dialog.Destroy()
+
+
+@pytest.mark.skipif("gtk3" not in wx.PlatformInfo, reason="only GTK misses these keys")
+def test_ctrl_shift_digit_runs_its_menu_command_once_on_linux(wx_app):
+    frame = wx.Frame(None)
+    try:
+        menu, sub = wx.Menu(), wx.Menu()
+        usage = sub.Append(wx.ID_ANY, "&Usage\tCtrl+Shift+4")
+        menu.AppendSubMenu(sub, "&More")
+        check = menu.AppendCheckItem(wx.ID_ANY, "&Check\tCtrl+Shift+5")
+        menu.Append(wx.ID_ANY, "&Letter\tCtrl+Shift+Y")
+        menu_bar = wx.MenuBar()
+        menu_bar.Append(menu, "&Utilities")
+        frame.SetMenuBar(menu_bar)
+        ran = []
+        frame.Bind(wx.EVT_MENU, lambda event: ran.append(event.GetId()))
+
+        def press(key, shift=True):
+            event = wx.KeyEvent(wx.wxEVT_CHAR_HOOK)
+            event.SetKeyCode(ord(key))
+            event.SetControlDown(True)
+            event.SetShiftDown(shift)
+            return shortcuts.press_shifted_digit(frame, event)
+
+        assert press("4") and ran == [usage.GetId()]
+        assert press("5") and check.IsChecked() and ran[1:] == [check.GetId()]
+        # What the menus or the key table already run is left to them.
+        assert not press("Y") and not press("4", shift=False) and not press("6")
+        usage.Enable(False)
+        assert not press("4") and len(ran) == 2
+    finally:
+        frame.Destroy()

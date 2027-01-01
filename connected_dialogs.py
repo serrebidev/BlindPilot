@@ -42,7 +42,7 @@ def _parse_mcp_servers(path: Path, source: str) -> list[ConnectedServer]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return [ConnectedServer("", source, "", False, "Config is not valid JSON.")]
+        return [ConnectedServer("", source, "", False, tr("Config is not valid JSON."))]
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     if not isinstance(servers, dict):
         return []
@@ -55,9 +55,9 @@ def _parse_mcp_servers(path: Path, source: str) -> list[ConnectedServer]:
         if command:
             transport = command
         elif url:
-            transport = "Remote (URL)"
+            transport = tr("Remote (URL)")
         else:
-            transport = "No command or URL"
+            transport = tr("No command or URL")
         found.append(ConnectedServer(str(name), source, transport, True))
     return found
 
@@ -67,7 +67,7 @@ def _parse_copilot_mcp(path: Path, source: str) -> list[ConnectedServer]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return [ConnectedServer("", source, "", False, "Config is not valid JSON.")]
+        return [ConnectedServer("", source, "", False, tr("Config is not valid JSON."))]
     if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
         return _parse_mcp_servers(path, source)
     if isinstance(data, list):
@@ -75,10 +75,10 @@ def _parse_copilot_mcp(path: Path, source: str) -> list[ConnectedServer]:
         for index, spec in enumerate(data):
             if not isinstance(spec, dict):
                 continue
-            name = str(spec.get("name") or f"server {index + 1}")
+            name = str(spec.get("name") or tr("server {number}", number=index + 1))
             command = str(spec.get("command") or "")
             url = str(spec.get("url") or "")
-            transport = command or ("Remote (URL)" if url else "No command or URL")
+            transport = command or (tr("Remote (URL)") if url else tr("No command or URL"))
             found.append(ConnectedServer(name, source, transport, True))
         return found
     return []
@@ -100,7 +100,7 @@ def _parse_codex_mcp_servers(path: Path, source: str) -> list[ConnectedServer]:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
     except (OSError, ValueError):
-        return [ConnectedServer("", source, "", False, "Config is not valid TOML.")]
+        return [ConnectedServer("", source, "", False, tr("Config is not valid TOML."))]
     servers = data.get("mcp_servers") if isinstance(data, dict) else None
     if not isinstance(servers, dict):
         return []
@@ -113,13 +113,13 @@ def _parse_codex_mcp_servers(path: Path, source: str) -> list[ConnectedServer]:
         if command:
             transport = command
         elif url:
-            transport = "Remote (URL)"
+            transport = tr("Remote (URL)")
         else:
-            transport = "No command or URL"
+            transport = tr("No command or URL")
         turned_off = spec.get("enabled") is False
         found.append(
             ConnectedServer(
-                str(name), source, transport, not turned_off, "Turned off" if turned_off else ""
+                str(name), source, transport, not turned_off, tr("Turned off") if turned_off else ""
             )
         )
     return found
@@ -131,7 +131,7 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
     notes: list[str] = []
     candidates: list[tuple[Path, str, str]] = []
     if cwd:
-        candidates.append((Path(cwd) / ".mcp.json", "Claude Code, this folder", "this folder"))
+        candidates.append((Path(cwd) / ".mcp.json", tr("Claude Code, this folder"), "this folder"))
     candidates.append(
         (Path.home() / ".copilot" / "mcp-config.json", "Copilot CLI", "Applies to every project")
     )
@@ -140,7 +140,7 @@ def list_connected_tools(cwd: str | None) -> tuple[list[ConnectedServer], list[s
     if cwd:
         project_codex = Path(cwd) / ".codex" / "config.toml"
         if project_codex.resolve() != codex_config.resolve():
-            candidates.append((project_codex, "Codex, this folder", "this folder"))
+            candidates.append((project_codex, tr("Codex, this folder"), "this folder"))
     for path, backend, _scope in candidates:
         if not os.path.isfile(path):
             continue
@@ -173,13 +173,17 @@ def empty_tools_lines() -> list[str]:
     empty list names every file it looked in and the command that adds to it.
     """
     return [
-        "No connected tools are set up yet.",
-        "Claude Code tools come from .mcp.json in the project folder. Add one "
-        "with Claude Code's /mcp command, or by editing that file.",
-        "Codex tools come from the [mcp_servers] section of Codex's "
-        "config.toml. Add one there, or with Codex's own settings.",
-        "Copilot tools come from mcp-config.json in the .copilot folder in your home folder.",
-        "After adding a server to a file, choose Refresh and it appears here without reopening.",
+        tr("No connected tools are set up yet."),
+        tr(
+            "Claude Code tools come from .mcp.json in the project folder. Add one with Claude Code's /mcp command, or by editing that file."
+        ),
+        tr(
+            "Codex tools come from the [mcp_servers] section of Codex's config.toml. Add one there, or with Codex's own settings."
+        ),
+        tr("Copilot tools come from mcp-config.json in the .copilot folder in your home folder."),
+        tr(
+            "After adding a server to a file, choose Refresh and it appears here without reopening."
+        ),
     ]
 
 
@@ -211,8 +215,9 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
             self.list = wx.ListBox(self)
             self.list.SetName(tr("Connected tools"))
             self.list.SetHelpText(
-                "Servers from the config files BlindPilot knows. Refresh reads "
-                "them again after you add one."
+                tr(
+                    "Servers from the config files BlindPilot knows. Refresh reads them again after you add one."
+                )
             )
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             self._keys: list[str] = []
@@ -264,7 +269,12 @@ def show_connected_tools_dialog(parent, cwd: str | None, speak: Callable[[str], 
                 keys += [f"empty:{number}" for number in range(len(empty))]
                 folders += [Path(cwd) if cwd else Path.home()] * len(empty)
             for server in servers:
-                line = f"{server.name} ({server.transport}), in {server.source}"
+                line = tr(
+                    "{name} ({transport}), in {source}",
+                    name=server.name,
+                    transport=server.transport,
+                    source=server.source,
+                )
                 if server.note:
                     line += f", {server.note}"
                 lines.append(line)
@@ -307,7 +317,7 @@ def open_session_rows(frame) -> list[tuple[str, str, bool]]:
     rows = []
     book = frame.notebook  # a wx.Simplebook, which has no GetPages
     for page in (book.GetPage(i) for i in range(book.GetPageCount())):
-        title = getattr(page, "tab_title", None) or getattr(page, "cwd", "") or "Session"
+        title = getattr(page, "tab_title", None) or getattr(page, "cwd", "") or tr("Session")
         session_id = str(getattr(page, "_session_id", "") or "")
         running = bool(getattr(page, "_run_in_progress", None) and page._run_in_progress())
         rows.append((str(title), session_id, running))
@@ -331,10 +341,12 @@ def show_open_sessions_dialog(parent, frame, speak: Callable[[str], None]) -> No
             outer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             rows = open_session_rows(frame)
             if not rows:
-                self.list.Append("No sessions are open.")
+                self.list.Append(tr("No sessions are open."))
             for label, session_id, running in rows:
-                suffix = ", running" if running else ""
-                self.list.Append(f"{label}, {session_id or 'no session yet'}{suffix}")
+                row = [label, session_id or tr("no session yet")]
+                if running:
+                    row.append(tr("running"))
+                self.list.Append(", ".join(row))
             self.list.SetSelection(0)
             outer.Add(
                 wx.StaticText(

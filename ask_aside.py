@@ -16,7 +16,7 @@ from dialog_tasks import TaskSlot
 
 def aside_settings(history: list[dict], question: str, model: str) -> GenerationSettings:
     if not question.strip():
-        raise ValueError("Type a question first.")
+        raise ValueError(tr("Type a question first."))
     messages = [
         {
             "role": "system",
@@ -59,12 +59,15 @@ class AskAsideDialog(wx.Dialog):
         )
         note.Wrap(self.FromDIP(650))
         outer.Add(note, 0, wx.ALL | wx.EXPAND, pad)
-        for label, name in (("&Account:", "Aside account"), ("&Model:", "Aside model")):
+        for label, name, is_account in (
+            (tr("&Account:"), tr("Aside account"), True),
+            (tr("&Model:"), tr("Aside model"), False),
+        ):
             outer.Add(wx.StaticText(self, label=label), 0, wx.LEFT | wx.RIGHT, pad)
             control = wx.Choice(self)
             control.SetName(name)
             outer.Add(control, 0, wx.EXPAND | wx.ALL, pad)
-            if name == "Aside account":
+            if is_account:
                 self.account = control
             else:
                 self.model = control
@@ -112,15 +115,15 @@ class AskAsideDialog(wx.Dialog):
 
     def _loaded(self, result, error):
         if error:
-            self._status(f"Could not load accounts: {error}")
+            self._status(tr("Could not load accounts: {error}", error=error))
             return
         self._accounts, self._models, self._service = result
-        self.account.Set(["Choose an account", *[account.name for account in self._accounts]])
+        self.account.Set([tr("Choose an account"), *[account.name for account in self._accounts]])
         self.account.SetSelection(0)
         self._status(
-            "Choose an account and model before asking."
+            tr("Choose an account and model before asking.")
             if self._accounts
-            else "Add an account and refresh its models under Chat before using Ask Aside."
+            else tr("Add an account and refresh its models under Chat before using Ask Aside.")
         )
 
     def _select_account(self, event):
@@ -140,7 +143,7 @@ class AskAsideDialog(wx.Dialog):
             return
         account_index, model_index = self.account.GetSelection(), self.model.GetSelection()
         if account_index <= 0 or model_index == wx.NOT_FOUND:
-            self._status("Choose an account and model first.")
+            self._status(tr("Choose an account and model first."))
             return
         try:
             settings = aside_settings(
@@ -158,7 +161,7 @@ class AskAsideDialog(wx.Dialog):
         for control in (self.ask, self.account, self.model):
             control.Disable()
         self.stop.Enable()
-        self._status(f"Asking {account.name}, {settings.model}.")
+        self._status(tr("Asking {account}, {model}.", account=account.name, model=settings.model))
 
         service = self._service
 
@@ -175,11 +178,11 @@ class AskAsideDialog(wx.Dialog):
             self.model.Enable()
             self.stop.Disable()
             self._status(
-                f"Aside failed: {error}"
+                tr("Aside failed: {error}", error=error)
                 if error
-                else "Aside stopped."
+                else tr("Aside stopped.")
                 if cancel.is_set()
-                else "Aside answer ready."
+                else tr("Aside answer ready.")
             )
 
         self._tasks.start(work, done)
@@ -196,7 +199,7 @@ class AskAsideDialog(wx.Dialog):
         self.ask.Enable()
         self.account.Enable()
         self.model.Enable()
-        self._status("Aside stopped.")
+        self._status(tr("Aside stopped."))
 
     def _close(self, event):
         self._closed = True

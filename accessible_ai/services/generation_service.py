@@ -2,14 +2,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from time import monotonic
 from threading import Event
 
 import httpx
+
+from localization import tr
 
 from accessible_ai import web_tools
 from accessible_ai.models import Account, GenerationSettings, StreamEvent
 from accessible_ai.providers.base import ProviderError
 from accessible_ai.providers.factory import create_provider
+from accessible_ai.providers.usage import total_usage
 from accessible_ai.storage.credentials import CredentialStore
 
 
@@ -31,6 +35,8 @@ class GenerationService:
             settings = replace(settings, tool_executor=tool_executor)
         provider = create_provider(account, self.credentials)
         started = False
+        began = monotonic()
+        requests: list[dict] = []
         for attempt in range(3):
             if cancel.is_set():
                 return
@@ -38,6 +44,13 @@ class GenerationService:
                 for event in provider.generate(settings, cancel):
                     if cancel.is_set():
                         return
+                    if event.kind == "usage":
+                        requests.append(event.metadata)
+                        continue
+                    if event.kind == "done":
+                        yield StreamEvent(
+                            "usage", metadata=total_usage(requests, monotonic() - began)
+                        )
                     if event.metadata.get("batch_id") or event.metadata.get("record"):
                         started = True
                     if event.kind not in {"status", "headers"} and (
@@ -62,7 +75,7 @@ class GenerationService:
                     )
                     yield StreamEvent(
                         "status",
-                        "Answered without web search. This model does not take tools.",
+                        tr("Answered without web search. This model does not take tools."),
                         metadata={"record": True},
                     )
                     continue
@@ -76,7 +89,11 @@ class GenerationService:
                         delay = min(30.0, max(delay, exc.retry_after))
                 yield StreamEvent(
                     "status",
-                    f"Service unavailable. Retrying in {delay:g} seconds, retry {attempt + 1} of 2.",
+                    tr(
+                        "Service unavailable. Retrying in {delay} seconds, retry {attempt} of 2.",
+                        delay=f"{delay:g}",
+                        attempt=attempt + 1,
+                    ),
                 )
                 if cancel.wait(delay):
                     return

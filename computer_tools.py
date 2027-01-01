@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from computer_use import BUTTONS, ComputerUseError, ControlRef, png_size
+from localization import tr
 
 MAX_ACTIONS_PER_TURN = 25
 
@@ -170,6 +171,12 @@ class ComputerUseExecutor:
         self.session.click(x, y, args.get("button") or "left", args.get("count") or 1)
         return f"Clicked {args['control'].strip()}."
 
+    def _rehearsed(self, action: str, fields: dict[str, str]) -> str:
+        """Say what would happen in the person's language; tell the model in English."""
+        if self.speak:
+            self.speak(tr("Rehearsal. Would {action}", action=tr(action, **fields)))
+        return f"Rehearsal. Would {action.format(**fields)}. No action taken."
+
     def run(self, name: str, args: dict[str, Any]) -> str:
         """Run one tool call; the result becomes the tool's reply text."""
         if self.bound_hit():
@@ -191,37 +198,34 @@ class ComputerUseExecutor:
             if self._stopped():
                 return "Stopped."
             if name == "list_controls":
-                label = "Read the accessible controls and send their names to the model"
+                shown = tr("Read the accessible controls and send their names to the model")
             elif name == "see_window":
-                label = "Take a picture of the window and send it to the model"
+                shown = tr("Take a picture of the window and send it to the model")
             elif name == "click":
-                label = _click_label(args)
+                action = _click_action(args)
+                fields = {"control": args["control"].strip()}
                 if self.rehearse:
-                    label = f"Rehearsal. Would {label}"
-                    if self.speak:
-                        self.speak(label)
-                    return label + ". No action taken."
+                    return self._rehearsed(action, fields)
+                shown = tr(action, **fields)
             else:
                 number = args.get("number", 0)
                 if type(number) is not int or number not in self.controls:
                     return "List controls first and choose a number from that list."
-                label = ("Press " if name == "press_control" else "Set text on ") + self.controls[
-                    number
-                ].describe()
+                fields = {"control": self.controls[number].describe()}
+                action = "Press {control}"
                 if name == "set_control_text":
-                    label += f" to {args['text']!r}"
+                    action = "Set text on {control} to {text}"
+                    fields["text"] = repr(args["text"])
                 if self.rehearse:
-                    label = f"Rehearsal. Would {label}"
-                    if self.speak:
-                        self.speak(label)
-                    return label + ". No action taken."
+                    return self._rehearsed(action, fields)
+                shown = tr(action, **fields)
             if title:
-                label = f"{title}. {label}"
+                shown = f"{title}. {shown}"
             if self.ask is not None:
-                if not self.ask(label):
+                if not self.ask(shown):
                     return "Skipped. The user did not approve."
             elif self.speak:
-                self.speak(label)
+                self.speak(shown)
             if self._stopped():
                 return "Stopped."
             if name == "list_controls":
@@ -252,11 +256,14 @@ class ComputerUseExecutor:
             return f"Could not act: {exc}"
 
 
-def _click_label(args: dict[str, Any]) -> str:
-    kind = {"right": "Right click", "middle": "Middle click"}.get(args.get("button") or "")
-    if args.get("count") == 2:
-        kind = "Double click" if kind is None else f"{kind} twice"
-    return f"{kind or 'Click'} {args['control'].strip()}"
+def _click_action(args: dict[str, Any]) -> str:
+    """The English text for this click, which is also what looks up its translation."""
+    twice = args.get("count") == 2
+    if args.get("button") == "right":
+        return "Right click twice {control}" if twice else "Right click {control}"
+    if args.get("button") == "middle":
+        return "Middle click twice {control}" if twice else "Middle click {control}"
+    return "Double click {control}" if twice else "Click {control}"
 
 
 def desktop_reply(event: dict, executor: ComputerUseExecutor | None = None) -> dict | None:

@@ -90,3 +90,39 @@ def test_settings_rule_lines_name_their_files(tmp_path, monkeypatch):
 def test_settings_rule_lines_empty_without_files(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "missing"))
     assert app._claude_settings_rule_lines(str(tmp_path)) == []
+
+
+def test_a_shared_allow_rule_waits_until_the_folder_is_trusted(tmp_path, monkeypatch):
+    """Claude Code 2.1.358 ignores these, and asks about the repository, not a subfolder."""
+    claude_home = tmp_path / "claude"
+    claude_home.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_home))
+    repo = tmp_path / "repo"
+    cwd = repo / "sub"
+    (cwd / ".claude").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    shared = cwd / ".claude" / "settings.json"
+    rules = {"allow": ["Bash(make)"], "deny": ["Bash(rm:*)"], "additionalDirectories": ["/x"]}
+    shared.write_text(json.dumps({"permissions": rules}), encoding="utf-8")
+    allow = [f"Allow: Bash(make) (from {shared})", f"Work in the folder /x (from {shared})"]
+    deny = f"Never allow: Bash(rm:*) (from {shared})"
+
+    def lines(config):
+        (claude_home / ".claude.json").write_text(config, encoding="utf-8")
+        return app._claude_settings_rule_lines(str(cwd))
+
+    def trusting(folder):
+        return json.dumps({"projects": {str(folder): {"hasTrustDialogAccepted": True}}})
+
+    for config in ("{}", trusting(cwd), trusting(tmp_path)):
+        first, note, *rest = lines(config)
+        assert first == deny and rest == allow
+        assert note.startswith("Claude Code ignores these rules until you trust this folder.")
+    assert lines("{ half written")[1].startswith("BlindPilot could not check")
+    assert lines(trusting(repo)) == [deny, *allow]
+
+    # A linked worktree is trusted with the repository it belongs to.
+    (repo / ".git").rmdir()
+    main = tmp_path / "main"
+    (repo / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'x'}\n", encoding="utf-8")
+    assert lines(trusting(main)) == [deny, *allow]

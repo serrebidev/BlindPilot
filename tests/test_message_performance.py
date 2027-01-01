@@ -193,17 +193,18 @@ def test_quota_only_uses_successful_usage_reports(monkeypatch):
     assert google_backend.antigravity_quota_lines("agy") == []
 
 
-def test_chat_speech_modes_do_not_queue_full_documents(chat, monkeypatch):
+def test_chat_speech_modes_speak_all_of_a_long_answer_or_none_of_it(chat, monkeypatch):
     spoken = []
     monkeypatch.setattr(chat, "_response_announcements_allowed", lambda: True)
     chat._speak = spoken.append
     chat._queue_response_announcement("x" * 50000)
-    assert len(chat.assistant_announcement_buffer) < 1100
     chat._flush_response_announcement()
-    assert len(spoken) == 1 and "More in History" in spoken[0]
+    assert spoken == []  # no sentence has ended yet
+    chat._flush_response_announcement(finished=True)
+    assert spoken == ["x" * 50000 + "."]
     chat._set_speech_mode("Off")
     chat._queue_response_announcement("quiet")
-    chat._flush_response_announcement()
+    chat._flush_response_announcement(finished=True)
     assert len(spoken) == 1
 
 

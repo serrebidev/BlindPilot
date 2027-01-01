@@ -345,6 +345,7 @@ def test_attachments_are_built_into_a_request_for_any_account(tmp_path):
         current_system_prompt="",
         current_profile=None,
         db=db,
+        model_service=SimpleNamespace(model_details=lambda _account, _model: {}),
     )
     for provider in (PROVIDER_DEEPSEEK, PROVIDER_COMMAND_CODE):
         account = Account(id=1, name="a", provider=provider)

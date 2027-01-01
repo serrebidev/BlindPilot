@@ -8,8 +8,51 @@ from pathlib import PurePath
 from threading import Event
 from typing import Any
 
-from accessible_ai.models import PROVIDER_OPENAI, GenerationSettings, MessageAttachment, StreamEvent
+import httpx
+
+from accessible_ai.models import (
+    PROVIDER_DEEPSEEK,
+    PROVIDER_GEMINI,
+    PROVIDER_KIMI,
+    PROVIDER_MOONSHOT,
+    PROVIDER_OLLAMA,
+    PROVIDER_OLLAMA_CLOUD,
+    PROVIDER_OPENAI,
+    PROVIDER_OPENROUTER,
+    PROVIDER_VENICE,
+    PROVIDER_XAI,
+    PROVIDER_Z_AI,
+    GenerationSettings,
+    MessageAttachment,
+    StreamEvent,
+)
 from accessible_ai.providers.base import BaseProvider, ProviderError, content_to_text, iter_sse_json
+from accessible_ai.providers.effort import fit_effort, requested_effort
+from accessible_ai.providers.usage import read_usage
+from localization import tr
+
+
+# These document `stream_options.include_usage`. The rest send usage unasked
+# or do not document the option, and an unknown key can fail a request.
+STREAM_USAGE_PROVIDERS = {
+    PROVIDER_GEMINI,
+    PROVIDER_KIMI,
+    PROVIDER_MOONSHOT,
+    PROVIDER_OLLAMA,
+    PROVIDER_OLLAMA_CLOUD,
+    PROVIDER_OPENAI,
+    PROVIDER_VENICE,
+    PROVIDER_XAI,
+}
+
+# These document sending `reasoning_content` back, in the tool loop and with
+# earlier answers. DeepSeek is the one that refuses a request without it.
+REASONING_CONTENT_PROVIDERS = {
+    PROVIDER_DEEPSEEK,
+    PROVIDER_KIMI,
+    PROVIDER_MOONSHOT,
+    PROVIDER_Z_AI,
+}
 
 
 TEXT_EXTENSIONS = {
@@ -56,8 +99,8 @@ def incomplete_notice(response: dict[str, Any]) -> str:
     """Why a Responses answer ended early."""
     reason = (response.get("incomplete_details") or {}).get("reason")
     if reason == "max_output_tokens":
-        return LENGTH_LIMIT_NOTICE
-    return f"Response incomplete: {reason}"
+        return tr(LENGTH_LIMIT_NOTICE)
+    return tr("Response incomplete: {reason}", reason=reason)
 
 
 # A refusal of one profile's options doesn't rule out a different effort
@@ -134,7 +177,7 @@ def _raise_choice_error(choice: dict[str, Any]) -> None:
         detail = error.get("message") or str(error)
     else:
         detail = str(error)
-    raise ProviderError(f"Provider stream error: {detail}")
+    raise ProviderError(tr("Provider stream error: {detail}", detail=detail))
 
 
 def attachment_content_part(attachment: MessageAttachment) -> dict[str, Any]:
@@ -249,15 +292,17 @@ def attachment_source_block(attachment: MessageAttachment) -> dict[str, Any]:
 def reasoning_text(payload: dict[str, Any]) -> str:
     """The thinking in one delta or one finished message, as plain text.
 
-    Providers write this two ways: a bare ``reasoning`` string, and the newer
-    ``reasoning_details`` list, whose entries are the thinking proper, a
-    summary of it, or an encrypted block that has no readable text at all.
-    Both are read, because a single response can carry either.
+    Providers write this three ways: a bare ``reasoning_content`` or
+    ``reasoning`` string, and the newer ``reasoning_details`` list, whose
+    entries are the thinking proper, a summary of it, or an encrypted block
+    that has no readable text at all. Only the first found is read, because
+    one response can carry the same words in several of them.
     """
+    for name in ("reasoning_content", "reasoning"):
+        direct = payload.get(name)
+        if isinstance(direct, str) and direct:
+            return direct
     parts: list[str] = []
-    direct = payload.get("reasoning")
-    if isinstance(direct, str) and direct:
-        parts.append(direct)
     details = payload.get("reasoning_details")
     for detail in details if isinstance(details, list) else []:
         if not isinstance(detail, dict):
@@ -270,6 +315,29 @@ def reasoning_text(payload: dict[str, Any]) -> str:
         if isinstance(text, str) and text:
             parts.append(text)
     return "".join(parts)
+
+
+def merge_reasoning_details(kept: list[dict[str, Any]], payload: dict[str, Any]) -> None:
+    """Add one delta's ``reasoning_details`` to the blocks it continues.
+
+    OpenRouter takes the blocks back only as the model made them, so the
+    pieces of one block, which share an index, are joined into one again.
+    """
+    details = payload.get("reasoning_details")
+    for detail in details if isinstance(details, list) else []:
+        if not isinstance(detail, dict):
+            continue
+        last = kept[-1] if kept else {}
+        if detail.get("index") is None or any(
+            last.get(key) != detail.get(key) for key in ("index", "type")
+        ):
+            kept.append(dict(detail))
+            continue
+        for key, value in detail.items():
+            if key in {"text", "summary", "data"} and isinstance(value, str):
+                last[key] = (last.get(key) or "") + value
+            elif value is not None:
+                last[key] = value
 
 
 class ToolCallCollector:
@@ -291,8 +359,9 @@ class ToolCallCollector:
         self._named: dict[str, str] = {}
         # Only a call's first fragment has to carry its id; the rest name its index.
         self._id_at: dict[int, str] = {}
-        # Assembled calls, in order: {"id", "name", "arguments"}.
-        self.calls: list[dict[str, str]] = []
+        # Assembled calls, in order: {"id", "name", "arguments"}, and the
+        # provider's own "extra_content" when a call came with one.
+        self.calls: list[dict[str, Any]] = []
 
     def absorb(self, payload: dict[str, Any]) -> list[str]:
         """Take in one delta or message. Returns anything newly worth saying."""
@@ -322,12 +391,15 @@ class ToolCallCollector:
             fragment = str(function.get("arguments") or "")
         slot = next((c for c in self.calls if c["id"] == key), None)
         if slot is None:
-            self.calls.append({"id": key, "name": name, "arguments": fragment})
+            slot = {"id": key, "name": name, "arguments": fragment}
+            self.calls.append(slot)
         else:
             if name and not slot["name"]:
                 slot["name"] = name
             if fragment:
                 slot["arguments"] += fragment
+        if call.get("extra_content"):
+            slot["extra_content"] = call["extra_content"]
 
     @staticmethod
     def _call_name(call: dict[str, Any]) -> str:
@@ -343,13 +415,13 @@ class ToolCallCollector:
     def _announcement(cls, name: str) -> str:
         if name.startswith(cls.SERVER_PREFIX):
             spoken = name[len(cls.SERVER_PREFIX) :].replace("experimental__", "")
-            return f"Running {spoken.replace('_', ' ')}"
+            return tr("Running {name}", name=spoken.replace("_", " "))
         spoken = {
-            "web_search": "Searching the web",
-            "fetch_page": "Reading a web page",
-            "current_time": "Checking the date and time",
+            "web_search": tr("Searching the web"),
+            "fetch_page": tr("Reading a web page"),
+            "current_time": tr("Checking the date and time"),
         }.get(name)
-        return spoken or f"The model asked to run {name}"
+        return spoken or tr("The model asked to run {name}", name=name)
 
     def client_side_names(self) -> set[str]:
         """Names of calls this application would have had to run itself."""
@@ -396,7 +468,7 @@ class SourceCollector:
         """
         if not self._by_url:
             return ""
-        lines = [f"Sources ({len(self._by_url)}):"]
+        lines = [tr("Sources ({count}):", count=len(self._by_url))]
         for number, (url, title) in enumerate(self._by_url.items(), start=1):
             lines.append(f"{number}. {title or url}" + (f" - {url}" if title else ""))
         return "\n".join(lines)
@@ -420,6 +492,7 @@ class ProtocolMixin(BaseProvider):
         for item in data:
             if isinstance(item, dict) and isinstance(item.get("id"), str):
                 models.append(item["id"])
+                self.note_model_details(item["id"], item)
             elif isinstance(item, str):
                 models.append(item)
         return sorted(set(models), key=str.casefold)
@@ -433,6 +506,45 @@ class ProtocolMixin(BaseProvider):
         url = self.build_url(self.account.chat_endpoint)
         headers = self.headers()
         messages = chat_messages(settings.messages)
+        provider = self.account.provider
+        effort, notice = "", ""
+        if provider not in {PROVIDER_OPENAI, PROVIDER_OPENROUTER}:
+            effort, notice = fit_effort(
+                provider,
+                settings.model,
+                requested_effort(settings.reasoning),
+                settings.model_details,
+            )
+        host = httpx.URL(url).host
+        deepseek = provider == PROVIDER_DEEPSEEK or host == "api.deepseek.com"
+        returns_reasoning = deepseek or provider in REASONING_CONTENT_PROVIDERS
+        thinking_off = False
+        if returns_reasoning:
+            for source, sent in zip(settings.messages, messages, strict=True):
+                if sent["role"] == "assistant" and source.get("reasoning"):
+                    sent["reasoning_content"] = source["reasoning"]
+            # With tools, DeepSeek answers 400 unless every earlier answer comes
+            # with its thinking. Chats from before it was saved have none, so
+            # those go on without thinking rather than without tools.
+            thinking_off = (
+                deepseek
+                and bool(settings.tools or self.account.custom_body.get("tools"))
+                and any(
+                    sent["role"] == "assistant" and "reasoning_content" not in sent
+                    for sent in messages
+                )
+            )
+        if thinking_off:
+            if effort != "none":
+                notice = tr(
+                    "Answering without thinking, because earlier answers in this chat have no "
+                    "saved thinking."
+                )
+            effort = ""
+        if notice:
+            # An old chat stays one, so that is worth saying only the first time.
+            once = {"once": "thinking_off"} if thinking_off else {}
+            yield StreamEvent("status", text=notice, metadata=once)
 
         def build_body() -> dict[str, Any]:
             body: dict[str, Any] = dict(self.account.custom_body)
@@ -456,11 +568,18 @@ class ProtocolMixin(BaseProvider):
             # Only sent when something asked for them, so a provider that rejects
             # a key it does not know never sees one.
             if settings.reasoning:
-                if self.account.provider == PROVIDER_OPENAI:
-                    if effort := settings.reasoning.get("effort"):
-                        body["reasoning_effort"] = effort
-                else:
+                if provider == PROVIDER_OPENAI:
+                    if asked := settings.reasoning.get("effort"):
+                        body["reasoning_effort"] = asked
+                elif provider == PROVIDER_OPENROUTER:
                     body["reasoning"] = settings.reasoning
+            if effort:
+                body["reasoning_effort"] = effort
+            if thinking_off:
+                body["thinking"] = {"type": "disabled"}
+                body.pop("reasoning_effort", None)
+            if settings.streaming and provider in STREAM_USAGE_PROVIDERS:
+                body.setdefault("stream_options", {"include_usage": True})
             if settings.tools:
                 body["tools"] = settings.tools
             if settings.plugins:
@@ -474,6 +593,9 @@ class ProtocolMixin(BaseProvider):
         for _round in range(30):
             tools = ToolCallCollector()
             round_text = ""
+            round_reasoning = ""
+            details: list[dict[str, Any]] = []
+            used: dict[str, Any] = {}
             body = build_body()
             with self.client() as client:
                 if settings.streaming:
@@ -481,6 +603,9 @@ class ProtocolMixin(BaseProvider):
                         self.raise_for_status(response)
                         yield StreamEvent("headers", metadata=dict(response.headers))
                         for data in iter_sse_json(response, cancel):
+                            # Read before the choices: the chunk that carries it
+                            # has none. Some send a running total, so the last wins.
+                            used = read_usage(provider, data) or used
                             choices = data.get("choices")
                             if not isinstance(choices, list) or not choices:
                                 continue
@@ -496,7 +621,9 @@ class ProtocolMixin(BaseProvider):
                             # interleaved with the answer, so it is reported as its
                             # own kind rather than mixed into the response text.
                             thinking = reasoning_text(delta)
+                            merge_reasoning_details(details, delta)
                             if thinking:
+                                round_reasoning += thinking
                                 yield StreamEvent("reasoning", text=thinking)
                             for announcement in tools.absorb(delta):
                                 yield StreamEvent("tool", text=announcement)
@@ -512,6 +639,8 @@ class ProtocolMixin(BaseProvider):
                     self.raise_for_status(response)
                     yield StreamEvent("headers", metadata=dict(response.headers))
                     data = response.json()
+                    if isinstance(data, dict):
+                        used = read_usage(provider, data)
                     choices = data.get("choices", []) if isinstance(data, dict) else []
                     if choices and isinstance(choices[0], dict):
                         _raise_choice_error(choices[0])
@@ -519,7 +648,9 @@ class ProtocolMixin(BaseProvider):
                         message = choices[0].get("message", {})
                         if isinstance(message, dict):
                             thinking = reasoning_text(message)
+                            merge_reasoning_details(details, message)
                             if thinking:
+                                round_reasoning = thinking
                                 yield StreamEvent("reasoning", text=thinking)
                             for announcement in tools.absorb(message):
                                 yield StreamEvent("tool", text=announcement)
@@ -530,16 +661,30 @@ class ProtocolMixin(BaseProvider):
                                 received_text = True
                                 round_text = text
                                 yield StreamEvent("text", text=text)
+            if used:
+                yield StreamEvent("usage", metadata=used)
             if tool_executor is None or not tools.client_side_names() or cancel.is_set():
                 break
-            self._run_tools_and_extend(messages, tools, tool_executor, round_text)
+            thought: dict[str, Any] = {}
+            if details:
+                thought["reasoning_details"] = details
+            elif (
+                round_reasoning
+                and returns_reasoning
+                or (
+                    # Required while it thinks, even when it had nothing to say.
+                    deepseek and not thinking_off and effort != "none"
+                )
+            ):
+                thought["reasoning_content"] = round_reasoning
+            self._run_tools_and_extend(messages, tools, tool_executor, round_text, thought)
         listed = sources.listing()
         if listed:
             yield StreamEvent("sources", text=listed, metadata={"sources": sources.as_list()})
         if cut_off:
             # Otherwise a sentence that stops mid-word is announced as complete.
             # Recorded into History so the reason is still there afterwards.
-            yield StreamEvent("status", text=LENGTH_LIMIT_NOTICE, metadata={"record": True})
+            yield StreamEvent("status", text=tr(LENGTH_LIMIT_NOTICE), metadata={"record": True})
         if not received_text and not cancel.is_set():
             raise ProviderError(self._empty_response_reason(tools, executor=tool_executor))
         yield StreamEvent("done")
@@ -550,12 +695,14 @@ class ProtocolMixin(BaseProvider):
         tools: ToolCallCollector,
         tool_executor: Callable[[str, dict[str, Any]], str],
         said: str = "",
+        thought: dict[str, Any] | None = None,
     ) -> None:
         """Run one round of client calls and append them to the message list.
 
         The assistant's tool-calls message goes back with the very calls the
         provider returned, and each result follows as a ``tool`` message, so
-        the next request resumes the turn where it left off.
+        the next request resumes the turn where it left off. ``thought`` is the
+        round's thinking, under the key the provider wants it back.
         """
         assembled = [
             {
@@ -565,13 +712,17 @@ class ProtocolMixin(BaseProvider):
                     "name": call["name"],
                     "arguments": call["arguments"] or "{}",
                 },
+                # Gemini's thought signature, without which it refuses the call.
+                **({"extra_content": call["extra_content"]} if "extra_content" in call else {}),
             }
             for call in tools.calls
             if call["name"] and not call["name"].startswith(tools.SERVER_PREFIX)
         ]
         if not assembled:
             return
-        messages.append({"role": "assistant", "content": said, "tool_calls": assembled})
+        messages.append(
+            {"role": "assistant", "content": said, "tool_calls": assembled, **(thought or {})}
+        )
         for call in assembled:
             try:
                 arguments = json.loads(call["function"]["arguments"] or "{}")
@@ -599,13 +750,13 @@ class ProtocolMixin(BaseProvider):
         if executor is not None and pending:
             pending = set()
         if pending:
-            return (
-                "The model ended its turn asking to run "
-                + ", ".join(sorted(pending))
-                + ", which this chat window does not run. Turn on the matching OpenRouter tool "
-                "in the conversation profile, and OpenRouter will run it instead."
+            return tr(
+                "The model ended its turn asking to run {tools}, which this chat window does not "
+                "run. Turn on the matching OpenRouter tool in the conversation profile, and "
+                "OpenRouter will run it instead.",
+                tools=", ".join(sorted(pending)),
             )
-        return "The provider completed the request without returning any text."
+        return tr("The provider completed the request without returning any text.")
 
     def generate_responses(
         self,
@@ -686,13 +837,15 @@ class ProtocolMixin(BaseProvider):
                 ):
                     if "summary" in refused and "summary" in reasoning and "effort" in reasoning:
                         reasoning = {k: v for k, v in reasoning.items() if k != "summary"}
-                        yield StreamEvent("status", text="Retrying without a thinking summary.")
+                        yield StreamEvent("status", text=tr("Retrying without a thinking summary."))
                         continue
                     _REASONING_REFUSED.add(refusal_key())
                     reasoning = None
                     yield StreamEvent(
                         "status",
-                        text="This model does not take thinking settings, so it answered without them.",
+                        text=tr(
+                            "This model does not take thinking settings, so it answered without them."
+                        ),
                     )
                     continue
                 raise
@@ -744,6 +897,10 @@ class ProtocolMixin(BaseProvider):
                     yield StreamEvent("headers", metadata=dict(response.headers))
                     for data in iter_sse_json(response, cancel):
                         event_type = data.get("type")
+                        if event_type in {"response.completed", "response.incomplete"} and (
+                            used := read_usage(self.account.provider, data.get("response") or {})
+                        ):
+                            yield StreamEvent("usage", metadata=used)
                         if event_type == "response.output_text.delta":
                             delta = data.get("delta")
                             if isinstance(delta, str) and delta:
@@ -785,13 +942,17 @@ class ProtocolMixin(BaseProvider):
                                 else str(error or "")
                             )
                             raise ProviderError(
-                                detail or "The provider failed to complete the response."
+                                detail or tr("The provider failed to complete the response.")
                             )
             else:
                 response = client.post(url, headers=headers, json=body)
                 self.raise_for_status(response)
                 yield StreamEvent("headers", metadata=dict(response.headers))
                 payload = response.json()
+                if isinstance(payload, dict) and (
+                    used := read_usage(self.account.provider, payload)
+                ):
+                    yield StreamEvent("usage", metadata=used)
                 output = payload.get("output") if isinstance(payload, dict) else None
                 for item in output if isinstance(output, list) else []:
                     if not isinstance(item, dict):
@@ -843,6 +1004,11 @@ class ProtocolMixin(BaseProvider):
                             parts.append(text)
         return "".join(parts)
 
+    def fit_messages_body(self, body: dict[str, Any], settings: GenerationSettings) -> str:
+        """Complete a Messages request for its service. Returns a notice, or ""."""
+        body.setdefault("max_tokens", 4096)
+        return ""
+
     def generate_messages(
         self,
         settings: GenerationSettings,
@@ -874,10 +1040,13 @@ class ProtocolMixin(BaseProvider):
                 {
                     "model": settings.model,
                     "messages": messages,
-                    "max_tokens": settings.max_output_tokens or body.get("max_tokens") or 4096,
                     "stream": bool(settings.streaming),
                 }
             )
+            if settings.max_output_tokens:
+                body["max_tokens"] = settings.max_output_tokens
+            elif not body.get("max_tokens"):
+                body.pop("max_tokens", None)
             if system_parts:
                 body["system"] = "\n\n".join(system_parts)
             if settings.temperature is not None:
@@ -886,16 +1055,21 @@ class ProtocolMixin(BaseProvider):
                 body["tools"] = tools
             return body
 
+        # Only the messages grow between rounds, and the body holds that list.
+        body = build_body()
+        if notice := self.fit_messages_body(body, settings):
+            yield StreamEvent("status", text=notice)
         received_text = False
         cut_off = False
         named = ToolCallCollector()
         for _round in range(30):
-            # Blocks of this round's answer by index: text and tool_use, the
-            # latter with its input JSON assembled from partial deltas.
+            # Blocks of this round's answer by index: text, thinking and tool_use,
+            # the last with its input JSON assembled from partial deltas.
             blocks: dict[int, dict[str, Any]] = {}
+            usage: dict[str, Any] = {}
             with self.client() as client:
                 if settings.streaming:
-                    with client.stream("POST", url, headers=headers, json=build_body()) as response:
+                    with client.stream("POST", url, headers=headers, json=body) as response:
                         self.raise_for_status(response)
                         yield StreamEvent("headers", metadata=dict(response.headers))
                         for data in iter_sse_json(response, cancel):
@@ -903,7 +1077,15 @@ class ProtocolMixin(BaseProvider):
                             if kind == "error":
                                 error = data.get("error")
                                 detail = error.get("message") if isinstance(error, dict) else error
-                                raise ProviderError(f"Provider stream error: {detail or data}")
+                                raise ProviderError(
+                                    tr("Provider stream error: {detail}", detail=detail or data)
+                                )
+                            started = data.get("message") if kind == "message_start" else data
+                            if isinstance(started, dict) and isinstance(started.get("usage"), dict):
+                                # The start counts the input; the end, the output.
+                                usage.update(
+                                    {k: v for k, v in started["usage"].items() if v is not None}
+                                )
                             if kind == "message_delta":
                                 delta = data.get("delta")
                                 if (
@@ -928,6 +1110,11 @@ class ProtocolMixin(BaseProvider):
                                         {"tool_calls": [blocks[index]]}
                                     ):
                                         yield StreamEvent("tool", text=announcement)
+                                elif isinstance(block, dict) and block.get("type") in {
+                                    "thinking",
+                                    "redacted_thinking",
+                                }:
+                                    blocks[index] = dict(block)
                                 continue
                             if kind != "content_block_delta":
                                 continue
@@ -937,6 +1124,10 @@ class ProtocolMixin(BaseProvider):
                             if delta.get("type") == "input_json_delta" and index in blocks:
                                 blocks[index]["json"] += str(delta.get("partial_json") or "")
                                 continue
+                            for part in ("thinking", "signature"):
+                                piece = delta.get(part)
+                                if isinstance(piece, str) and piece and index in blocks:
+                                    blocks[index][part] = blocks[index].get(part, "") + piece
                             thinking = delta.get("thinking")
                             if isinstance(thinking, str) and thinking:
                                 yield StreamEvent("reasoning", text=thinking)
@@ -947,7 +1138,7 @@ class ProtocolMixin(BaseProvider):
                                 slot["text"] = slot.get("text", "") + text
                                 yield StreamEvent("text", text=text)
                 else:
-                    response = client.post(url, headers=headers, json=build_body())
+                    response = client.post(url, headers=headers, json=body)
                     self.raise_for_status(response)
                     yield StreamEvent("headers", metadata=dict(response.headers))
                     payload = response.json()
@@ -965,12 +1156,19 @@ class ProtocolMixin(BaseProvider):
                             }
                             for announcement in named.absorb({"tool_calls": [blocks[index]]}):
                                 yield StreamEvent("tool", text=announcement)
+                        elif isinstance(block, dict) and block.get("type"):
+                            blocks[index] = dict(block)
+                            if block.get("type") == "thinking" and block.get("thinking"):
+                                yield StreamEvent("reasoning", text=str(block["thinking"]))
+                    if isinstance(payload, dict) and isinstance(payload.get("usage"), dict):
+                        usage = payload["usage"]
                     text = content_to_text(content)
                     if text:
                         received_text = True
-                        blocks[-1] = {"type": "text", "text": text}
                         yield StreamEvent("text", text=text)
-            calls = [block for block in blocks.values() if block["type"] == "tool_use"]
+            if used := read_usage(self.account.provider, {"usage": usage}):
+                yield StreamEvent("usage", metadata=used)
+            calls = [block for block in blocks.values() if block.get("type") == "tool_use"]
             if not (tool_executor is not None and calls and not cancel.is_set()):
                 break
             assistant: list[dict[str, Any]] = []
@@ -980,6 +1178,13 @@ class ProtocolMixin(BaseProvider):
                 if block["type"] == "text":
                     if block.get("text"):
                         assistant.append({"type": "text", "text": block["text"]})
+                    continue
+                if block["type"] in {"thinking", "redacted_thinking"}:
+                    # Whole and in place: a changed or missing one is refused.
+                    if block.get("signature") or block.get("data"):
+                        assistant.append(block)
+                    continue
+                if block["type"] != "tool_use":
                     continue
                 try:
                     arguments = json.loads(block["json"] or "{}")
@@ -1005,7 +1210,7 @@ class ProtocolMixin(BaseProvider):
             messages.append({"role": "assistant", "content": assistant})
             messages.append({"role": "user", "content": results})
         if cut_off:
-            yield StreamEvent("status", text=LENGTH_LIMIT_NOTICE, metadata={"record": True})
+            yield StreamEvent("status", text=tr(LENGTH_LIMIT_NOTICE), metadata={"record": True})
         if not received_text and not cancel.is_set():
             raise ProviderError(self._empty_response_reason(named, executor=tool_executor))
         yield StreamEvent("done")

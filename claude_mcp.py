@@ -5,12 +5,13 @@ from __future__ import annotations
 import claude_session
 import codex_browsers
 from codex_browsers import Action, Row
+from localization import tr
 
 
 def _servers(report: dict) -> list[Row]:
     servers = report.get("mcpServers")
     if not isinstance(servers, list):
-        raise ValueError("Claude Code did not return a server list.")
+        raise ValueError(tr("Claude Code did not return a server list."))
     rows = []
     for server in servers:
         if not isinstance(server, dict):
@@ -25,17 +26,24 @@ def _servers(report: dict) -> list[Row]:
             or (isinstance(config, dict) and config.get("type") == "sdk")
         )
         state = str(server.get("status") or "unknown")
-        status = {"pending": "connecting", "needs-auth": "sign-in required"}.get(state, state)
+        status = {
+            "connected": tr("connected"),
+            "pending": tr("connecting"),
+            "needs-auth": tr("sign-in required"),
+            "failed": tr("failed"),
+            "disabled": tr("disabled"),
+            "unknown": tr("unknown"),
+        }.get(state, state)
         label = f"{name}, {status}"
         details = []
         if builtin:
-            details.append("BlindPilot manages this server.")
+            details.append(tr("BlindPilot manages this server."))
         elif server.get("scope"):
-            details.append(f"Scope: {server['scope']}")
+            details.append(tr("Scope: {scope}", scope=server["scope"]))
         if state == "needs-auth":
-            details.append("Sign in through Claude Code or claude.ai, then reconnect.")
+            details.append(tr("Sign in through Claude Code or claude.ai, then reconnect."))
         if server.get("error"):
-            details.append(f"Error: {server['error']}")
+            details.append(tr("Error: {error}", error=server["error"]))
         tools = server.get("tools")
         if isinstance(tools, list):
             for tool in tools:
@@ -50,29 +58,35 @@ def _servers(report: dict) -> list[Row]:
 def _request(session, subtype: str, **fields) -> dict:
     reply = session.send_control(subtype, timeout=30, **fields)
     if not reply:
-        raise RuntimeError("Claude Code did not respond. Check the session and refresh.")
+        raise RuntimeError(tr("Claude Code did not respond. Check the session and refresh."))
     if reply.get("subtype") != "success":
-        raise RuntimeError(reply.get("error") or "Claude Code declined the request.")
+        raise RuntimeError(reply.get("error") or tr("Claude Code declined the request."))
     result = reply.get("response")
     return result if isinstance(result, dict) else {}
 
 
 def _refuse(row: Row) -> str:
-    return "BlindPilot manages this server." if row.data["builtin"] else ""
+    return tr("BlindPilot manages this server.") if row.data["builtin"] else ""
 
 
 def _switch(enabled: bool) -> Action:
-    word = "on" if enabled else "off"
-
     def change(session, row: Row) -> str:
         name = row.data["name"]
         _request(session, "mcp_toggle", serverName=name, enabled=enabled)
-        return f"{name} turned {word}."
+        return (
+            tr("{name} turned on.", name=name) if enabled else tr("{name} turned off.", name=name)
+        )
+
+    def confirm(row: Row) -> str:
+        name = row.data["name"]
+        if enabled:
+            return tr("Turn {name} on for this project?", name=name)
+        return tr("Turn {name} off for this project?", name=name)
 
     return Action(
         "Turn O&n" if enabled else "Turn O&ff",
         change,
-        confirm=lambda row: f"Turn {row.data['name']} {word} for this project?",
+        confirm=confirm,
         refuse=_refuse,
     )
 
@@ -80,13 +94,13 @@ def _switch(enabled: bool) -> Action:
 def _reconnect(session, row: Row) -> str:
     name = row.data["name"]
     _request(session, "mcp_reconnect", serverName=name)
-    return f"Asked Claude Code to reconnect {name}."
+    return tr("Asked Claude Code to reconnect {name}.", name=name)
 
 
 def show(frame) -> None:
     import blindpilot_app
 
-    page = frame._claude_page("Claude MCP Servers")
+    page = frame._claude_page(tr("Claude MCP Servers"))
     if page is None:
         return
     session = None
@@ -98,7 +112,7 @@ def show(frame) -> None:
             if session is None:
                 session = claude_session.held_session(page)
             if session is None:
-                return None, "Send a message to start Claude Code, then reopen this list."
+                return None, tr("Send a message to start Claude Code, then reopen this list.")
             return work(session), ""
         except (RuntimeError, ValueError, OSError) as exc:
             return None, str(exc)

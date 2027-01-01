@@ -4,7 +4,9 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
+
+from localization import tr
 
 from accessible_ai.models import (
     Account,
@@ -14,6 +16,7 @@ from accessible_ai.models import (
     MessageAttachment,
     OpenRouterFeatures,
     Profile,
+    USAGE_FIELDS,
 )
 
 
@@ -100,7 +103,11 @@ class Database:
             "openrouter_json": "TEXT NOT NULL DEFAULT '{}'",
             "is_default": "INTEGER NOT NULL DEFAULT 0",
         },
-        "conversations": {"pinned": "INTEGER NOT NULL DEFAULT 0"},
+        "conversations": {
+            "pinned": "INTEGER NOT NULL DEFAULT 0",
+            "compact_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "compact_messages": "INTEGER NOT NULL DEFAULT 0",
+        },
         "accounts": {"is_default": "INTEGER NOT NULL DEFAULT 0"},
         # A pre-existing cached model has an unknown introduction date.  Zero
         # deliberately leaves it behind models first discovered after this
@@ -108,6 +115,20 @@ class Database:
         "model_cache": {
             "first_seen_at": "INTEGER NOT NULL DEFAULT 0",
             "published_at": "INTEGER NOT NULL DEFAULT 0",
+            "details_json": "TEXT NOT NULL DEFAULT '{}'",
+        },
+        # NULL is "not reported", or saved before this was kept.
+        "messages": {
+            "status": "TEXT NOT NULL DEFAULT ''",
+            "reasoning": "TEXT NULL",
+            "input_tokens": "INTEGER NULL",
+            "output_tokens": "INTEGER NULL",
+            "cached_tokens": "INTEGER NULL",
+            "reasoning_tokens": "INTEGER NULL",
+            "context_tokens": "INTEGER NULL",
+            "context_window": "INTEGER NULL",
+            "cost_usd": "REAL NULL",
+            "elapsed_seconds": "REAL NULL",
         },
     }
 
@@ -122,7 +143,7 @@ class Database:
     def _add_missing_columns(cls, conn: sqlite3.Connection) -> None:
         """Bring an older database up to the current schema.
 
-        Only ever adds a column, and only one that has a default, so it cannot
+        Only ever adds a column, and only one that has a default or may be NULL, so it cannot
         lose anything: a profile saved before OpenRouter's tools existed opens
         with them all switched off, which is what it was doing anyway.
         """
@@ -352,8 +373,8 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO conversations (
-                    title, profile_id, account_id, model, system_prompt_snapshot
-                ) VALUES (?, ?, ?, ?, ?)
+                    title, profile_id, account_id, model, system_prompt_snapshot, compact_tokens, compact_messages
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     conversation.title,
@@ -361,6 +382,8 @@ class Database:
                     conversation.account_id,
                     conversation.model,
                     conversation.system_prompt_snapshot,
+                    conversation.compact_tokens,
+                    conversation.compact_messages,
                 ),
             )
             conversation.id = int(cur.lastrowid)
@@ -371,8 +394,16 @@ class Database:
             raise ValueError("conversation_id is required")
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-                (message.conversation_id, message.role, message.content),
+                f"INSERT INTO messages (conversation_id, role, content, status, reasoning, "
+                f"{', '.join(USAGE_FIELDS)}) VALUES (?, ?, ?, ?, ?{', ?' * len(USAGE_FIELDS)})",
+                (
+                    message.conversation_id,
+                    message.role,
+                    message.content,
+                    message.status,
+                    message.reasoning or None,
+                    *(message.usage.get(name) for name in USAGE_FIELDS),
+                ),
             )
             message.id = int(cur.lastrowid)
             conn.executemany(
@@ -395,7 +426,7 @@ class Database:
                 (conversation_id, message_id),
             )
             if not deleted.rowcount:
-                raise ValueError("The selected message no longer exists.")
+                raise ValueError(tr("The selected message no longer exists."))
             if following:
                 conn.execute(
                     "DELETE FROM messages WHERE conversation_id = ? AND id > ?",
@@ -412,11 +443,23 @@ class Database:
                 "SELECT conversation_id FROM messages WHERE id = ?", (message_id,)
             ).fetchone()
             if row is None:
-                raise ValueError(f"Message {message_id} does not exist")
+                raise ValueError(tr("Message {message_id} does not exist", message_id=message_id))
             conn.execute("UPDATE messages SET content = ? WHERE id = ?", (content, message_id))
             conn.execute(
                 "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (row["conversation_id"],),
+            )
+
+    def replace_answer(
+        self, message_id: int, content: str, reasoning: str, usage: dict[str, Any]
+    ) -> None:
+        """Put a regenerated answer, with its own thinking and usage, over the old one."""
+        self.update_message_content(message_id, content)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE messages SET status = '', reasoning = ?, "
+                f"{', '.join(f'{name} = ?' for name in USAGE_FIELDS)} WHERE id = ?",
+                (reasoning or None, *(usage.get(name) for name in USAGE_FIELDS), message_id),
             )
 
     def list_conversations(self) -> list[ConversationSummary]:
@@ -456,16 +499,32 @@ class Database:
 
     def rename_conversation(self, conversation_id: int, title: str) -> None:
         if not title.strip():
-            raise ValueError("Enter a conversation name.")
+            raise ValueError(tr("Enter a conversation name."))
         with self.connect() as conn:
             conn.execute(
                 "UPDATE conversations SET title = ? WHERE id = ?", (title.strip(), conversation_id)
             )
 
+    def retitle_conversation(self, conversation_id: int, old: str, new: str) -> bool:
+        """Rename it only while it still has the title it was given at first."""
+        with self.connect() as conn:
+            changed = conn.execute(
+                "UPDATE conversations SET title = ? WHERE id = ? AND title = ?",
+                (new, conversation_id, old),
+            )
+        return bool(changed.rowcount)
+
     def pin_conversation(self, conversation_id: int, pinned: bool) -> None:
         with self.connect() as conn:
             conn.execute(
                 "UPDATE conversations SET pinned = ? WHERE id = ?", (pinned, conversation_id)
+            )
+
+    def set_compaction(self, conversation_id: int, tokens: int, messages: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE conversations SET compact_tokens = ?, compact_messages = ? WHERE id = ?",
+                (tokens, messages, conversation_id),
             )
 
     def get_conversation(self, conversation_id: int) -> Conversation | None:
@@ -482,6 +541,8 @@ class Database:
             account_id=row["account_id"],
             model=row["model"],
             system_prompt_snapshot=row["system_prompt_snapshot"],
+            compact_tokens=row["compact_tokens"],
+            compact_messages=bool(row["compact_messages"]),
         )
 
     def branch_conversation(
@@ -494,7 +555,7 @@ class Database:
                 "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
             ).fetchone()
             if source is None:
-                raise ValueError("The source conversation no longer exists.")
+                raise ValueError(tr("The source conversation no longer exists."))
             if (
                 through_message_id is not None
                 and conn.execute(
@@ -503,7 +564,7 @@ class Database:
                 ).fetchone()
                 is None
             ):
-                raise ValueError("That message does not belong to this conversation.")
+                raise ValueError(tr("That message does not belong to this conversation."))
             result = conn.execute(
                 "INSERT INTO conversations (title, profile_id, account_id, model, system_prompt_snapshot) "
                 "VALUES (?, ?, ?, ?, ?)",
@@ -521,10 +582,11 @@ class Database:
                     "SELECT id FROM messages WHERE conversation_id = ? AND id <= ? ORDER BY id",
                     (conversation_id, through_message_id),
                 ).fetchall()
+                kept = ", ".join(("reasoning", *USAGE_FIELDS))
                 for message in messages:
                     copied = conn.execute(
-                        "INSERT INTO messages (conversation_id, role, content, created_at) "
-                        "SELECT ?, role, content, created_at FROM messages WHERE id = ?",
+                        f"INSERT INTO messages (conversation_id, role, content, created_at, status, {kept}) "
+                        f"SELECT ?, role, content, created_at, status, {kept} FROM messages WHERE id = ?",
                         (new_id, message["id"]),
                     )
                     conn.execute(
@@ -549,21 +611,23 @@ class Database:
                 "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
             ).fetchone()
             if source is None:
-                raise ValueError("The source conversation no longer exists.")
+                raise ValueError(tr("The source conversation no longer exists."))
             # The instructions stay in force, and so does an earlier summary:
             # the new one is made from the messages alone.
             prompt, summary = source["system_prompt_snapshot"] or "", summary.strip()
             if prompt.strip() and summary:
                 prompt = f"{prompt}\n\nSummary of the conversation so far:\n{summary}"
             result = conn.execute(
-                "INSERT INTO conversations (title, profile_id, account_id, model, system_prompt_snapshot) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO conversations (title, profile_id, account_id, model, system_prompt_snapshot, compact_tokens, compact_messages) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     title,
                     source["profile_id"],
                     source["account_id"],
                     source["model"],
                     prompt if prompt.strip() else summary,
+                    source["compact_tokens"],
+                    source["compact_messages"],
                 ),
             )
             new_id = int(result.lastrowid)
@@ -576,8 +640,9 @@ class Database:
                 messages = []
             for message in reversed(messages):
                 copied = conn.execute(
-                    "INSERT INTO messages (conversation_id, role, content, created_at) "
-                    "SELECT ?, role, content, created_at FROM messages WHERE id = ?",
+                    # Not the usage: it describes the longer conversation left behind.
+                    "INSERT INTO messages (conversation_id, role, content, created_at, status, reasoning) "
+                    "SELECT ?, role, content, created_at, status, reasoning FROM messages WHERE id = ?",
                     (new_id, message["id"]),
                 )
                 conn.execute(
@@ -633,6 +698,9 @@ class Database:
                 role=row["role"],
                 content=row["content"],
                 timestamp=float(row["stamp"] or 0),
+                status=row["status"],
+                reasoning=row["reasoning"] or "",
+                usage={name: row[name] for name in USAGE_FIELDS if row[name] is not None},
             )
             for row in rows
         ]
@@ -665,7 +733,11 @@ class Database:
         return messages
 
     def replace_model_cache(
-        self, account_id: int, model_ids: list[str], published_at: dict[str, int] | None = None
+        self,
+        account_id: int,
+        model_ids: list[str],
+        published_at: dict[str, int] | None = None,
+        details: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         """Refresh one catalog and retain provider publication dates when known."""
         unique_models = sorted({m.strip() for m in model_ids if m.strip()}, key=str.casefold)
@@ -690,6 +762,32 @@ class Database:
                     for model_id in unique_models
                 ],
             )
+
+            conn.executemany(
+                "UPDATE model_cache SET details_json = ? WHERE account_id = ? AND model_id = ?",
+                [
+                    (json.dumps((details or {}).get(model_id, {})), account_id, model_id)
+                    for model_id in unique_models
+                ],
+            )
+
+    def model_catalog(self, account_id: int) -> dict[str, dict[str, Any]]:
+        """Read the whole picker in one query, including on large accounts."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT model_id, details_json FROM model_cache WHERE account_id = ?", (account_id,)
+            ).fetchall()
+        return {row["model_id"]: self._json_column(row, "details_json") for row in rows}
+
+    def get_model_details(self, account_id: int, model_id: str) -> dict[str, Any]:
+        """What the provider's list said about one model; {} when nothing is known."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT details_json FROM model_cache WHERE account_id = ? AND model_id = ?",
+                (account_id, model_id),
+            ).fetchone()
+        details = self._json_column(row, "details_json") if row else {}
+        return details if isinstance(details, dict) else {}
 
     def get_cached_models(self, account_id: int, order: str = "name_ascending") -> list[str]:
         ordering = {

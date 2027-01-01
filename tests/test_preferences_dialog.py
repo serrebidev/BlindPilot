@@ -221,6 +221,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         remember_model = False
         codex_read_only = False
         send_with_ctrl_enter = True
+        chat_auto_titles = True
         claude_chrome = False
         codex_browser = False
         prompt_suggestions = True
@@ -234,6 +235,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
         model_refresh_minutes = 0
         check_updates_startup = False
         install_updates_automatically = False
+        update_agents_automatically = True
 
     app.MainFrame._apply_preferences(frame, _Dialog())
 
@@ -248,6 +250,7 @@ def test_applying_the_dialog_updates_the_settings_and_the_menus(wx_app, monkeypa
     assert app.SETTINGS.notify_in_background is False
     assert app.SETTINGS.read_back_sent is False
     assert app.SETTINGS.send_with_ctrl_enter is True
+    assert app.SETTINGS.chat_auto_titles is True
     assert app.SETTINGS.claude_chrome is False
     assert app.SETTINGS.codex_browser is False
     assert app.SETTINGS.prompt_suggestions is True
@@ -359,6 +362,7 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         remember_model = app.SETTINGS.remember_model
         codex_read_only = app.SETTINGS.codex_read_only
         send_with_ctrl_enter = app.SETTINGS.send_with_ctrl_enter
+        chat_auto_titles = app.SETTINGS.chat_auto_titles
         claude_chrome = app.SETTINGS.claude_chrome
         codex_browser = app.SETTINGS.codex_browser
         prompt_suggestions = app.SETTINGS.prompt_suggestions
@@ -375,6 +379,7 @@ def test_changing_the_appearance_says_it_takes_effect_next_launch(wx_app, monkey
         model_refresh_minutes = app.SETTINGS.model_refresh_minutes
         check_updates_startup = True
         install_updates_automatically = True
+        update_agents_automatically = True
 
     app.MainFrame._apply_preferences(frame, _Dialog())
 

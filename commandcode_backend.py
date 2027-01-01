@@ -42,6 +42,7 @@ from typing import Optional
 import agent_backends
 import process_utils
 from agent_backends import BACKEND_COMMANDCODE
+from localization import tr
 
 # The reasoning levels the picker can offer. At 1.69.0 the CLI had one
 # global vocabulary ("Supported: low, medium, xhigh"); the current CLI
@@ -172,19 +173,19 @@ def commandcode_account_lines() -> list[str]:
     if binary:
         code, text = _probe(binary, ["whoami"], 20)
         if code == 0:
-            lines = ["Signed in: yes"]
+            lines = [tr("Signed in: yes")]
             account = _after(text, "Name:")
             if account:
-                lines.append(f"Account: {account}")
-            lines.append("Provider: Command Code")
+                lines.append(tr("Account: {account}", account=account))
+            lines.append(tr("Provider: Command Code"))
             return lines
         if code is not None and _says_signed_out(text):
-            return ["Signed in: no"]
+            return [tr("Signed in: no")]
     credentials = commandcode_credentials()
     if credentials:
         name = str(credentials.get("userName") or "").strip()
-        return ["Signed in: yes"] + ([f"Account: {name}"] if name else [])
-    return ["Signed in: no"]
+        return [tr("Signed in: yes")] + ([tr("Account: {account}", account=name)] if name else [])
+    return [tr("Signed in: no")]
 
 
 # --------------------------------------------------------------------------
@@ -241,9 +242,9 @@ def commandcode_balance_lines(timeout: int = 10) -> list[str]:
         return []
     amounts = []
     for field, word in (
-        ("monthlyCredits", "monthly"),
-        ("purchasedCredits", "purchased"),
-        ("freeCredits", "free"),
+        ("monthlyCredits", "${amount} monthly"),
+        ("purchasedCredits", "${amount} purchased"),
+        ("freeCredits", "${amount} free"),
     ):
         value = agent_backends._as_number(held.get(field))
         if value is not None:
@@ -252,9 +253,9 @@ def commandcode_balance_lines(timeout: int = 10) -> list[str]:
     if not amounts:
         return []
     total = sum(amount for amount, _word in amounts)
-    parts = [f"${amount:,.2f} {word}" for amount, word in amounts if amount > 0]
+    parts = [tr(word, amount=f"{amount:,.2f}") for amount, word in amounts if amount > 0]
     detail = f" ({', '.join(parts)})" if len(parts) > 1 else ""
-    return [f"Credit balance: ${total:,.2f} left{detail}"]
+    return [tr("Credit balance: ${total} left{detail}", total=f"{total:,.2f}", detail=detail)]
 
 
 # --------------------------------------------------------------------------
@@ -323,18 +324,32 @@ def commandcode_bypass_limits(cwd: Optional[str] = None) -> list[str]:
     notes: list[str] = []
     if disabled:
         notes.append(
-            "Command Code's settings switch bypass off (permissions.disableBypass), so this "
-            "turn runs under its normal rules and anything that would ask is refused instead."
+            tr(
+                "Command Code's settings switch bypass off (permissions.disableBypass), so this "
+                "turn runs under its normal rules and anything that would ask is refused instead."
+            )
         )
     if denies:
         notes.append(
-            f"Command Code still applies {denies} permissions.deny "
-            f"rule{'' if denies == 1 else 's'} in bypass."
+            tr("Command Code still applies 1 permissions.deny rule in bypass.")
+            if denies == 1
+            else tr(
+                "Command Code still applies {count} permissions.deny rules in bypass.",
+                count=denies,
+            )
         )
     if asks:
         notes.append(
-            f"Command Code still applies {asks} permissions.ask "
-            f"rule{'' if asks == 1 else 's'} in bypass, and a headless turn cannot answer one."
+            tr(
+                "Command Code still applies 1 permissions.ask rule in bypass, "
+                "and a headless turn cannot answer one."
+            )
+            if asks == 1
+            else tr(
+                "Command Code still applies {count} permissions.ask rules in bypass, "
+                "and a headless turn cannot answer one.",
+                count=asks,
+            )
         )
     return notes
 
@@ -391,7 +406,7 @@ def commandcode_model_options(
     """The picker's answer: (models, efforts, current model, current effort, error)."""
     binary = agent_backends.find_backend_cli(BACKEND_COMMANDCODE)
     if not binary:
-        return [], [], "", "", "Command Code was not found."
+        return [], [], "", "", tr("Command Code was not found.")
     if cancel_event is None:
         code, text = _probe(binary, ["--list-models"], CLI_PROBE_TIMEOUT)
     elif cancel_event.is_set():
@@ -442,7 +457,13 @@ def commandcode_model_options(
     efforts = config.get("reasoningEffort")
     current_effort = str(efforts.get(current) or "").strip() if isinstance(efforts, dict) else ""
     if not models:
-        return [], [], current, current_effort, "Could not read the model list from Command Code."
+        return (
+            [],
+            [],
+            current,
+            current_effort,
+            tr("Could not read the model list from Command Code."),
+        )
     return models, list(COMMANDCODE_EFFORTS), current, current_effort, ""
 
 
@@ -667,7 +688,7 @@ def commandcode_console_command(
 
     binary = agent_backends.find_backend_cli(BACKEND_COMMANDCODE)
     if not binary:
-        return "Command Code is not installed."
+        return tr("Command Code is not installed.")
     args = [*commandcode_program(binary), "-t", "--skip-onboarding"]
     if session_id:
         args += ["--resume", session_id]
@@ -706,12 +727,12 @@ def commandcode_console_command(
     ]
     text = _console_text(history + list(screen.display))
     if _MENU_HINT.search(text):
-        text += (
+        text += tr(
             "\n\nThis command opens a menu in Command Code's console. The choices are listed "
             "above; to pick one, use BlindPilot's own control for it or run the command in "
             "Command Code's console."
         )
-    return text or f"Command Code showed nothing for {command}."
+    return text or tr("Command Code showed nothing for {command}.", command=command)
 
 
 _CONSOLE_COMMANDS: list[tuple[str, str]] = []

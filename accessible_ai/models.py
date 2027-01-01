@@ -104,6 +104,8 @@ class Conversation:
     account_id: int | None = None
     model: str = ""
     system_prompt_snapshot: str = ""
+    compact_tokens: int = 0
+    compact_messages: bool = False
 
 
 @dataclass(slots=True)
@@ -136,6 +138,24 @@ class MessageAttachment:
     source_path: str = ""
 
 
+MESSAGE_STOPPED = "stopped"
+MESSAGE_FAILED = "failed"
+MESSAGE_STATUSES = (MESSAGE_STOPPED, MESSAGE_FAILED)
+
+# What a message's ``usage`` can hold, which is also its column in the database.
+# A name missing from it was not reported by the provider.
+USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "reasoning_tokens",
+    "context_tokens",
+    "context_window",
+    "cost_usd",
+    "elapsed_seconds",
+)
+
+
 @dataclass(slots=True)
 class Message:
     id: int | None = None
@@ -144,6 +164,12 @@ class Message:
     content: str = ""
     attachments: list[MessageAttachment] = field(default_factory=list)
     timestamp: float = field(default_factory=time.time, compare=False)
+    # "" for a whole message, or why an answer ends early: MESSAGE_STOPPED
+    # (the person stopped it) or MESSAGE_FAILED (an error cut it off).
+    status: str = ""
+    # The thinking behind an answer: some providers refuse a follow-up without it.
+    reasoning: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
 
 
 # ----- OpenRouter's server-side extras -----
@@ -370,6 +396,8 @@ class GenerationSettings:
     # Optional local tool executor, set by the caller (computer use). When it
     # is set, client-side tool calls run locally and the turn resumes.
     tool_executor: Any = None
+    # What the saved model list knows of this model, from ModelService.model_details.
+    model_details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

@@ -7,6 +7,7 @@ from typing import Optional
 import agent_backends as ab
 from agent_backends import OpencodeServer, _TurnWorker
 from backend_workers.opencode2_turn import Opencode2Turn
+from localization import tr
 
 
 class OpencodeWorker(_TurnWorker, Opencode2Turn):
@@ -94,10 +95,10 @@ class OpencodeWorker(_TurnWorker, Opencode2Turn):
         try:
             self._server = ab.opencode_server()
         except OSError as exc:
-            self._fail(ab.opencode_error_text(exc, "opencode's server could not be started."))
+            self._fail(ab.opencode_error_text(exc, tr("opencode's server could not be started.")))
             return
         if self._compact and not self._session_id:
-            self._fail("There is no opencode conversation to compact yet")
+            self._fail(tr("There is no opencode conversation to compact yet"))
             return
         # Effort levels are per model in opencode, and it rejects one the model
         # does not define, so the pooled choice from the picker is checked
@@ -136,7 +137,7 @@ class OpencodeWorker(_TurnWorker, Opencode2Turn):
         if self._compact:
             # A compaction produces no answer of its own, so say what happened
             # rather than finishing in silence.
-            self._on_complete("Conversation compacted.")
+            self._on_complete(tr("Conversation compacted."))
         else:
             # opencode writes an answer as one text part per step, and a step
             # boundary is a paragraph boundary — run together they read as one

@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterator
 from threading import Event
 from typing import Any
 
+from localization import tr
+
 from accessible_ai.models import (
     API_MODE_MESSAGES,
     API_MODE_RESPONSES,
+    REASONING_EFFORTS,
     GenerationSettings,
     StreamEvent,
 )
-from accessible_ai.providers.base import ProviderError, content_to_text
+from accessible_ai.providers.base import CachedResponseError, ProviderError, content_to_text
 from accessible_ai.providers.protocols import ProtocolMixin, chat_messages
 
 
@@ -66,8 +70,10 @@ def is_batch_variant(model: str) -> bool:
 def batch_status_text(status: str, batch_id: str) -> str:
     described = BATCH_STATUS_TEXT.get(status.casefold())
     if described:
-        return described
-    return f"Batch {batch_id} status: {status or 'unknown'}."
+        return tr(described)
+    return tr(
+        "Batch {batch_id} status: {status}.", batch_id=batch_id, status=status or tr("unknown")
+    )
 
 
 class OpenRouterProvider(ProtocolMixin):
@@ -100,6 +106,36 @@ class OpenRouterProvider(ProtocolMixin):
             if not model_id:
                 continue
             models.add(model_id)
+            self.note_model_details(model_id, item)
+            details = self._model_details.setdefault(model_id, {})
+            pricing = item.get("pricing")
+            if isinstance(pricing, dict):
+                for side in ("prompt", "completion"):
+                    try:
+                        price = float(pricing[side]) * 1_000_000
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(price) and price >= 0:
+                        details[side + "_per_million"] = price
+            architecture = item.get("architecture")
+            if isinstance(architecture, dict) and isinstance(
+                architecture.get("input_modalities"), list
+            ):
+                details["vision"] = "image" in architecture["input_modalities"]
+            parameters = item.get("supported_parameters")
+            if isinstance(parameters, list):
+                details["tools"] = "tools" in parameters
+                if "reasoning" not in parameters and "include_reasoning" not in parameters:
+                    details["efforts"] = []
+            reasoning = item.get("reasoning")
+            if isinstance(reasoning, dict) and "supported_efforts" in reasoning:
+                # null means every level; "mandatory" means thinking stays on.
+                efforts = reasoning["supported_efforts"] or REASONING_EFFORTS
+                self._model_details.setdefault(model_id, {})["efforts"] = [
+                    effort
+                    for effort in efforts
+                    if effort != "none" or not reasoning.get("mandatory")
+                ]
             created = item.get("created")
             if isinstance(created, (int, float)):
                 published[model_id] = int(created)
@@ -133,8 +169,10 @@ class OpenRouterProvider(ProtocolMixin):
                     elif normalized == "x-openrouter-cache-age":
                         cache_age = str(value).strip()
                 if cache_age or cache_status not in {"", "MISS", "BYPASS"}:
-                    raise ProviderError(
-                        "Cached OpenRouter response rejected. No cached content was accepted or saved."
+                    raise CachedResponseError(
+                        tr(
+                            "Cached OpenRouter response rejected. No cached content was accepted or saved."
+                        )
                     )
             yield event
 
@@ -150,8 +188,10 @@ class OpenRouterProvider(ProtocolMixin):
         # that cannot be served.
         if any(message.get("attachments") for message in settings.messages):
             raise ProviderError(
-                "OpenRouter batch models accept text only. Choose "
-                f"'{settings.model.strip()[: -len(BATCH_VARIANT_SUFFIX)]}' to send attachments."
+                tr(
+                    "OpenRouter batch models accept text only. Choose '{model}' to send attachments.",
+                    model=settings.model.strip()[: -len(BATCH_VARIANT_SUFFIX)],
+                )
             )
 
         request_body: dict[str, Any] = dict(self.account.custom_body)
@@ -187,13 +227,16 @@ class OpenRouterProvider(ProtocolMixin):
             batch = self._batch_payload(response.json())
             batch_id = str(batch.get("id") or "").strip()
             if not batch_id:
-                raise ProviderError("OpenRouter accepted the batch but did not name it.")
+                raise ProviderError(tr("OpenRouter accepted the batch but did not name it."))
             logger.info("OpenRouter batch submitted id=%s model=%s", batch_id, settings.model)
 
             status = str(batch.get("status") or "").strip()
             yield StreamEvent(
                 "status",
-                text=f"Batch {batch_id} submitted. This can take minutes or longer; Stop stops waiting.",
+                text=tr(
+                    "Batch {batch_id} submitted. This can take minutes or longer; Stop stops waiting.",
+                    batch_id=batch_id,
+                ),
                 # Worth keeping in History: it names a request that now exists,
                 # and is being paid for, at the provider.
                 metadata={"batch_id": batch_id, "batch_status": status, "record": True},
@@ -211,8 +254,10 @@ class OpenRouterProvider(ProtocolMixin):
                     yield StreamEvent(
                         "status",
                         text=(
-                            f"Stopped waiting for batch {batch_id}. It keeps running at OpenRouter "
-                            "and is still billed."
+                            tr(
+                                "Stopped waiting for batch {batch_id}. It keeps running at OpenRouter and is still billed.",
+                                batch_id=batch_id,
+                            )
                         ),
                         metadata={"batch_id": batch_id, "batch_status": status, "record": True},
                     )
@@ -221,7 +266,10 @@ class OpenRouterProvider(ProtocolMixin):
                 delay = min(delay * BATCH_POLL_GROWTH, BATCH_MAX_POLL_SECONDS)
                 if waited > BATCH_MAX_WAIT_SECONDS:
                     raise ProviderError(
-                        f"Batch {batch_id} did not finish within its 24-hour completion window."
+                        tr(
+                            "Batch {batch_id} did not finish within its 24-hour completion window.",
+                            batch_id=batch_id,
+                        )
                     )
 
                 polled = client.get(f"{BATCH_URL}/{batch_id}", headers=headers)
@@ -237,7 +285,11 @@ class OpenRouterProvider(ProtocolMixin):
                     minutes = int(waited // 60)
                     yield StreamEvent(
                         "status",
-                        text=f"Still waiting for batch {batch_id}, {minutes} minutes so far.",
+                        text=tr(
+                            "Still waiting for batch {batch_id}, {minutes} minutes so far.",
+                            batch_id=batch_id,
+                            minutes=minutes,
+                        ),
                         # Repeated on a timer, so it is shown rather than spoken.
                         metadata={"batch_id": batch_id, "batch_status": status, "quiet": True},
                     )
@@ -262,7 +314,9 @@ class OpenRouterProvider(ProtocolMixin):
                 batch_id,
                 json.dumps(batch)[:2000],
             )
-            raise ProviderError(f"Batch {batch_id} completed without returning any text.")
+            raise ProviderError(
+                tr("Batch {batch_id} completed without returning any text.", batch_id=batch_id)
+            )
         yield StreamEvent("text", text=text)
         yield StreamEvent("done")
 
@@ -270,7 +324,7 @@ class OpenRouterProvider(ProtocolMixin):
     def _batch_payload(payload: Any) -> dict[str, Any]:
         """Return the batch object itself, wrapped in an envelope or not."""
         if not isinstance(payload, dict):
-            raise ProviderError("OpenRouter returned a batch that could not be read.")
+            raise ProviderError(tr("OpenRouter returned a batch that could not be read."))
         for key in ("batch", "data"):
             inner = payload.get(key)
             if isinstance(inner, dict) and inner.get("id"):
@@ -288,7 +342,12 @@ class OpenRouterProvider(ProtocolMixin):
             detail = str(first.get("message") if isinstance(first, dict) else first)
         elif error:
             detail = str(error)
-        return f"Batch {batch_id} ended with status {status or 'unknown'}. {detail}".strip()
+        return tr(
+            "Batch {batch_id} ended with status {status}. {detail}",
+            batch_id=batch_id,
+            status=status or tr("unknown"),
+            detail=detail,
+        ).strip()
 
     @classmethod
     def _batch_text(cls, batch: dict[str, Any]) -> str:
@@ -314,7 +373,7 @@ class OpenRouterProvider(ProtocolMixin):
                 texts.append(text)
 
         if not texts and errors:
-            raise ProviderError(f"The batch request failed: {errors[0]}")
+            raise ProviderError(tr("The batch request failed: {error}", error=errors[0]))
         return "\n\n".join(texts)
 
     @classmethod

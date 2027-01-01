@@ -18,6 +18,7 @@ import time
 import zlib
 from dataclasses import dataclass
 from typing import Any
+from localization import tr
 
 
 class ComputerUseError(RuntimeError):
@@ -85,7 +86,9 @@ class ComputerUseSession:
         desktop = _desktop()
         if app_path:
             if not os.path.isfile(app_path):
-                raise ComputerUseError(f"That app was not found: {app_path}") from None
+                raise ComputerUseError(
+                    tr("That app was not found: {app_path}", app_path=app_path)
+                ) from None
             self._process = subprocess.Popen([app_path])
         deadline = time.monotonic() + wait_seconds
         last_title = ""
@@ -111,7 +114,9 @@ class ComputerUseSession:
         if app_path:
             # Do not leave the app we launched running with no window to use.
             self.close()
-            raise ComputerUseError(f"The app did not open a window: {app_path}") from None
+            raise ComputerUseError(
+                tr("The app did not open a window: {app_path}", app_path=app_path)
+            ) from None
         raise ComputerUseError(
             "No matching window was found."
             + (f" Last one seen was {last_title!r}." if last_title else "")

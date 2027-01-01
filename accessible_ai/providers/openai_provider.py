@@ -4,6 +4,8 @@ from collections.abc import Iterator
 from dataclasses import replace
 from threading import Event
 
+from localization import tr
+
 from accessible_ai.models import API_MODE_CHAT, API_MODE_MESSAGES, GenerationSettings, StreamEvent
 from accessible_ai.providers.protocols import ProtocolMixin
 
@@ -24,7 +26,9 @@ class OpenAIProvider(ProtocolMixin):
             reasoning = dict(settings.reasoning)
             del reasoning["effort"]
             settings = replace(settings, reasoning=reasoning or None)
-            yield StreamEvent("status", text="GPT-6.3 Astra will use its default thinking effort.")
+            yield StreamEvent(
+                "status", text=tr("GPT-6.3 Astra will use its default thinking effort.")
+            )
         if mode == API_MODE_CHAT:
             yield from self.generate_chat_completions(settings, cancel)
         elif mode == API_MODE_MESSAGES:

@@ -55,7 +55,7 @@ def _optional_count(text: str, field_name: str) -> int | None:
         return None
     number = int(text)
     if number <= 0:
-        raise ValueError(f"{field_name} must be greater than zero.")
+        raise ValueError(tr("{field_name} must be greater than zero.", field_name=field_name))
     return number
 
 
@@ -85,7 +85,7 @@ class ProfileEditorDialog(wx.Dialog):
 
         grid.Add(wx.StaticText(panel, label=tr("Default account:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.account = wx.Choice(
-            panel, choices=["Use current account"] + [a.name for a in self.accounts]
+            panel, choices=[tr("Use current account")] + [a.name for a in self.accounts]
         )
         self.account.SetName(tr("Default account"))
         grid.Add(self.account, 1, wx.EXPAND)
@@ -124,7 +124,7 @@ class ProfileEditorDialog(wx.Dialog):
 
         grid.Add(wx.StaticText(panel, label=tr("Thinking effort:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.reasoning_effort = wx.Choice(
-            panel, choices=[REASONING_EFFORT_LABELS[value] for value in _REASONING_VALUES]
+            panel, choices=[tr(REASONING_EFFORT_LABELS[value]) for value in _REASONING_VALUES]
         )
         self.reasoning_effort.SetName(tr("Thinking effort"))
         self.reasoning_effort.SetToolTip(
@@ -160,7 +160,7 @@ class ProfileEditorDialog(wx.Dialog):
 
         grid.Add(wx.StaticText(panel, label=tr("Answer length:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.verbosity = wx.Choice(
-            panel, choices=[VERBOSITY_LABELS[value] for value in _VERBOSITY_VALUES]
+            panel, choices=[tr(VERBOSITY_LABELS[value]) for value in _VERBOSITY_VALUES]
         )
         self.verbosity.SetName(tr("Answer length"))
         self.verbosity.SetToolTip(
@@ -181,7 +181,7 @@ class ProfileEditorDialog(wx.Dialog):
 
         grid.Add(wx.StaticText(panel, label=tr("Web search depth:")), 0, wx.ALIGN_CENTER_VERTICAL)
         self.search_context = wx.Choice(
-            panel, choices=[SEARCH_CONTEXT_LABELS[value] for value in _SEARCH_CONTEXT_VALUES]
+            panel, choices=[tr(SEARCH_CONTEXT_LABELS[value]) for value in _SEARCH_CONTEXT_VALUES]
         )
         self.search_context.SetName(tr("Web search depth"))
         self.search_context.SetToolTip(tr("How much of each page found is given to the model."))
@@ -193,9 +193,9 @@ class ProfileEditorDialog(wx.Dialog):
         )
         self.web_tools.SetName(tr("Web tools"))
         self.web_tools.SetToolTip(
-            "BlindPilot runs these itself for accounts without tools of their own: a DuckDuckGo "
-            "search, reading one public page, and this computer's clock. They only read, so "
-            "nothing asks first. OpenRouter and ChatGPT plan accounts use their own tools instead."
+            tr(
+                "BlindPilot runs these itself for accounts without tools of their own: a DuckDuckGo search, reading one public page, and this computer's clock. They only read, so nothing asks first. OpenRouter and ChatGPT plan accounts use their own tools instead."
+            )
         )
         grid.Add(self.web_tools, 1, wx.EXPAND)
 
@@ -203,7 +203,7 @@ class ProfileEditorDialog(wx.Dialog):
             wx.StaticText(panel, label=tr("Read attached PDFs with:")), 0, wx.ALIGN_CENTER_VERTICAL
         )
         self.pdf_engine = wx.Choice(
-            panel, choices=[PDF_ENGINE_LABELS[value] for value in _PDF_ENGINE_VALUES]
+            panel, choices=[tr(PDF_ENGINE_LABELS[value]) for value in _PDF_ENGINE_VALUES]
         )
         self.pdf_engine.SetName(tr("Read attached PDFs with"))
         self.pdf_engine.SetToolTip(
@@ -230,7 +230,8 @@ class ProfileEditorDialog(wx.Dialog):
         self.server_tools = wx.CheckListBox(
             panel,
             choices=[
-                f"{label} - {description}" for _name, label, description in OPENROUTER_SERVER_TOOLS
+                f"{tr(label)} - {tr(description)}"
+                for _name, label, description in OPENROUTER_SERVER_TOOLS
             ],
             size=wx.Size(-1, panel.FromDIP(SERVER_TOOLS_HEIGHT)),
         )
@@ -348,15 +349,15 @@ class ProfileEditorDialog(wx.Dialog):
         try:
             temperature = None if not temperature_text else float(temperature_text)
             if temperature is not None and temperature < 0:
-                raise ValueError("Temperature cannot be negative.")
+                raise ValueError(tr("Temperature cannot be negative."))
             max_tokens = None if not max_tokens_text else int(max_tokens_text)
             if max_tokens is not None and max_tokens <= 0:
-                raise ValueError("Maximum output tokens must be greater than zero.")
+                raise ValueError(tr("Maximum output tokens must be greater than zero."))
             reasoning_tokens = _optional_count(
-                self.reasoning_tokens.GetValue(), "Thinking token budget"
+                self.reasoning_tokens.GetValue(), tr("Thinking token budget")
             )
             search_results = _optional_count(
-                self.search_max_results.GetValue(), "Web search results per search"
+                self.search_max_results.GetValue(), tr("Web search results per search")
             )
         except ValueError as exc:
             wx.MessageBox(
@@ -487,7 +488,7 @@ class ProfilesDialog(wx.Dialog):
     @staticmethod
     def _row_label(profile: Profile) -> str:
         """The row, saying in words which profile is the default one."""
-        return f"{profile.name}, default" if profile.is_default else profile.name
+        return tr("{name}, default", name=profile.name) if profile.is_default else profile.name
 
     def _sync_default_check(self) -> None:
         """Point the checkbox at whichever profile the cursor is on."""
@@ -537,7 +538,7 @@ class ProfilesDialog(wx.Dialog):
         if not source:
             return
         duplicate = Profile(
-            name=f"{source.name} Copy",
+            name=tr("{name} Copy", name=source.name),
             system_prompt=source.system_prompt,
             default_account_id=source.default_account_id,
             default_model=source.default_model,

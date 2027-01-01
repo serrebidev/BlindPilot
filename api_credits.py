@@ -36,6 +36,8 @@ from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
 
+from localization import tr
+
 from accessible_ai.storage.credentials import CredentialStore
 from accessible_ai.storage.paths import app_data_dir
 
@@ -154,7 +156,11 @@ def model_price_line(provider: str, model: str, label: str = "") -> str:
         fresh, out, _read, _write = price
     else:
         fresh, _cached, out = price
-    return f"{_dollars(fresh)} input, {_dollars(out)} output per million tokens"
+    return tr(
+        "{input} input, {output} output per million tokens",
+        input=_dollars(fresh),
+        output=_dollars(out),
+    )
 
 
 def _count(usage: Mapping[str, Any], name: str) -> float:
@@ -322,11 +328,21 @@ def balance_line(provider: str = "claude") -> str:
         balance = _section(_read(), provider).get("balance") or {}
     try:
         start, left, when = (float(balance[name]) for name in ("start", "left", "set"))
-        day = time.strftime("%B %d, %Y", time.localtime(when))
+        day = time.strftime(tr("%B %d, %Y"), time.localtime(when))
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return ""
-    said = f"about {money(left)} left" if left > 0 else "nothing left"
-    return f"{said} of the {money(start)} set on {day}, by BlindPilot's own count"
+    if left > 0:
+        return tr(
+            "about {left} left of the {start} set on {day}, by BlindPilot's own count",
+            left=money(left),
+            start=money(start),
+            day=day,
+        )
+    return tr(
+        "nothing left of the {start} set on {day}, by BlindPilot's own count",
+        start=money(start),
+        day=day,
+    )
 
 
 def _count_cost(section: dict[str, Any], cost: float) -> None:
@@ -412,15 +428,18 @@ def money(amount: float) -> str:
     if amount < 1:
         cents = amount * 100
         if cents < 1:
-            return "less than a cent"
-        return f"{round(cents)} cent" + ("" if round(cents) == 1 else "s")
+            return tr("less than a cent")
+        count = round(cents)
+        return tr("1 cent") if count == 1 else tr("{count} cents", count=count)
     return f"${amount:,.2f}"
 
 
 def summary(provider: str = "claude") -> str:
-    return (
-        f"API credits: {money(spent(provider))} spent of {money(overall_limit(provider))}, "
-        f"at most {money(message_limit(provider))} a message"
+    return tr(
+        "API credits: {spent} spent of {limit}, at most {message} a message",
+        spent=money(spent(provider)),
+        limit=money(overall_limit(provider)),
+        message=money(message_limit(provider)),
     )
 
 
@@ -470,7 +489,7 @@ def subscription_charged_elsewhere(env: Mapping[str, str] | None = None, cwd: st
     source: Mapping[str, str] = os.environ if env is None else env
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         if source.get(name):
-            return f"the {name} environment variable"
+            return tr("the {name} environment variable", name=name)
     config = source.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
     files = [Path(config) / "settings.json"]
     if cwd:
@@ -486,10 +505,10 @@ def subscription_charged_elsewhere(env: Mapping[str, str] | None = None, cwd: st
         if not isinstance(settings, dict):
             continue
         if settings.get("apiKeyHelper"):
-            return f"the apiKeyHelper in {path}"
+            return tr("the apiKeyHelper in {path}", path=path)
         configured = settings.get("env")
         if isinstance(configured, dict) and (
             configured.get("ANTHROPIC_API_KEY") or configured.get("ANTHROPIC_AUTH_TOKEN")
         ):
-            return f"the key in {path}"
+            return tr("the key in {path}", path=path)
     return ""

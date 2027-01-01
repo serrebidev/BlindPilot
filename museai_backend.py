@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 import agent_backends
 from agent_backends import BACKEND_MUSEAI
 from process_utils import no_window_kwargs
+from localization import tr
 
 
 def museai_config_path() -> Path:
@@ -250,8 +251,8 @@ def refresh_museai_cookies(
         )
         if code == 0:
             if museai_auth_ok():
-                return True, "Refreshed muse.ai sign-in from Firefox."
-            last_error = "Firefox sign-in has expired."
+                return True, tr("Refreshed muse.ai sign-in from Firefox.")
+            last_error = tr("Firefox sign-in has expired.")
 
     portfiles = _chromium_devtools_port_files()
     for browser_name, portfile in portfiles:
@@ -264,18 +265,24 @@ def refresh_museai_cookies(
             try:
                 _write_museai_cookies(cookies)
             except OSError as exc:
-                last_error = f"{browser_name}: could not save cookies ({exc})"
+                last_error = tr(
+                    "{browser_name}: could not save cookies ({error})",
+                    browser_name=browser_name,
+                    error=exc,
+                )
                 continue
             if museai_auth_ok():
-                return True, f"Refreshed muse.ai sign-in from {browser_name}."
-            last_error = f"{browser_name} sign-in has expired."
+                return True, tr(
+                    "Refreshed muse.ai sign-in from {browser_name}.", browser_name=browser_name
+                )
+            last_error = tr("{browser_name} sign-in has expired.", browser_name=browser_name)
             continue
-        last_error = f"{browser_name} is not signed in to muse.ai."
+        last_error = tr("{browser_name} is not signed in to muse.ai.", browser_name=browser_name)
 
     _restore_museai_cookies(previous)
     if last_error:
         return False, last_error
-    return False, "No signed-in Firefox or debugging-enabled Chromium browser was found."
+    return False, tr("No signed-in Firefox or debugging-enabled Chromium browser was found.")
 
 
 def maybe_refresh_museai_cookies(
@@ -327,14 +334,14 @@ def museai_auth_ok(timeout: int = 20) -> bool:
 def museai_account_lines() -> list[str]:
     status = museai_status()
     if not status:
-        return ["Signed in: no"]
-    lines = ["Signed in: yes"]
+        return [tr("Signed in: no")]
+    lines = [tr("Signed in: yes")]
     identity = status.get("identity")
     name = identity.get("name") if isinstance(identity, dict) else ""
     if name:
-        lines.append(f"Agent: {name}")
+        lines.append(tr("Agent: {name}", name=name))
     if status.get("sessions") is not None:
-        lines.append(f"Chats: {status['sessions']}")
+        lines.append(tr("Chats: {sessions}", sessions=status["sessions"]))
     return lines
 
 
@@ -393,10 +400,10 @@ MUSEAI_VIEWS = {
 def museai_result(payload: object) -> dict:
     """Raw commands retain the gateway envelope; errors are not empty views."""
     if not isinstance(payload, dict) or payload.get("ok") is not True:
-        raise ValueError("muse.ai could not be reached. Check your sign-in and try Refresh.")
+        raise ValueError(tr("muse.ai could not be reached. Check your sign-in and try Refresh."))
     result = payload.get("result")
     if not isinstance(result, dict):
-        raise ValueError("muse.ai returned an unreadable response.")
+        raise ValueError(tr("muse.ai returned an unreadable response."))
     return result
 
 
@@ -407,7 +414,7 @@ def museai_pending(result: dict) -> list[dict]:
 
 def _museai_records(value: object) -> list[dict]:
     if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
-        raise ValueError("muse.ai returned an unreadable list.")
+        raise ValueError(tr("muse.ai returned an unreadable list."))
     return value
 
 
@@ -451,24 +458,24 @@ def museai_items(view: str) -> list[dict]:
 def museai_item_title(view: str, item: dict) -> str:
     display = item.get("display") or {}
     if not isinstance(display, dict):
-        raise ValueError("muse.ai returned unreadable item details.")
+        raise ValueError(tr("muse.ai returned unreadable item details."))
     title = str(
         display.get("summary_title")
         or item.get("title")
         or item.get("display_name")
-        or ("Heartbeat" if item.get("is_heartbeat") else "Untitled")
+        or (tr("Heartbeat") if item.get("is_heartbeat") else tr("Untitled"))
     )
     if view == "approvals":
         # Decisions arrive as ids (allow_always, timed_out); a screen reader
         # would spell the underscore out.
-        decision = str(item.get("decision") or "Recent").replace("_", " ").capitalize()
-        title = f"{'Pending' if item.get('_pending') else decision}: {title}"
+        decision = tr(str(item.get("decision") or "Recent").replace("_", " ").capitalize())
+        title = f"{tr('Pending') if item.get('_pending') else decision}: {title}"
     elif view == "schedules" and item.get("enabled") is False:
-        title = f"Disabled: {title}"
+        title = tr("Disabled: {title}", title=title)
     elif view in ("goals", "suggestions") and item.get("status"):
         title = f"{item['status']}: {title}"
     if view == "goals" and item.get("parent_title"):
-        title += f" (under {item['parent_title']})"
+        title += tr(" (under {parent})", parent=item["parent_title"])
     return title
 
 
@@ -485,7 +492,7 @@ def museai_item_text(view: str, item: dict) -> str:
         question = display.get("permission_question") or {}
         payload = item.get("payload") or {}
         if not isinstance(question, dict) or not isinstance(payload, dict):
-            raise ValueError("muse.ai returned unreadable approval details.")
+            raise ValueError(tr("muse.ai returned unreadable approval details."))
         network = payload.get("network_payload") or item
         rows = display.get("detail_rows", [])
         if (
@@ -493,7 +500,7 @@ def museai_item_text(view: str, item: dict) -> str:
             or not isinstance(rows, list)
             or any(not isinstance(row, dict) for row in rows)
         ):
-            raise ValueError("muse.ai returned unreadable approval details.")
+            raise ValueError(tr("muse.ai returned unreadable approval details."))
         for key in (
             "purpose_summary",
             "scope_summary",
@@ -511,19 +518,19 @@ def museai_item_text(view: str, item: dict) -> str:
             if network.get(key):
                 lines.append(f"{key.title()}: {network[key]}")
     elif view == "schedules":
-        lines += ["Disabled" if item.get("enabled") is False else "Enabled"]
-        for key, label in (("schedule_key", "Schedule"), ("timezone", "Timezone")):
+        lines += [tr("Disabled") if item.get("enabled") is False else tr("Enabled")]
+        for key, label in (("schedule_key", tr("Schedule")), ("timezone", tr("Timezone"))):
             if item.get(key):
                 lines.append(f"{label}: {item[key]}")
         # Seconds since 1970, which is no use read aloud.
         stamp = item.get("next_run_at_utc")
         if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
             try:
-                lines.append(f"Next run: {_spoken_time(stamp)}")
+                lines.append(tr("Next run: {spoken_time}", spoken_time=_spoken_time(stamp)))
             except (OverflowError, OSError, ValueError):
                 pass
         elif stamp:
-            lines.append(f"Next run: {stamp}")
+            lines.append(tr("Next run: {stamp}", stamp=stamp))
     else:
         content = item.get("content") or {}
         for key in (
@@ -565,7 +572,7 @@ def museai_read_item(view: str, item: dict) -> dict:
         result = _museai_call("goals.get", {"id": _museai_id(item, "goal_id", "id")})
         goal = result.get("goal")
         if not isinstance(goal, dict):
-            raise ValueError("muse.ai could not read this goal.")
+            raise ValueError(tr("muse.ai could not read this goal."))
         return dict(
             goal, updates=result.get("updates", []), suggestions=result.get("suggestions", [])
         )
@@ -574,10 +581,10 @@ def museai_read_item(view: str, item: dict) -> dict:
     found = _cli_json(["idea", str(item.get("id") or item.get("ideaCardId") or "")])
     card = found.get("card") if isinstance(found, dict) else None
     if not isinstance(card, dict):
-        raise ValueError("muse.ai could not read this idea.")
+        raise ValueError(tr("muse.ai could not read this idea."))
     for part in _museai_records(card.get("items") or []):
         if part.get("content") is not None and not isinstance(part["content"], dict):
-            raise ValueError("muse.ai returned unreadable idea parts.")
+            raise ValueError(tr("muse.ai returned unreadable idea parts."))
     return dict(card, section=item.get("section", ""))
 
 
@@ -588,11 +595,11 @@ def museai_goal_suggestions(goal: dict) -> list[dict]:
     for row in rows:
         idea = row.get("idea") or {}
         if not isinstance(idea, dict):
-            raise ValueError("muse.ai returned an unreadable goal suggestion.")
+            raise ValueError(tr("muse.ai returned an unreadable goal suggestion."))
         result.append(
             dict(
                 row,
-                title=idea.get("title", "Untitled suggestion"),
+                title=idea.get("title", tr("Untitled suggestion")),
                 summary=idea.get("summary", ""),
                 description=idea.get("rationale", ""),
             )
@@ -605,7 +612,7 @@ def _museai_id(item: dict, *keys: str) -> str:
         value = item.get(key)
         if isinstance(value, str) and value.strip():
             return value
-    raise ValueError("This muse.ai item has no usable ID. Refresh and try again.")
+    raise ValueError(tr("This muse.ai item has no usable ID. Refresh and try again."))
 
 
 def _museai_call(method: str, params: Optional[dict] = None, body: Optional[dict] = None) -> dict:
@@ -621,7 +628,7 @@ def museai_idea_id(item: dict) -> str:
     if "unit_id" in item:
         action = item.get("idea_action")
         if not isinstance(action, dict):
-            raise ValueError("This feed post has no executable idea.")
+            raise ValueError(tr("This feed post has no executable idea."))
         return _museai_id(action, "idea_id")
     return _museai_id(item, "ideaCardId", "id")
 
@@ -633,12 +640,12 @@ def museai_run_idea(item: dict, item_ids: Optional[list[str]] = None) -> dict:
         if not item_ids or any(
             not isinstance(value, str) or not value.strip() for value in item_ids
         ):
-            raise ValueError("Select at least one part of the idea to run.")
+            raise ValueError(tr("Select at least one part of the idea to run."))
         body.update(mode="selectedItems", itemIds=item_ids)
     result = _museai_call("api.idea-cards.execute", {"ideaCardId": idea_id}, body)
     if result.get("status") not in ("queued", "accepted"):
         raise ValueError(
-            "muse.ai did not confirm that the idea started. Refresh before trying again."
+            tr("muse.ai did not confirm that the idea started. Refresh before trying again.")
         )
     return result
 
@@ -648,7 +655,7 @@ def museai_action_session(result: dict) -> str:
     if chat is None:
         return ""
     if not isinstance(chat, dict):
-        raise ValueError("The action started, but muse.ai returned unreadable chat details.")
+        raise ValueError(tr("The action started, but muse.ai returned unreadable chat details."))
     session = chat.get("session_id", chat.get("sessionId"))
     return session if isinstance(session, str) else ""
 
@@ -671,13 +678,13 @@ def museai_schedule_history(item: dict) -> str:
                 raise ValueError("Missing run time")
             when = _spoken_time(float(stamp))
         except (TypeError, ValueError, OverflowError, OSError):
-            when = "Unknown time"
+            when = tr("Unknown time")
         lines.append(
             "\n".join(
                 str(value)
                 for value in (
                     when,
-                    run.get("status", "Unknown status"),
+                    run.get("status", tr("Unknown status")),
                     run.get("trigger_reason", ""),
                     run.get("result_summary", ""),
                     run.get("error_text", ""),
@@ -685,7 +692,7 @@ def museai_schedule_history(item: dict) -> str:
                 if value
             )
         )
-    return "\n\n".join(lines) or "No run history for this schedule."
+    return "\n\n".join(lines) or tr("No run history for this schedule.")
 
 
 def museai_item_links(item: dict) -> list[str]:
@@ -717,7 +724,7 @@ def museai_goal_status(item: dict, status: str) -> dict:
 
 def museai_goal_edit(item: dict, title: str, description: str) -> dict:
     if not title.strip():
-        raise ValueError("A goal needs a title.")
+        raise ValueError(tr("A goal needs a title."))
     return _museai_call(
         "goals.update",
         {"id": _museai_id(item, "goal_id", "id")},
@@ -746,7 +753,7 @@ def museai_allowed_decisions(approval: dict) -> set[str]:
     if options is None:
         return {"allow_once", "deny"}
     if not isinstance(options, list):
-        raise ValueError("muse.ai returned unreadable approval choices.")
+        raise ValueError(tr("muse.ai returned unreadable approval choices."))
     return {
         str(option.get("kind")) if isinstance(option, dict) else str(option) for option in options
     } & {"allow_once", "deny"}
@@ -754,7 +761,7 @@ def museai_allowed_decisions(approval: dict) -> set[str]:
 
 def museai_decision_args(approval_id: str, decision: str, reason: str = "") -> list[str]:
     if not approval_id or decision not in {"allow_once", "deny"}:
-        raise ValueError("Choose a pending approval and Allow once or Deny.")
+        raise ValueError(tr("Choose a pending approval and Allow once or Deny."))
     body = {"approval_id": approval_id, "decision": decision}
     if reason:
         body["reason"] = reason
@@ -778,14 +785,14 @@ def snapshot_decision_text(choice: dict, past: bool = False) -> str:
     `past` means the user wrote something after it instead of picking.
     Blank lines between, or Markdown makes one paragraph, one row, of it all."""
     picked = choice.get("selected")
-    lines = ["Muse asked you to choose:" if picked or past else "Muse asks you to choose:"]
+    lines = [tr("Muse asked you to choose:") if picked or past else tr("Muse asks you to choose:")]
     for option in choice.get("options") or []:
-        line = f"Option: {' '.join(option.split())}"
+        line = tr("Option: {option}", option=" ".join(option.split()))
         if picked == option:
-            line += " (answered)"
+            line += tr(" (answered)")
         lines.append(line)
     if past and not picked:
-        lines.append("You answered in your own words.")
+        lines.append(tr("You answered in your own words."))
     return "\n\n".join(lines)
 
 
@@ -829,7 +836,7 @@ def museai_chat_snapshot(
         # The main chat may also be another account's by now, so ask again.
         global _MAIN_SESSION
         _MAIN_SESSION = None
-        raise ValueError("muse.ai's chat could not be read. Check your connection and sign-in.")
+        raise ValueError(tr("muse.ai's chat could not be read. Check your connection and sign-in."))
     # A decision still waiting for its answer is presented at the very end of the
     # transcript, after the latest message: a reader working from the
     # bottom of the list (where the newest message is) finds the question

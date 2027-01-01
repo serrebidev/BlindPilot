@@ -43,6 +43,7 @@ from process_utils import (
     no_window_kwargs,
     own_group_kwargs,
 )
+from localization import tr
 
 _log = logging.getLogger("blindpilot.claude")
 
@@ -58,6 +59,8 @@ _CONTROL_SECONDS = 10.0
 # Bounded per agent: a CLI too old to know `stop_task` answers an error at
 # once, and one that ignores it must not hold the stop for long.
 _STOP_TASK_SECONDS = 2.0
+# How long Session Status waits to hear what fills the context.
+_CONTEXT_SECONDS = 3.0
 # stderr lines kept. The tail is the part that says how a process ended.
 _STDERR_KEEP = 4000
 _STDERR_TRIM = 2000
@@ -107,7 +110,9 @@ class Agent:
     def label(self) -> str:
         """The name only: the whole description goes in a box of its own."""
         if self.own_model:
-            return f"{self.name} (uses its own model, {self.own_model})"
+            return tr(
+                "{name} (uses its own model, {own_model})", name=self.name, own_model=self.own_model
+            )
         return self.name
 
 
@@ -210,7 +215,7 @@ def commands_from_init(body: object) -> Optional[list[tuple[str, str]]]:
             continue
         said = item.get("description")
         description = said.strip() if isinstance(said, str) else ""
-        description = description or f"Run Claude Code's {name}"
+        description = description or tr("Run Claude Code's {name}", name=name)
         if item.get("builtin") is True:
             description += " [Claude Code]"
         commands.append((f"/{name}", description))
@@ -312,7 +317,7 @@ def rewind_files(binary: str, cwd: str, session_id: str, message_id: str) -> tup
     window's thread.
     """
     if not (_SAFE_ID.match(session_id or "") and _SAFE_ID.match(message_id or "")):
-        return False, "That message has no saved file checkpoint."
+        return False, tr("That message has no saved file checkpoint.")
     try:
         done = subprocess.run(
             [binary, "-p", "--resume", session_id, "--rewind-files", message_id],
@@ -327,19 +332,23 @@ def rewind_files(binary: str, cwd: str, session_id: str, message_id: str) -> tup
             **no_window_kwargs(),
         )
     except subprocess.TimeoutExpired:
-        return False, "Claude Code did not finish putting the files back in time."
+        return False, tr("Claude Code did not finish putting the files back in time.")
     except OSError as exc:
-        return False, f"Claude Code could not be started: {exc}"
+        return False, tr("Claude Code could not be started: {error}", error=exc)
     said = [
         line.strip()
         for line in f"{done.stderr or ''}\n{done.stdout or ''}".splitlines()
         if line.strip() and not line.startswith("Warning:")
     ]
     if done.returncode == 0 and any("rewound" in line.lower() for line in said):
-        return True, "Files put back to how they were before that message."
-    reason = said[-1] if said else f"Claude Code exited with code {done.returncode}."
+        return True, tr("Files put back to how they were before that message.")
+    reason = (
+        said[-1]
+        if said
+        else tr("Claude Code exited with code {returncode}.", returncode=done.returncode)
+    )
     if "not enabled" in reason.lower():
-        reason = "Claude Code kept no file checkpoints for this conversation."
+        reason = tr("Claude Code kept no file checkpoints for this conversation.")
     return False, reason.removeprefix("Error: ")
 
 
@@ -705,7 +714,9 @@ class ClaudeSession:
             if not session._confirmed(reply):
                 session.stop()
                 raise RuntimeError(
-                    "Claude Code did not accept Computer Use. Turn it off or update Claude Code."
+                    tr(
+                        "Claude Code did not accept Computer Use. Turn it off or update Claude Code."
+                    )
                 )
         return session
 
@@ -858,7 +869,7 @@ class ClaudeSession:
         with self._state:
             if subtype == "task_started":
                 what = str(event.get("description") or event.get("task_type") or "").strip()
-                self._running_tasks[task_id] = " ".join(what.split())[:120] or "Background task"
+                self._running_tasks[task_id] = " ".join(what.split())[:120] or tr("Background task")
             if task_id not in self._running_tasks:
                 return
             background, status = task_change(event)
@@ -894,15 +905,20 @@ class ClaudeSession:
         response = self.send_control("get_task_output", task_id=task_id)
         body = response.get("response") if response and self._confirmed(response) else None
         if not isinstance(body, dict) or not isinstance(body.get("output"), str):
-            return (
+            return tr(
                 "Claude Code could not return output. Only shell commands and monitors "
                 "provide output here. Follow agents in the Subagents running list."
             )
         lines = (line.rstrip("\r").split("\r")[-1] for line in body["output"].split("\n"))
-        text = _strip_terminal_noise("\n".join(lines)) or "No output yet."
+        text = _strip_terminal_noise("\n".join(lines)) or tr("No output yet.")
         if body.get("truncated"):
-            return "Only the end of the output is available.\n\n" + text
+            return tr("Only the end of the output is available.\n\n") + text
         return text
+
+    def context_usage(self) -> object:
+        """What fills the context. Answered by the CLI itself, at no cost."""
+        response = self.send_control("get_context_usage", timeout=_CONTEXT_SECONDS)
+        return response.get("response") if response and self._confirmed(response) else None
 
     def stop_task(self, task_id: str) -> bool:
         """Stop one task, leaving the turn and every other task running."""

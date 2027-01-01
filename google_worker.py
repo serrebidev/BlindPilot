@@ -80,6 +80,7 @@ from process_utils import (
     windows_shutdown_words,
 )
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 _BYPASS_MODE = "bypassPermissions"
 _STDERR_KEEP = 40
@@ -172,7 +173,7 @@ def tool_label(name: str, params: object) -> str:
         folder = os.path.basename(
             str(renamed.get("path") or renamed.get("file_path") or "").rstrip("/\\")
         )
-        return f"Listing {folder}" if folder else "Listing a folder"
+        return tr("Listing {folder}", folder=folder) if folder else tr("Listing a folder")
     return _tool_use_label(_CLAUDE_TOOL_NAMES.get(name, name), renamed)
 
 
@@ -287,7 +288,7 @@ class _GoogleTurnWorker(_TurnWorker):
             return
         binary = find_backend_cli(self._backend)
         if not binary:
-            self._fail(self._install_hint)
+            self._fail(tr(self._install_hint))
             return
         try:
             proc = owned_popen(  # noqa: S603 - fixed argv, no shell
@@ -305,7 +306,7 @@ class _GoogleTurnWorker(_TurnWorker):
                 **no_window_kwargs(),
             )
         except (OSError, ValueError) as exc:
-            self._fail(f"Could not start {self._label()}: {exc}")
+            self._fail(tr("Could not start {label}: {error}", label=self._label(), error=exc))
             return
         self._proc = proc
         if self._cancelled:
@@ -383,7 +384,7 @@ class _GoogleTurnWorker(_TurnWorker):
             if not self._settled.is_set():
                 self._release_all()
                 self._settled.set()
-                self._on_complete("".join(self._parts).strip() or "Stopped")
+                self._on_complete("".join(self._parts).strip() or tr("Stopped"))
             return
         if self._completed or self._settled.is_set():
             self._join_stderr_reader()
@@ -400,19 +401,19 @@ class _GoogleTurnWorker(_TurnWorker):
                 detail = readable_error(line)
                 break
         if _GEMINI_SHUT_OFF in detail:
-            self._fail(_GEMINI_SHUT_OFF_MESSAGE)
+            self._fail(tr(_GEMINI_SHUT_OFF_MESSAGE))
             return
         shutdown = windows_shutdown_words(code, self._label())
         if shutdown:
             message = shutdown
         else:
-            message = f"{self._label()} stopped before the turn completed"
-            message += f" (exit code {code})." if code else "."
+            message = tr("{label} stopped before the turn completed", label=self._label())
+            message += tr(" (exit code {code}).", code=code) if code else "."
         if detail:
             message = f"{message} {detail}"
         # Gemini CLI exits 41 when it has no sign-in it can use headless.
         if _signed_out(detail) or (self._backend == BACKEND_GEMINI and code == 41):
-            message += _SIGN_IN_HINT.format(label=self._label())
+            message += tr(_SIGN_IN_HINT, label=self._label())
         self._fail(message[:600])
 
     def _teardown(self) -> None:
@@ -482,7 +483,7 @@ class _GoogleTurnWorker(_TurnWorker):
         text = final.strip() or "".join(self._parts).strip()
         self._completed = True
         self._settled.set()
-        self._on_complete(text or "Finished with nothing to say.")
+        self._on_complete(text or tr("Finished with nothing to say."))
 
 
 class GeminiWorker(_GoogleTurnWorker):
@@ -535,7 +536,7 @@ class GeminiWorker(_GoogleTurnWorker):
             if self._in_text:
                 self._in_text = False
                 self._end_paragraph()
-            name = str(frame.get("tool_name") or "tool")
+            name = str(frame.get("tool_name") or tr("tool"))
             tool_id = str(frame.get("tool_id") or "")
             if tool_id:
                 self._tools[tool_id] = name
@@ -544,22 +545,25 @@ class GeminiWorker(_GoogleTurnWorker):
                 renamed = _labelled_params(params)
                 self._on_subagent(
                     tool_id,
-                    str(renamed.get("description") or "agent")[:80],
+                    str(renamed.get("description") or tr("agent"))[:80],
                     SUBAGENT_RUNNING,
                     "",
                 )
             self._on_activity("tool", tool_label(name, params))
         elif kind == "tool_result":
             tool_id = str(frame.get("tool_id") or "")
-            name = self._tools.pop(tool_id, "tool")
+            name = self._tools.pop(tool_id, tr("tool"))
             if name == "invoke_agent" and tool_id:
-                self._on_subagent(tool_id, "", SUBAGENT_COMPLETED, "Finished")
+                self._on_subagent(tool_id, "", SUBAGENT_COMPLETED, tr("Finished"))
             if frame.get("status") == "error":
                 error = frame.get("error")
                 message = error.get("message") if isinstance(error, dict) else error
                 first = str(message or "").strip().splitlines()
                 self._on_activity(
-                    "tool", f"Failed: {name}: {first[0][:200]}" if first else f"Failed: {name}"
+                    "tool",
+                    tr("Failed: {name}: {reason}", name=name, reason=first[0][:200])
+                    if first
+                    else tr("Failed: {name}", name=name),
                 )
                 return
             output = _output_text(frame.get("output")).strip()
@@ -582,15 +586,15 @@ class GeminiWorker(_GoogleTurnWorker):
 
         error = frame.get("error")
         message = error.get("message") if isinstance(error, dict) else error
-        reason = readable_error(message) or "Gemini CLI reported an error."
+        reason = readable_error(message) or tr("Gemini CLI reported an error.")
         if _GEMINI_SHUT_OFF in reason:
             self._release_all()
-            self._fail(_GEMINI_SHUT_OFF_MESSAGE)
+            self._fail(tr(_GEMINI_SHUT_OFF_MESSAGE))
             return
         if _signed_out(reason):
-            reason += _SIGN_IN_HINT.format(label="Gemini CLI")
+            reason += tr(_SIGN_IN_HINT, label="Gemini CLI")
         self._release_all()
-        self._fail(f"Gemini CLI: {reason}"[:600])
+        self._fail(tr("Gemini CLI: {reason}", reason=reason)[:600])
 
 
 class _AcpFailed(Exception):
@@ -659,7 +663,7 @@ class AntigravityWorker(_GoogleTurnWorker):
             return
         binary = find_backend_cli(self._backend)
         if not binary:
-            self._fail(self._install_hint)
+            self._fail(tr(self._install_hint))
             return
         try:
             proc = owned_popen(  # noqa: S603 - fixed argv, no shell
@@ -677,7 +681,7 @@ class AntigravityWorker(_GoogleTurnWorker):
                 **no_window_kwargs(),
             )
         except (OSError, ValueError) as exc:
-            self._fail(f"Could not start {self._label()}: {exc}")
+            self._fail(tr("Could not start {label}: {error}", label=self._label(), error=exc))
             return
         self._proc = proc
         if self._cancelled:
@@ -723,7 +727,7 @@ class AntigravityWorker(_GoogleTurnWorker):
         opened = self._open_session()
         self._acp_session = str(opened.get("sessionId") or "")
         if not self._acp_session:
-            return "error", "Antigravity did not return a session ID."
+            return "error", tr("Antigravity did not return a session ID.")
         self._remember_session(self._acp_session)
         self._apply_options(opened)
         request_id = self._acp_request(
@@ -746,10 +750,10 @@ class AntigravityWorker(_GoogleTurnWorker):
         if isinstance(error, dict):
             from google_backend import readable_error
 
-            reason = readable_error(error.get("message")) or "Antigravity reported an error."
+            reason = readable_error(error.get("message")) or tr("Antigravity reported an error.")
             if _signed_out(reason):
-                reason += _SIGN_IN_HINT.format(label="Antigravity CLI")
-            return "error", f"Antigravity CLI: {reason}"
+                reason += tr(_SIGN_IN_HINT, label="Antigravity CLI")
+            return "error", tr("Antigravity CLI: {reason}", reason=reason)
         result = frame.get("result")
         stop = str(result.get("stopReason") or "") if isinstance(result, dict) else ""
         if stop == "end_turn":
@@ -757,7 +761,9 @@ class AntigravityWorker(_GoogleTurnWorker):
             return "done", ""
         if stop == "cancelled" and self._cancelled:
             return "eof", ""
-        return "error", f"Antigravity CLI: the turn ended with stop reason {stop or 'unknown'}."
+        return "error", tr(
+            "Antigravity CLI: the turn ended with stop reason {stop}.", stop=stop or tr("unknown")
+        )
 
     def _open_session(self) -> dict:
         params: dict = {
@@ -773,8 +779,10 @@ class AntigravityWorker(_GoogleTurnWorker):
                 # the new session id replaces it through _remember_session.
                 self._on_activity(
                     "tool",
-                    "Antigravity could not reopen this conversation, so this message starts a "
-                    "new one. It does not know what was said before.",
+                    tr(
+                        "Antigravity could not reopen this conversation, so this message starts a "
+                        "new one. It does not know what was said before."
+                    ),
                 )
         return self._call("session/new", params)
 
@@ -868,25 +876,25 @@ class AntigravityWorker(_GoogleTurnWorker):
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise _AcpFailed("Antigravity did not answer in time.")
+                    raise _AcpFailed(tr("Antigravity did not answer in time."))
                 wait = min(wait, remaining)
             try:
                 return self._frames.get(timeout=wait)
             except queue.Empty:
                 if deadline is not None and time.monotonic() >= deadline:
-                    raise _AcpFailed("Antigravity did not answer in time.") from None
+                    raise _AcpFailed(tr("Antigravity did not answer in time.")) from None
 
     def _send_frame(self, frame: dict) -> None:
         proc = self._proc
         stdin = proc.stdin if proc is not None else None
         if stdin is None:
-            raise _AcpFailed("Antigravity stopped before the turn completed.")
+            raise _AcpFailed(tr("Antigravity stopped before the turn completed."))
         try:
             with self._write_lock:
                 stdin.write(json.dumps(frame, ensure_ascii=False) + "\n")
                 stdin.flush()
         except (OSError, ValueError) as exc:
-            raise _AcpFailed("Could not send to Antigravity.") from exc
+            raise _AcpFailed(tr("Could not send to Antigravity.")) from exc
 
     def _acp_request(self, method: str, params: dict) -> int:
         self._next_id += 1
@@ -902,14 +910,14 @@ class AntigravityWorker(_GoogleTurnWorker):
         while True:
             frame = self._next_frame(deadline)
             if frame is None:
-                raise _AcpFailed("Antigravity stopped before answering.")
+                raise _AcpFailed(tr("Antigravity stopped before answering."))
             if frame.get("id") == request_id and "method" not in frame:
                 error = frame.get("error")
                 if isinstance(error, dict):
                     from google_backend import readable_error
 
                     reason = readable_error(error.get("message")) or str(error)
-                    raise _AcpFailed(f"Antigravity CLI: {reason}")
+                    raise _AcpFailed(tr("Antigravity CLI: {reason}", reason=reason))
                 result = frame.get("result")
                 return result if isinstance(result, dict) else {}
             self._dispatch(frame)
@@ -965,7 +973,7 @@ class AntigravityWorker(_GoogleTurnWorker):
             self._in_text = False
             self._end_paragraph()
         tool_id = str(update.get("toolCallId") or "")
-        name = str(update.get("name") or "tool")
+        name = str(update.get("name") or tr("tool"))
         if tool_id:
             self._tools[tool_id] = name
             if tool_id in self._announced_tools:
@@ -981,19 +989,22 @@ class AntigravityWorker(_GoogleTurnWorker):
         if status not in ("completed", "failed"):
             return
         tool_id = str(update.get("toolCallId") or "")
-        name = self._tools.pop(tool_id, str(update.get("name") or "tool"))
+        name = self._tools.pop(tool_id, str(update.get("name") or tr("tool")))
         if tool_id and name in ("invoke_subagent", "browser_subagent"):
             self._on_subagent(
                 tool_id,
                 "",
                 SUBAGENT_COMPLETED if status == "completed" else SUBAGENT_FAILED,
-                "Finished" if status == "completed" else "Failed",
+                tr("Finished") if status == "completed" else tr("Failed"),
             )
         output = _chunk_text(update.get("content")) or _output_text(update.get("rawOutput"))
         if status == "failed":
             first = output.strip().splitlines()
             self._on_activity(
-                "tool", f"Failed: {name}: {first[0][:200]}" if first else f"Failed: {name}"
+                "tool",
+                tr("Failed: {name}: {reason}", name=name, reason=first[0][:200])
+                if first
+                else tr("Failed: {name}", name=name),
             )
         elif output.strip():
             self._on_activity("result", output.strip())
@@ -1040,7 +1051,7 @@ class AntigravityWorker(_GoogleTurnWorker):
             elif self._on_permission is not None:
                 tool_call = params.get("toolCall")
                 tool_call = tool_call if isinstance(tool_call, dict) else {}
-                name = str(tool_call.get("name") or "tool")
+                name = str(tool_call.get("name") or tr("tool"))
                 payload = self._tool_payload(tool_call)
                 answer = self._on_permission(
                     tool_label(name, payload), {**payload, "_reason": ""}, []

@@ -78,7 +78,7 @@ def codex_account_ask(
         if not panel:
             return
         if error:
-            _announce(panel, f"Error: {error}")
+            _announce(panel, tr("Error: {error}", error=error))
         else:
             done(result)
 
@@ -152,7 +152,7 @@ def config_layer_lines(result: object) -> list[str]:
         lines.append(f"{_layer_name(layer)} ({source})" if source else _layer_name(layer))
         config = layer.get("config")
         if not isinstance(config, dict) or not config:
-            lines.append("  (sets no keys)")
+            lines.append(tr("  (sets no keys)"))
         lines.extend(f"  {path}" for path in _config_keys(config))
     return lines
 
@@ -196,16 +196,16 @@ def memory_rows(result: object) -> list[tuple[str, str, bool]]:
     features = features if isinstance(features, dict) else {}
     return [
         (
-            "Use memories in new conversations",
+            tr("Use memories in new conversations"),
             "memories.use_memories",
             memories.get("use_memories") is True,
         ),
         (
-            "Generate memories from conversations",
+            tr("Generate memories from conversations"),
             "memories.generate_memories",
             memories.get("generate_memories") is True,
         ),
-        ("Memories feature", "features.memories", features.get("memories") is True),
+        (tr("Memories feature"), "features.memories", features.get("memories") is True),
     ]
 
 
@@ -301,24 +301,39 @@ def usage_lines(payload: object, period: str) -> list[str]:
             monday = day - datetime.timedelta(days=day.weekday())
             weeks[monday] = weeks.get(monday, 0.0) + tokens
         return [
-            f"Week of {monday.isoformat()}: {int(weeks[monday]):,} tokens"
+            tr(
+                "Week of {monday}: {value} tokens",
+                monday=monday.isoformat(),
+                value=f"{int(weeks[monday]):,}",
+            )
             for monday in sorted(weeks)[-4:]
         ][::-1]
     lines: list[str] = []
     lifetime = agent_backends._as_number(summary.get("lifetimeTokens"))
     if lifetime is not None:
-        lines.append(f"Tokens, lifetime: {int(lifetime):,}")
+        lines.append(tr("Tokens, lifetime: {lifetime}", lifetime=f"{int(lifetime):,}"))
     if buckets:
-        lines.append(f"Tokens in all: {int(sum(tokens for _day, tokens in buckets)):,}")
+        total = int(sum(tokens for _day, tokens in buckets))
+        lines.append(tr("Tokens in all: {tokens}", tokens=f"{total:,}"))
         day, tokens = max(buckets, key=lambda item: item[1])
-        lines.append(f"Busiest day: {day.isoformat()}, {int(tokens):,} tokens")
+        lines.append(
+            tr(
+                "Busiest day: {day}, {tokens} tokens",
+                day=day.isoformat(),
+                tokens=f"{int(tokens):,}",
+            )
+        )
     else:
         peak = agent_backends._as_number(summary.get("peakDailyTokens"))
         if peak is not None:
-            lines.append(f"Busiest day: {int(peak):,} tokens")
+            lines.append(tr("Busiest day: {peak} tokens", peak=f"{int(peak):,}"))
     streak = agent_backends._as_number(summary.get("currentStreakDays"))
     if streak is not None:
-        lines.append(f"Current streak: {int(streak)} day{'' if streak == 1 else 's'}")
+        lines.append(
+            tr("Current streak: 1 day")
+            if streak == 1
+            else tr("Current streak: {days} days", days=int(streak))
+        )
     return lines
 
 
@@ -365,7 +380,9 @@ class FeedbackDialog(wx.Dialog):
             self, label=tr("This feedback goes to OpenAI."), name=tr("Feedback destination")
         )
         category_label = wx.StaticText(self, label=tr("&Category:"))
-        self.category_choice = wx.Choice(self, choices=list(self.CATEGORIES), name=tr("Category"))
+        self.category_choice = wx.Choice(
+            self, choices=[tr(c) for c in self.CATEGORIES], name=tr("Category")
+        )
         self.category_choice.SetSelection(0)
         reason_label = wx.StaticText(self, label=tr("&Description (optional):"))
         self.reason_text = wx.TextCtrl(self, style=wx.TE_MULTILINE, name=tr("Description"))
@@ -489,7 +506,7 @@ def open_prompt_history(panel: Any) -> None:
     """Insert a past prompt at the cursor while preserving the draft."""
     prompts = prompt_history(panel)
     if not prompts:
-        _announce(panel, "No prompts in this conversation yet")
+        _announce(panel, tr("No prompts in this conversation yet"))
         _refocus(panel)
         return
     prompt = panel.prompt
@@ -506,7 +523,7 @@ def open_prompt_history(panel: Any) -> None:
     prompt.ChangeValue(value[:at] + chosen + value[at:])
     panel._prompt_text = prompt.GetValue()
     prompt.SetInsertionPoint(at + len(chosen))
-    _announce(panel, "Prompt inserted. Edit if needed, then press Enter to send.")
+    _announce(panel, tr("Prompt inserted. Edit if needed, then press Enter to send."))
 
 
 # ----- the commands themselves -----
@@ -515,9 +532,9 @@ def open_prompt_history(panel: Any) -> None:
 def _show_warnings(panel: Any) -> None:
     notices = [str(text) for text in getattr(panel, "_codex_notices", []) or []]
     if not notices:
-        _announce(panel, "No Codex warnings or notices in this tab yet")
+        _announce(panel, tr("No Codex warnings or notices in this tab yet"))
         return
-    _read_view(panel, "\n".join(reversed(notices)), "Codex Warnings and Notices")
+    _read_view(panel, "\n".join(reversed(notices)), tr("Codex Warnings and Notices"))
 
 
 def _show_debug_config(panel: Any) -> None:
@@ -525,8 +542,8 @@ def _show_debug_config(panel: Any) -> None:
         lines = config_layer_lines(result)
         _read_view(
             panel,
-            "\n".join(lines) if lines else "Codex reported no configuration layers.",
-            "Codex Configuration",
+            "\n".join(lines) if lines else tr("Codex reported no configuration layers."),
+            tr("Codex Configuration"),
         )
 
     codex_account_ask(
@@ -547,7 +564,7 @@ def _show_experimental(panel: Any) -> None:
             codex_account_ask(panel, "experimentalFeature/list", {"cursor": str(cursor)}, fetched)
             return
         if not rows:
-            _announce(panel, "No beta experimental features are offered")
+            _announce(panel, tr("No beta experimental features are offered"))
             return
         with wx.MultiChoiceDialog(
             panel,
@@ -563,7 +580,7 @@ def _show_experimental(panel: Any) -> None:
         _write_config(
             panel,
             feature_edits(rows, chosen),
-            "Experimental features updated. Changes apply to new conversations.",
+            tr("Experimental features updated. Changes apply to new conversations."),
         )
         _refocus(panel)
 
@@ -584,7 +601,7 @@ def _show_memories(panel: Any) -> None:
                 _refocus(panel)
                 return
             chosen = set(dialog.GetSelections())
-        _write_config(panel, memory_edits(rows, chosen), "Memory settings updated")
+        _write_config(panel, memory_edits(rows, chosen), tr("Memory settings updated"))
         _refocus(panel)
 
     codex_account_ask(
@@ -599,7 +616,7 @@ def _show_skills(panel: Any) -> None:
     def done(result: object) -> None:
         rows = skill_rows(result)
         if not rows:
-            _announce(panel, "No Codex skills in this folder")
+            _announce(panel, tr("No Codex skills in this folder"))
             return
         with wx.MultiChoiceDialog(
             panel,
@@ -617,7 +634,7 @@ def _show_skills(panel: Any) -> None:
         def step(left: list[tuple[str, bool]]) -> None:
             if not left:
                 agent_backends._codex_skill_lists.clear()
-                _announce(panel, "Skills updated")
+                _announce(panel, tr("Skills updated"))
                 return
             path, enabled = left[0]
             codex_account_ask(
@@ -636,22 +653,28 @@ def _show_skills(panel: Any) -> None:
 def _archive_or_delete(panel: Any, verb: str) -> None:
     thread_id = getattr(panel, "_session_id", None)
     if not thread_id:
-        _announce(panel, "Error: There is no Codex conversation here yet")
+        _announce(panel, tr("Error: There is no Codex conversation here yet"))
         return
     running = getattr(panel, "_run_in_progress", None)
     if callable(running) and running():
-        _announce(panel, f"Error: Wait for the running task to finish, then use /{verb}")
+        _announce(
+            panel, tr("Error: Wait for the running task to finish, then use /{verb}", verb=verb)
+        )
         return
     if verb == "archive":
-        question = "Archive this conversation? It can be brought back with /unarchive."
+        title = tr("Archive conversation")
+        said = tr("Conversation archived. New conversation started")
+        question = tr("Archive this conversation? It can be brought back with /unarchive.")
     else:
-        question = (
+        title = tr("Delete conversation")
+        said = tr("Conversation deleted. New conversation started")
+        question = tr(
             "Delete this conversation permanently? This cannot be undone, "
             "and it removes the agent threads in it too."
         )
     answer = wx.MessageBox(
         question,
-        f"{verb.capitalize()} conversation",
+        title,
         wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
         panel,
     )
@@ -660,7 +683,7 @@ def _archive_or_delete(panel: Any, verb: str) -> None:
         return
 
     def done(_result: object) -> None:
-        panel.clear_conversation(f"Conversation {verb}d. New conversation started")
+        panel.clear_conversation(said)
 
     panel._change_codex_thread(lambda ask: ask(f"thread/{verb}", {"threadId": thread_id}), done)
 
@@ -669,7 +692,7 @@ def _unarchive(panel: Any) -> None:
     def done(result: object) -> None:
         rows = thread_rows(result)
         if not rows:
-            _announce(panel, "No archived conversations")
+            _announce(panel, tr("No archived conversations"))
             return
         with wx.SingleChoiceDialog(
             panel,
@@ -685,7 +708,7 @@ def _unarchive(panel: Any) -> None:
             panel,
             "thread/unarchive",
             {"threadId": thread_id},
-            lambda _result: _announce(panel, "Conversation unarchived"),
+            lambda _result: _announce(panel, tr("Conversation unarchived")),
         )
         _refocus(panel)
 
@@ -707,7 +730,9 @@ def _feedback(panel: Any) -> None:
         said = feedback_thread_id(result, thread_id)
         _announce(
             panel,
-            f"Feedback sent to OpenAI. Thread id: {said}" if said else "Feedback sent to OpenAI",
+            tr("Feedback sent to OpenAI. Thread id: {said}", said=said)
+            if said
+            else tr("Feedback sent to OpenAI"),
         )
 
     codex_account_ask(
@@ -734,12 +759,12 @@ def _sandbox_ready(result: object) -> bool:
 
 def _setup_sandbox(panel: Any) -> None:
     if sys.platform != "win32":
-        _announce(panel, "Error: Setting up the default sandbox is Windows only")
+        _announce(panel, tr("Error: Setting up the default sandbox is Windows only"))
         return
 
     def done(result: object) -> None:
         if _sandbox_ready(result):
-            _announce(panel, "The Windows sandbox is ready")
+            _announce(panel, tr("The Windows sandbox is ready"))
             return
         answer = wx.MessageBox(
             tr("The Windows sandbox is not ready. Set it up now? It needs administrator approval."),
@@ -755,7 +780,7 @@ def _setup_sandbox(panel: Any) -> None:
             "windowsSandbox/setupStart",
             {"mode": "elevated"},
             lambda _result: _announce(
-                panel, "Windows sandbox setup started; it continues in the background"
+                panel, tr("Windows sandbox setup started; it continues in the background")
             ),
         )
         _refocus(panel)
@@ -770,17 +795,17 @@ def _search(panel: Any, argument: str) -> None:
             panel,
             "config/read",
             {"cwd": str(getattr(panel, "cwd", "") or ""), "includeLayers": False},
-            lambda result: _announce(panel, f"Web search: {web_search_mode(result)}"),
+            lambda result: _announce(panel, tr("Web search: {mode}", mode=web_search_mode(result))),
         )
         return
     if mode not in _WEB_SEARCH_VALUES:
-        _announce(panel, "Error: Usage: /search, /search cached, /search live or /search off")
+        _announce(panel, tr("Error: Usage: /search, /search cached, /search live or /search off"))
         return
     codex_account_ask(
         panel,
         "config/value/write",
         {"keyPath": "web_search", "value": _WEB_SEARCH_VALUES[mode], "mergeStrategy": "upsert"},
-        lambda _result: _announce(panel, f"Web search set to {mode}"),
+        lambda _result: _announce(panel, tr("Web search set to {mode}", mode=mode)),
     )
 
 
@@ -791,7 +816,7 @@ def show_usage(panel: Any, period: str) -> None:
         "account/usage/read",
         {},
         lambda result: _announce(
-            panel, "\n".join(usage_lines(result, period)) or "No usage reported"
+            panel, "\n".join(usage_lines(result, period)) or tr("No usage reported")
         ),
     )
 
@@ -815,16 +840,20 @@ def dispatch(panel: Any, name: str, argument: str) -> bool:
     elif name == "/unarchive" and not argument:
         _unarchive(panel)
     elif name in ("/pwd", "/cwd") and not argument:
-        _announce(panel, f"Current folder: {getattr(panel, 'cwd', '') or 'none'}")
+        folder = getattr(panel, "cwd", "")
+        _announce(
+            panel,
+            tr("Current folder: {folder}", folder=folder) if folder else tr("Current folder: none"),
+        )
     elif name == "/app" and not argument:
         thread_id = str(getattr(panel, "_session_id", "") or "")
         if not thread_id:
-            _announce(panel, "Error: There is no Codex conversation here yet")
+            _announce(panel, tr("Error: There is no Codex conversation here yet"))
         else:
             threading.Thread(
                 target=webbrowser.open, args=(f"codex://threads/{thread_id}",), daemon=True
             ).start()
-            _announce(panel, "Opening this conversation in the Codex app")
+            _announce(panel, tr("Opening this conversation in the Codex app"))
     elif name == "/logout" and not argument:
         answer = wx.MessageBox(
             tr("Sign out of Codex?"),
@@ -834,7 +863,10 @@ def dispatch(panel: Any, name: str, argument: str) -> bool:
         )
         if answer == wx.YES:
             codex_account_ask(
-                panel, "account/logout", {}, lambda _result: _announce(panel, "Signed out of Codex")
+                panel,
+                "account/logout",
+                {},
+                lambda _result: _announce(panel, tr("Signed out of Codex")),
             )
         _refocus(panel)
     elif name == "/feedback" and not argument:
@@ -860,7 +892,7 @@ def dispatch(panel: Any, name: str, argument: str) -> bool:
         "/feedback",
         "/setup-default-sandbox",
     ):
-        _announce(panel, f"Usage: {name} takes no arguments")
+        _announce(panel, tr("Usage: {name} takes no arguments", name=name))
     else:
         return False
     return True

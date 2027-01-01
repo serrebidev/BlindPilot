@@ -38,6 +38,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
+from localization import tr
 
 _DEFAULT_SERVER = "https://account.brynify.me"
 _DEFAULT_APP_KEY = "bfy_g_Q3wFOPQG3dRcrE8usCUIvvYqeoB_HKB8"
@@ -171,7 +172,7 @@ class BrynifyClient:
     ) -> BrynifyResult:
         """One request to the account server; ``wait`` is long-poll seconds."""
         if _cancelled(cancel):
-            return BrynifyResult(error="Cancelled")
+            return BrynifyResult(error=tr("Cancelled"))
         url = self._server + "/api/v1/game" + path
         headers = {
             "X-Game-Key": self._app_key,
@@ -189,7 +190,9 @@ class BrynifyClient:
         try:
             status, raw = self._transport(method, url, headers, payload, timeout)
         except (OSError, http.client.HTTPException) as exc:
-            return BrynifyResult(error=f"Could not reach {self._server}: {exc}")
+            return BrynifyResult(
+                error=tr("Could not reach {server}: {exc}", server=self._server, exc=exc)
+            )
         result = BrynifyResult(status=status)
         parsed: Any = None
         if raw:
@@ -204,13 +207,12 @@ class BrynifyClient:
         result.code = _json_str(parsed, "error")
         result.error = _json_str(parsed, "message")
         if not result.error:
-            result.error = f"The account server answered {status}"
+            result.error = tr("The account server answered {status}", status=status)
         if status == 401 and result.code == "player_session_invalid":
-            result.error = "Your BlindPilot remote sign-in has expired. Sign in again."
+            result.error = tr("Your BlindPilot remote sign-in has expired. Sign in again.")
         if status == 429:
-            result.error = (
-                "The account server is getting too many requests from here. "
-                "Wait a minute, then try again."
+            result.error = tr(
+                "The account server is getting too many requests from here. Wait a minute, then try again."
             )
         return result
 
@@ -225,9 +227,9 @@ class BrynifyClient:
                 self._token = token
             else:
                 result.ok = False
-                result.error = "The account server did not sign you in."
+                result.error = tr("The account server did not sign you in.")
         elif result.status in (401, 403) and not result.error:
-            result.error = "That username or password is not right."
+            result.error = tr("That username or password is not right.")
         return result
 
     def me(self) -> BrynifyResult:
@@ -277,7 +279,7 @@ class BrynifyClient:
 
     def remove_other_device(self, device_id: str) -> BrynifyResult:
         if not device_id or device_id == self._device_id:
-            return BrynifyResult(error="Select another computer.")
+            return BrynifyResult(error=tr("Select another computer."))
         path = "/devices/" + urllib.parse.quote(device_id, safe="") + "?sign_out=true"
         result = self.call("DELETE", path)
         return BrynifyResult(ok=True) if result.code == "not_found" else result
@@ -377,7 +379,7 @@ class BrynifyClient:
         result = self.call("POST", "/requests", body, wait=hold, cancel=cancel)
         if not result.ok:
             if result.code == "not_found":
-                result.error = "That computer is not one of your devices any more."
+                result.error = tr("That computer is not one of your devices any more.")
             return result
         request: Any = {}
         requests = result.data.get("requests") if isinstance(result.data, dict) else None
@@ -400,11 +402,12 @@ class BrynifyClient:
         out = BrynifyResult(status=200)
         if _json_str(request, "status") != "replied":
             out.code = "no_answer"
-            out.error = "It did not answer. Is BlindPilot running there, and signed in?"
+            out.error = tr("It did not answer. Is BlindPilot running there, and signed in?")
             return out
         if not _json_bool(request, "ok", True):
             out.code = "refused"
-            out.error = _json_str(request, "error") or "It could not do that."
+            # The other computer answers in English; this one shows it in its own language.
+            out.error = tr(_json_str(request, "error") or "It could not do that.")
             return out
         out.ok = True
         out.data = request.get("reply") if isinstance(request, dict) else None

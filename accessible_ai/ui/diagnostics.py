@@ -25,7 +25,7 @@ class DiagnosticsDialog(wx.Dialog):
         pad_dialog = panel.FromDIP(PAD_DIALOG)
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(
-            wx.StaticText(panel, label=f"Log file: {log_path()}"),
+            wx.StaticText(panel, label=tr("Log file: {path}", path=log_path())),
             0,
             wx.EXPAND | wx.ALL,
             pad_dialog,
@@ -62,9 +62,9 @@ class DiagnosticsDialog(wx.Dialog):
             value = (
                 path.read_text(encoding="utf-8", errors="replace")
                 if path.exists()
-                else "No log entries yet."
+                else tr("No log entries yet.")
             )
         except OSError as exc:
-            value = f"Could not read log: {exc}"
+            value = tr("Could not read log: {exc}", exc=exc)
         self.text.SetValue(value)
         self.text.SetInsertionPointEnd()

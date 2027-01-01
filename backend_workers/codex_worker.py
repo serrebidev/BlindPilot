@@ -11,9 +11,11 @@ from typing import Optional
 import agent_backends as ab
 import backend_pool
 import codex_requests
+import conversation_edits
 import limit_resume
 from agent_backends import CodexServer, _TurnWorker
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 
 # Codex refuses a message longer than this. A longer one (a pasted build log)
@@ -63,6 +65,9 @@ class CodexWorker(_TurnWorker):
     """Run one Codex turn through the official app-server JSONL protocol."""
 
     _backend = ab.BACKEND_CODEX
+
+    # Every file edit this turn reported, for Changed Files.
+    edits: tuple[conversation_edits.Edit, ...] = ()
 
     def __init__(
         self,
@@ -446,14 +451,14 @@ class CodexWorker(_TurnWorker):
                     started = ab._start_codex_server(plan_account=account, api_key=self._api_key)
                 except OSError as exc:
                     self.plan_token_failed = isinstance(exc, ab.PlanTokenError)
-                    self._fail(f"Failed to launch Codex: {exc}")
+                    self._fail(tr("Failed to launch Codex: {error}", error=exc))
                     return None
                 held = ab.backend_pool.HeldProcess(started, ab.codex_adapter())
                 self._server = started
                 # The handshake belongs to the process, not the turn: a reused
                 # server has already been initialized and would refuse a second.
                 if not self._handshake():
-                    detail = self._why_it_died("Codex did not answer the initialize handshake")
+                    detail = self._why_it_died(tr("Codex did not answer the initialize handshake"))
                     self._server = None
                     held.stop()
                     self._fail(detail)
@@ -589,7 +594,7 @@ class CodexWorker(_TurnWorker):
 
     def _do_run(self) -> None:
         if self._compact and not self._session_id:
-            self._fail("There is no Codex conversation to compact yet")
+            self._fail(tr("There is no Codex conversation to compact yet"))
             return
         held = self._borrow_server()
         if held is None:
@@ -600,7 +605,7 @@ class CodexWorker(_TurnWorker):
         thread_request = self._next_id()
         if self._fork_source:
             if self._session_id:
-                self._fail("A conversation fork needs no destination session yet")
+                self._fail(tr("A conversation fork needs no destination session yet"))
                 return
             # No boundary copies everything so far (a side chat), which Codex
             # allows while the source's turn is still running.
@@ -666,16 +671,18 @@ class CodexWorker(_TurnWorker):
                     # deleted, and only this tab's session id is wrong. The
                     # server is serving every other tab perfectly well.
                     self.lost_session = True
-                    detail = self._error_text(error, "Codex could not resume this conversation")
+                    detail = self._error_text(error, tr("Codex could not resume this conversation"))
                     self._note_unsent(detail)
-                    self._fail(f"{detail}. The next message starts a new conversation.")
+                    self._fail(
+                        tr("{detail}. The next message starts a new conversation.", detail=detail)
+                    )
                     return
                 if error:
                     # A server that cannot start a conversation will not start
                     # the next one either; it goes rather than failing every
                     # prompt until the reaper notices it.
                     self._discard_server()
-                    detail = self._error_text(error, "Could not start a Codex session")
+                    detail = self._error_text(error, tr("Could not start a Codex session"))
                     self._note_unsent(detail)
                     self._fail(detail)
                     return
@@ -690,10 +697,12 @@ class CodexWorker(_TurnWorker):
                 self._thread_id = str(thread.get("id") or self._session_id or "")
                 if not self._thread_id:
                     self._discard_server()
-                    self._fail("Codex did not return a session id")
+                    self._fail(tr("Codex did not return a session id"))
                     return
                 if self._fork_source and self._thread_id == self._fork_source:
-                    self._fail("Codex returned the source session instead of a conversation copy")
+                    self._fail(
+                        tr("Codex returned the source session instead of a conversation copy")
+                    )
                     return
                 # Anything given up on this conversation is somebody else's
                 # turn, however late it speaks. Read once and cleared: the
@@ -791,7 +800,7 @@ class CodexWorker(_TurnWorker):
                 self._expect(turn_request)
                 if self._message_files:
                     self._on_activity(
-                        "notice", "Your message was long, so it was given to Codex as a file."
+                        "notice", tr("Your message was long, so it was given to Codex as a file.")
                     )
                 self._send({"method": "turn/start", "id": turn_request, "params": params})
                 continue
@@ -799,7 +808,7 @@ class CodexWorker(_TurnWorker):
             if compact_request and message.get("id") == compact_request:
                 error = message.get("error")
                 if error:
-                    self._fail(self._error_text(error, "Codex could not compact"))
+                    self._fail(self._error_text(error, tr("Codex could not compact")))
                     return
                 # The result is empty; the compaction turn announces itself.
                 continue
@@ -809,7 +818,7 @@ class CodexWorker(_TurnWorker):
                 if error or self._request is None:
                     # Started anyway, it could run under wider permissions
                     # than the ones this tab shows.
-                    detail = "Codex could not apply this tab's permissions"
+                    detail = tr("Codex could not apply this tab's permissions")
                     self._fail(self._error_text(error, detail))
                     return
                 method, extra = self._request
@@ -830,7 +839,7 @@ class CodexWorker(_TurnWorker):
             if turn_request and message.get("id") == turn_request:
                 error = message.get("error")
                 if error:
-                    detail = self._error_text(error, "Codex could not start the turn")
+                    detail = self._error_text(error, tr("Codex could not start the turn"))
                     self._note_unsent(detail)
                     self._fail(detail)
                     return
@@ -959,7 +968,7 @@ class CodexWorker(_TurnWorker):
                     # BlindPilot switched a still-developing feature on. It is
                     # true, it is deliberate, and repeating it at the top of
                     # every single turn is noise nobody can act on.
-                    self._on_activity("tool", f"Codex warning: {warning}")
+                    self._on_activity("tool", tr("Codex warning: {warning}", warning=warning))
             elif method in ab.CODEX_NOTICE_METHODS:
                 if method == "error" and params.get("willRetry") is True:
                     # The answer starts again as a new message.
@@ -1008,30 +1017,30 @@ class CodexWorker(_TurnWorker):
                         continue
                 self._charge_turn()
                 if status == "failed":
-                    self._fail(self._error_text(turn.get("error"), "Codex turn failed"))
+                    self._fail(self._error_text(turn.get("error"), tr("Codex turn failed")))
                 elif status == "interrupted":
                     if not self._cancelled:
-                        self._fail("Codex turn was interrupted")
+                        self._fail(tr("Codex turn was interrupted"))
                 elif self._compact:
                     # A compaction turn produces no answer text of its own, so
                     # say what happened rather than finishing in silence.
-                    self._on_complete("Conversation compacted.")
+                    self._on_complete(tr("Conversation compacted."))
                 else:
                     self._complete_turn()
                 return
 
         if not self._cancelled:
-            self._fail(self._why_it_died("Codex app server closed before the turn completed"))
+            self._fail(self._why_it_died(tr("Codex app server closed before the turn completed")))
 
     def _complete_turn(self) -> None:
         self._charge_turn()
         said = (text.strip() for text in self._answers.values())
         answer = "\n\n".join(text for text in said if text) or self._review_text
         if self._shell:
-            answer = "\n\n".join(self._shell_output) or "The command printed nothing."
+            answer = "\n\n".join(self._shell_output) or tr("The command printed nothing.")
         answer = answer or self.plan_text
         if not answer:
-            self._on_activity("notice", "Codex finished the turn without saying anything.")
+            self._on_activity("notice", tr("Codex finished the turn without saying anything."))
         self._on_complete(answer)
 
     def _report_session(self) -> None:
@@ -1059,7 +1068,7 @@ class CodexWorker(_TurnWorker):
             # Where the goal stood before this turn, which is not news.
             return
         self._goal = status
-        said = _GOAL_NEWS.get(status)
+        said = tr(_GOAL_NEWS.get(status, ""))
         if said:
             self._on_activity("notice", said)
 
@@ -1087,7 +1096,10 @@ class CodexWorker(_TurnWorker):
             self._limit_said = True
             self._on_activity(
                 "notice",
-                f"Stopped at the {api_credits.money(limit)} per-message limit for API credits.",
+                tr(
+                    "Stopped at the {amount} per-message limit for API credits.",
+                    amount=api_credits.money(limit),
+                ),
             )
             # Not on this thread: the cancel waits for the reply this thread reads.
             ab.threading.Thread(target=self.cancel, daemon=True).start()
@@ -1102,10 +1114,15 @@ class CodexWorker(_TurnWorker):
         if not self._priced:
             # Its cost cannot be known, so it uses up the per-message limit.
             api_credits.add(api_credits.message_limit("codex"), "codex")
-            self._on_activity("notice", f"Cost: unknown, {self._turn_tokens:,} tokens")
+            self._on_activity(
+                "notice", tr("Cost: unknown, {tokens} tokens", tokens=f"{self._turn_tokens:,}")
+            )
         elif self._turn_tokens:
             api_credits.add(self._turn_cost, "codex")
-            self._on_activity("notice", f"Cost: an estimated {api_credits.money(self._turn_cost)}")
+            self._on_activity(
+                "notice",
+                tr("Cost: an estimated {amount}", amount=api_credits.money(self._turn_cost)),
+            )
 
     def _handshake(self) -> bool:
         """Introduce BlindPilot to a freshly started app-server, once.
@@ -1320,17 +1337,19 @@ class CodexWorker(_TurnWorker):
         info = error.get("codexErrorInfo")
         if info == "unauthorized" or '"httpStatusCode": 401' in ab.json.dumps(info):
             if self._api_key:
-                hint = (
+                hint = tr(
                     "OpenAI did not accept the API key this tab is charged to. Open API Credits "
                     "to replace it, or turn API credits off."
                 )
             elif isinstance(self._plan_account, ab.PlanAccount):
-                hint = (
+                hint = tr(
                     "ChatGPT did not accept this account's sign-in. Open Chat, Accounts, edit "
                     "the account and choose Continue with ChatGPT."
                 )
             else:
-                hint = "Codex is not signed in. Run `codex login` in a terminal, then try again."
+                hint = tr(
+                    "Codex is not signed in. Run `codex login` in a terminal, then try again."
+                )
             message = f"{hint} ({message})"
         elif info == "modelNotFound" or "not supported when using Codex" in message:
             message = f"{message} {self._model_refused_hint()}"
@@ -1343,17 +1362,26 @@ class CodexWorker(_TurnWorker):
         the account, so say which Codex ran and how to update that copy.
         """
         if self._api_key:
-            return "Choose another model with /model."
+            return tr("Choose another model with /model.")
+        import agent_updates
+
+        agent_updates.want(ab.BACKEND_CODEX)
         server = self._server
-        version = getattr(server, "version", "") or "of an unknown version"
+        version = getattr(server, "version", "")
         binary = getattr(server, "binary", "")
-        where = f", from {binary}" if binary else ""
-        return (
-            f"BlindPilot ran Codex {version}{where}. OpenAI refuses newer models to an older "
-            "Codex, whatever your plan. To update this copy, open Model, Manage Backends, "
-            "choose Codex, then Update Codex. If you updated it while BlindPilot was open, "
-            "restart BlindPilot. If it is already current, your account does not have this "
-            "model yet: choose another with /model."
+        if version and binary:
+            ran = tr("BlindPilot ran Codex {version}, from {path}.", version=version, path=binary)
+        elif version:
+            ran = tr("BlindPilot ran Codex {version}.", version=version)
+        elif binary:
+            ran = tr("BlindPilot ran Codex of an unknown version, from {path}.", path=binary)
+        else:
+            ran = tr("BlindPilot ran Codex of an unknown version.")
+        return f"{ran} " + tr(
+            "OpenAI refuses newer models to an older Codex, whatever your plan. BlindPilot looks for a newer Codex now and says when "
+            "it is updated; then send your message again. If that is turned off in Preferences, "
+            "open Model, Manage Backends, choose Codex, then Update Codex. If Codex is already "
+            "current, your account does not have this model yet: choose another with /model."
         )
 
     def _handle_server_request(self, message: dict) -> None:
@@ -1362,13 +1390,13 @@ class CodexWorker(_TurnWorker):
         mode = self._permission_mode
         if method == "item/commandExecution/requestApproval":
             if mode in ("default", "acceptEdits") and self._on_permission is not None:
-                decision = self._ask_codex_permission(message, "command")
+                decision = self._ask_codex_permission(message, tr("command"))
             else:
                 decision = "accept" if mode in ("auto", "bypassPermissions") else "decline"
             self._send({"id": request_id, "result": {"decision": decision}})
         elif method == "item/fileChange/requestApproval":
             if mode == "default" and self._on_permission is not None:
-                decision = self._ask_codex_permission(message, "file change")
+                decision = self._ask_codex_permission(message, tr("file change"))
             else:
                 decision = (
                     "accept" if mode in ("acceptEdits", "auto", "bypassPermissions") else "decline"
@@ -1419,10 +1447,11 @@ class CodexWorker(_TurnWorker):
         if mode in ("default", "acceptEdits", "auto"):
             payload = {
                 "permissions": codex_requests.permission_lines(wanted),
-                "reason": str(params.get("reason") or "none given"),
+                "reason": str(params.get("reason") or tr("none given")),
             }
-            session = codex_requests.approval_suggestions({}, "extra permissions")
-            answer = self._asked("extra permissions", payload, session)
+            tool = tr("extra permissions")
+            session = codex_requests.approval_suggestions({}, tool)
+            answer = self._asked(tool, payload, session)
         decision = codex_requests.approval_decision(answer, [])
         granted = {key: value for key, value in wanted.items() if value is not None}
         result: dict = {"permissions": granted if decision != "decline" else {}}
@@ -1436,10 +1465,14 @@ class CodexWorker(_TurnWorker):
         result: dict = {"action": "decline", "content": None}
         if params.get("mode") == "url":
             url = str(params.get("url") or "")
-            if url.lower().startswith(("https://", "http://")):
-                server = str(params.get("serverName") or "An MCP server")
-                payload = {"request": str(params.get("message") or ""), "address": url}
-                answer = self._asked(f"your web browser, for {server}", payload, [])
+            host = codex_requests.web_host(url)
+            if host:
+                server = str(params.get("serverName") or tr("An MCP server"))
+                payload = {"request": str(params.get("message") or ""), "site": host}
+                payload["address"] = url
+                answer = self._asked(
+                    tr("your web browser, for {server}", server=server), payload, []
+                )
                 if codex_requests.approval_decision(answer, []) != "decline":
                     webbrowser.open(url)
                     result = {"action": "accept", "content": None}
@@ -1460,7 +1493,8 @@ class CodexWorker(_TurnWorker):
             result = codex_requests.elicitation_result(params, answers)
             if result["action"] != "accept" and answers is not None:
                 self._on_activity(
-                    "notice", "The form was not sent: a required answer was missing or not valid."
+                    "notice",
+                    tr("The form was not sent: a required answer was missing or not valid."),
                 )
         self._send({"id": request_id, "result": result})
 
@@ -1503,12 +1537,12 @@ class CodexWorker(_TurnWorker):
             if thread not in self._children:
                 name = str(item.get("agentPath") or "").rsplit("/", 1)[-1].replace("_", " ")
                 self._children[thread] = ab.SUBAGENT_RUNNING
-                self._child_names[thread] = name or "Subagent"
-                self._on_subagent(thread, name or "Subagent", ab.SUBAGENT_RUNNING, "")
+                self._child_names[thread] = name or tr("Subagent")
+                self._on_subagent(thread, name or tr("Subagent"), ab.SUBAGENT_RUNNING, "")
             status = ab.subagent_status(kind)
             if status and status != self._children[thread]:
                 self._children[thread] = status
-                self._on_subagent(thread, "", status, f"Finished: {status}")
+                self._on_subagent(thread, "", status, ab.subagent_finished_line(status))
 
     def _collab(self, item: dict) -> None:
         """Follow the agents this thread spawns, from its collab tool calls.
@@ -1530,14 +1564,14 @@ class CodexWorker(_TurnWorker):
                 if thread in self._children:
                     continue
                 self._children[thread] = ab.SUBAGENT_RUNNING
-                self._child_names[thread] = prompt or "Subagent"
+                self._child_names[thread] = prompt or tr("Subagent")
                 if server is not None and inbox is not None:
                     server.attach(thread, inbox)
                 self._on_subagent(
                     thread,
-                    ab.subagent_line(prompt, 60) or "Subagent",
+                    ab.subagent_line(prompt, 60) or tr("Subagent"),
                     ab.SUBAGENT_RUNNING,
-                    f"Task: {prompt}" if prompt else "",
+                    tr("Task: {task}", task=prompt) if prompt else "",
                 )
         for thread, state in states.items():
             if thread not in self._children or not isinstance(state, dict):
@@ -1546,7 +1580,7 @@ class CodexWorker(_TurnWorker):
             if status and status != self._children[thread]:
                 self._children[thread] = status
                 message = ab.subagent_line(state.get("message"))
-                self._on_subagent(thread, "", status, message or f"Finished: {status}")
+                self._on_subagent(thread, "", status, message or ab.subagent_finished_line(status))
 
     def _child_message(self, child: str, method: str, params: dict, message: dict) -> None:
         """Something one of this thread's agents said or asked."""
@@ -1560,7 +1594,7 @@ class CodexWorker(_TurnWorker):
             self._child_turns[child] = str(turn.get("id") or "")
             if self._children.get(child) != ab.SUBAGENT_RUNNING:
                 self._children[child] = ab.SUBAGENT_RUNNING
-                self._on_subagent(child, "", ab.SUBAGENT_RUNNING, "Working")
+                self._on_subagent(child, "", ab.SUBAGENT_RUNNING, tr("Working"))
         elif method == "item/started":
             item = params.get("item") or {}
             if isinstance(item, dict):
@@ -1570,6 +1604,8 @@ class CodexWorker(_TurnWorker):
                 self._on_subagent(child, "", "", label)
         elif method == "item/completed":
             item = params.get("item") or {}
+            if isinstance(item, dict):
+                self.edits += tuple(conversation_edits.from_codex(item))
             if isinstance(item, dict) and item.get("type") == "agentMessage":
                 text = ab.subagent_line(item.get("text"))
                 if text:
@@ -1578,13 +1614,13 @@ class CodexWorker(_TurnWorker):
             said = ab.auto_review_line(params)
             if said:
                 codex_requests.remember_denial(params, said)
-                self._on_activity("notice", f"Subagent: {said}")
+                self._on_activity("notice", tr("Subagent: {line}", line=said))
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             status = ab.subagent_status(turn.get("status")) or ab.SUBAGENT_COMPLETED
             if self._children[child] != status:
                 self._children[child] = status
-                self._on_subagent(child, "", status, f"Finished: {status}")
+                self._on_subagent(child, "", status, ab.subagent_finished_line(status))
 
     def _stop_children(self, server: "CodexServer") -> None:
         """Interrupt each agent still running; the parent's interrupt does not.
@@ -1628,6 +1664,7 @@ class CodexWorker(_TurnWorker):
 
     def _item_completed(self, item: dict) -> None:
         self._note_item(item)
+        self.edits += tuple(conversation_edits.from_codex(item))
         kind = item.get("type")
         item_id = str(item.get("id") or "")
         if kind == "agentMessage":
@@ -1668,7 +1705,7 @@ class CodexWorker(_TurnWorker):
             chunks = self._tool_outputs.pop(item_id, [])
             output = "".join(chunks) or str(item.get("aggregatedOutput") or "")
             code = item.get("exitCode")
-            failed = f"Exit code {code}" if code else ""
+            failed = tr("Exit code {code}", code=code) if code else ""
             if self._shell:
                 text = f"```\n{output.strip()}\n```" if output.strip() else ""
                 self._shell_output.extend(part for part in (text, failed) if part)
@@ -1676,15 +1713,19 @@ class CodexWorker(_TurnWorker):
                 self._on_activity("result", "\n".join(filter(None, (output.strip(), failed))))
         elif kind == "fileChange":
             summary = codex_requests.file_change_lines(item.get("changes"))
-            if item.get("status") in ("failed", "declined"):
-                summary = [f"File change {item['status']}"]
+            if item.get("status") == "failed":
+                summary = [tr("File change failed")]
+            elif item.get("status") == "declined":
+                summary = [tr("File change declined")]
             if summary:
                 self._on_activity("result", "\n".join(summary))
         elif kind == "imageGeneration":
             if item.get("savedPath"):
-                self._on_activity("result", f"Image saved: {item['savedPath']}")
+                self._on_activity(
+                    "result", tr("Image saved: {saved_path}", saved_path=item["savedPath"])
+                )
             elif item.get("failure"):
-                self._on_activity("result", "The image could not be made.")
+                self._on_activity("result", tr("The image could not be made."))
         elif kind == "mcpToolCall":
             # A failed MCP call otherwise completes in silence: its error is
             # the result, the way a failed command's output is.
@@ -1693,20 +1734,21 @@ class CodexWorker(_TurnWorker):
             if not message and item.get("status") == "failed":
                 # MCP tool errors can arrive as text content instead of an RPC error.
                 result = item.get("result") or {}
-                message = (
-                    "\n".join(
-                        entry["text"].strip()
-                        for entry in result.get("content") or []
-                        if isinstance(entry, dict)
-                        and entry.get("type") == "text"
-                        and isinstance(entry.get("text"), str)
-                        and entry["text"].strip()
-                    )
-                    or "the call failed"
-                )
+                message = "\n".join(
+                    entry["text"].strip()
+                    for entry in result.get("content") or []
+                    if isinstance(entry, dict)
+                    and entry.get("type") == "text"
+                    and isinstance(entry.get("text"), str)
+                    and entry["text"].strip()
+                ) or tr("the call failed")
             if message:
                 self._on_activity(
                     "result",
-                    f"Using {item.get('server') or 'MCP'}: {item.get('tool') or 'tool'} "
-                    f"failed: {message}",
+                    tr(
+                        "Using {server}: {tool} failed: {message}",
+                        server=item.get("server") or "MCP",
+                        tool=item.get("tool") or tr("tool"),
+                        message=message,
+                    ),
                 )

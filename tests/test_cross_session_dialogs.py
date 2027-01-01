@@ -92,7 +92,7 @@ def test_a_worktree_is_left_for_the_caller_to_make(frame, tmp_path, monkeypatch,
     monkeypatch.setattr(blindpilot_app, "_recent_folders", list)
     made: list[tuple[str, str]] = []
 
-    def fake_worktree(folder, branch):
+    def fake_worktree(folder, branch, base=""):
         made.append((folder, branch))
         return str(tmp_path / "proj-fix"), ""
 
@@ -159,7 +159,7 @@ def test_creating_a_worktree_speaks_first_and_off_the_window_thread(frame, monke
     workers: list = []
     finished = threading.Event()
 
-    def fake_worktree(folder, branch):
+    def fake_worktree(folder, branch, base=""):
         events.append("checkout")
         workers.append(threading.current_thread())
         finished.set()

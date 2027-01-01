@@ -12,6 +12,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from localization import tr
+
 from accessible_ai.models import Account, GenerationSettings, StreamEvent
 from accessible_ai.storage.credentials import CredentialStore
 
@@ -25,17 +27,24 @@ class ProviderError(RuntimeError):
         self.retry_after = retry_after
 
 
+class CachedResponseError(ProviderError):
+    """A provider answered from its cache, which is never accepted."""
+
+
 class BaseProvider(ABC):
     def __init__(self, account: Account, credentials: CredentialStore):
         if account.id is None:
             raise ValueError("Account must be saved before it can be used")
         self.account = account
         self.credentials = credentials
+        self._model_details: dict[str, dict[str, Any]] = {}
 
     def api_key(self) -> str:
         key = self.credentials.get_api_key(int(self.account.id)).strip()
         if not key:
-            raise ProviderError(f"No API key is stored for account '{self.account.name}'.")
+            raise ProviderError(
+                tr("No API key is stored for account '{name}'.", name=self.account.name)
+            )
         return key
 
     def build_url(self, endpoint: str) -> str:
@@ -121,6 +130,37 @@ class BaseProvider(ABC):
         """
         return {}
 
+    def model_details(self) -> dict[str, dict[str, Any]]:
+        """What the most recently fetched catalog said of each model, by id."""
+        return dict(self._model_details)
+
+    def note_model_details(self, model_id: str, item: dict[str, Any]) -> None:
+        """Keep the context window and longest answer where a list entry states them."""
+        spec, top = item.get("model_spec"), item.get("top_provider")
+        spec = spec if isinstance(spec, dict) else {}
+        top = top if isinstance(top, dict) else {}
+        found = {
+            "context_window": (
+                item.get("context_length"),  # OpenRouter, xAI
+                item.get("context_window"),  # Groq
+                item.get("max_context_length"),  # Mistral
+                item.get("max_input_tokens"),  # Anthropic
+                spec.get("availableContextTokens"),  # Venice
+            ),
+            "max_output_tokens": (
+                top.get("max_completion_tokens"),  # OpenRouter
+                item.get("max_completion_tokens"),  # Groq
+                spec.get("maxCompletionTokens"),  # Venice
+            ),
+        }
+        details: dict[str, Any] = {}
+        for name, values in found.items():
+            size = next((v for v in values if isinstance(v, int) and v > 0), None)
+            if size is not None:
+                details[name] = size
+        if details:
+            self._model_details.setdefault(model_id, {}).update(details)
+
     @abstractmethod
     def generate(self, settings: GenerationSettings, cancel: Event) -> Iterator[StreamEvent]:
         raise NotImplementedError
@@ -148,7 +188,7 @@ def iter_sse_json(response: httpx.Response, cancel: Event) -> Iterator[dict[str,
                         detail = error.get("message") or json.dumps(error, ensure_ascii=False)
                     else:
                         detail = str(error)
-                    raise ProviderError(f"Provider stream error: {detail}")
+                    raise ProviderError(tr("Provider stream error: {detail}", detail=detail))
                 yield parsed
 
 

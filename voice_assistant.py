@@ -71,13 +71,13 @@ class _Controller:
     def toggle(self, mode, *, local=False):
         if self.engine.mode:
             self.stop()
-            self.report("Microphone off.")
+            self.report(tr("Microphone off."))
         elif museai_call.in_call(self.frame):
-            self.report("Voice Input is off during a call to Muse.")
+            self.report(tr("Voice Input is off during a call to Muse."))
         elif self.frame and self.frame.IsEnabled():
             if mode != "wake" and (local or self.frame.IsActive()):
                 if self.frame._active_book() is not self.frame.notebook:
-                    self.report("Switch to Agent mode before dictating to a tab.")
+                    self.report(tr("Switch to Agent mode before dictating to a tab."))
                     return
                 self.target = self.frame.notebook.GetCurrentPage()
             self.engine.start(mode)
@@ -88,7 +88,7 @@ class _Controller:
             ready(self.assistant)
             return
         if self.opening:
-            self.report("Assistant is opening. Please try again shortly.")
+            self.report(tr("Assistant is opening. Please try again shortly."))
             return
         self.opening = True
 
@@ -99,7 +99,7 @@ class _Controller:
             if not frame or not frame.IsEnabled():
                 return
             if error or not folder:
-                self.report(f"Could not open the Assistant folder. {error}")
+                self.report(tr("Could not open the Assistant folder. {error}", error=error))
                 return
             tab = frame._add_session(str(folder), session_title="Assistant", activate=activate)
             self.assistant = tab
@@ -114,7 +114,7 @@ class _Controller:
         self.target = tab
         if self.frame.IsActive():
             tab._come_forward()
-        self.report(f"Talking to {tab.tab_title or Path(tab.cwd).name}.")
+        self.report(tr("Talking to {name}.", name=tab.tab_title or Path(tab.cwd).name))
 
     def heard(self, text, mode):
         text = text.strip()
@@ -131,12 +131,12 @@ class _Controller:
                 return
             self.target = _match(self.frame._session_panels(), dest)
             if self.target is None:
-                self.report("No unique match. Say talk to and an open tab name.")
+                self.report(tr("No unique match. Say talk to and an open tab name."))
             else:
                 self.choose(self.target)
             return
         if self.target not in self.frame._session_panels():
-            self.report("Choose a tab first. Say talk to and an open tab name.")
+            self.report(tr("Choose a tab first. Say talk to and an open tab name."))
             return
         self.send(self.target, text)
 
@@ -144,10 +144,10 @@ class _Controller:
         from blindpilot_app import _MODE_LABEL_BY_VALUE
 
         if tab._run_in_progress() or tab._pending_messages or tab._limit_hold or tab.on_turn_answer:
-            self.report("Not sent. That tab is busy.")
+            self.report(tr("Not sent. That tab is busy."))
             return
         if text.startswith(("/", "@")):
-            self.report("Type commands and file mentions in the prompt.")
+            self.report(tr("Type commands and file mentions in the prompt."))
             return
         backend = tab.selected_backend()
         fresh = tab is self.assistant and _name(text) == "newconversation"
@@ -163,10 +163,14 @@ class _Controller:
         ):
             name = tab.tab_title or Path(tab.cwd).name
             original_mode = tab.mode
-            mode = _MODE_LABEL_BY_VALUE.get(original_mode, original_mode)
+            mode = tr(_MODE_LABEL_BY_VALUE.get(original_mode, original_mode))
             if not BACKENDS[backend].supports_permissions:
-                mode = "No permission controls"
-            ask = "Start a new conversation?" if fresh else f"Send this message?\n\n{text}"
+                mode = tr("No permission controls")
+            ask = (
+                tr("Start a new conversation?")
+                if fresh
+                else tr("Send this message?\n\n{text}", text=text)
+            )
             answer = wx.MessageBox(
                 f"{name}, {backend_label(backend)}, {mode}.\n{ask}",
                 tr("Confirm voice input"),
@@ -180,7 +184,7 @@ class _Controller:
                 or tab.selected_backend() != backend
                 or tab.mode != original_mode
             ):
-                self.report("Not sent. That tab changed while you were confirming.")
+                self.report(tr("Not sent. That tab changed while you were confirming."))
                 return
         if fresh or expired:
             tab.clear_conversation()
@@ -191,7 +195,7 @@ class _Controller:
         if tab.deliver(text):
             tab._voice_reply = self.speak
         else:
-            self.report("Voice message could not be sent.")
+            self.report(tr("Voice message could not be sent."))
 
 
 def _controller(frame):
@@ -245,8 +249,13 @@ def show_settings(frame):
             return control
 
         action = choice(
-            "&Microphone after OK",
-            ["Off", "Listen once", "Listen continuously", "Listen for Hey BlindPilot"],
+            tr("&Microphone after OK"),
+            [
+                tr("Off"),
+                tr("Listen once"),
+                tr("Listen continuously"),
+                tr("Listen for Hey BlindPilot"),
+            ],
             0,
         )
         import voice_input
@@ -254,15 +263,16 @@ def show_settings(frame):
         offered = voice_input.shortcut_choices()
         values = [value for value, _label in offered]
         key = choice(
-            "&Global shortcut",
+            tr("&Global shortcut"),
             [label for _value, label in offered],
             values.index(voice.key) if voice.key in values else 0,
         )
         chord = offered[-1][1]
-        hint = f"For continuous input, add Shift to {chord}."
+        hint = tr("For continuous input, add Shift to {chord}.", chord=chord)
         if len(offered) > 2:
-            hint = "For continuous input, hold the other modifier during a double tap,\n" + (
-                f"or add Shift to {chord}."
+            hint = tr(
+                "For continuous input, hold the other modifier during a double tap,\nor add Shift to {chord}.",
+                chord=chord,
             )
         add(wx.StaticText(dialog, label=hint))
         add(
@@ -289,10 +299,10 @@ def show_settings(frame):
             wx.StaticText(
                 dialog,
                 label=(
-                    f"{voice_input.recognizer_name()} recognizes speech on this computer. "
-                    "Your agent receives sent text. "
-                    "Use headphones so spoken replies cannot trigger new prompts. "
-                    "Say stop listening or open Voice Input to stop."
+                    tr(
+                        "{name} recognizes speech on this computer. Your agent receives sent text. Use headphones so spoken replies cannot trigger new prompts. Say stop listening or open Voice Input to stop.",
+                        name=voice_input.recognizer_name(),
+                    )
                 ),
             )
         )
@@ -320,7 +330,7 @@ def show_settings(frame):
         if mode:
             voice.toggle(mode, local=True)
         else:
-            voice.report("Voice settings saved. Microphone off.")
+            voice.report(tr("Voice settings saved. Microphone off."))
         return
     # Ask before the shortcut is set up: a portal message arriving with this
     # question cut it off for Orca.
@@ -335,17 +345,19 @@ def show_settings(frame):
     )
     voice.configure()
     if agreed != wx.YES:
-        voice.report("Voice settings saved. Microphone off.")
+        voice.report(tr("Voice settings saved. Microphone off."))
         return
-    voice.report("Downloading the speech model.")
+    voice.report(tr("Downloading the speech model."))
 
     def downloaded(error, failure):
         if voice.frame is None:
             return
         if error or failure:
-            voice.report(error or f"The speech model could not be downloaded. {failure}")
+            voice.report(
+                error or tr("The speech model could not be downloaded. {exc}", exc=failure)
+            )
             return
-        voice.report("Speech model ready.")
+        voice.report(tr("Speech model ready."))
         voice.toggle(mode, local=True)
 
     voice.folder.start(voice_input.download_model, downloaded)

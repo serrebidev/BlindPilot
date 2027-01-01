@@ -42,7 +42,10 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import httpx
 
+from localization import tr
+
 from accessible_ai.models import (
+    PROVIDER_CHATGPT,
     REASONING_EFFORT_LABELS,
     GenerationSettings,
     OpenRouterFeatures,
@@ -55,6 +58,7 @@ from accessible_ai.providers.protocols import (
     SourceCollector,
     attachment_text,
 )
+from accessible_ai.providers.usage import read_usage
 from accessible_ai.storage.credentials import CredentialStore
 from accessible_ai.storage.paths import app_data_dir
 
@@ -240,8 +244,9 @@ def _cross_process_refresh_lock(
                 except OSError:
                     if time.monotonic() >= deadline:
                         raise ChatGPTError(
-                            "Timed out waiting for another BlindPilot process to finish "
-                            "refreshing the ChatGPT plan token."
+                            tr(
+                                "Timed out waiting for another BlindPilot process to finish refreshing the ChatGPT plan token."
+                            )
                         ) from None
                     time.sleep(0.05)
             try:
@@ -260,8 +265,9 @@ def _cross_process_refresh_lock(
                 except OSError:
                     if time.monotonic() >= deadline:
                         raise ChatGPTError(
-                            "Timed out waiting for another BlindPilot process to finish "
-                            "refreshing the ChatGPT plan token."
+                            tr(
+                                "Timed out waiting for another BlindPilot process to finish refreshing the ChatGPT plan token."
+                            )
                         ) from None
                     time.sleep(0.05)
             try:
@@ -292,8 +298,9 @@ def access_token(credentials: CredentialStore, account_id: int, force: bool = Fa
         session = load_session(credentials, account_id)
         if not is_signed_in(session):
             raise ChatGPTError(
-                "This account is not signed in to ChatGPT. Open Chat, Accounts, edit the account "
-                "and choose Continue with ChatGPT."
+                tr(
+                    "This account is not signed in to ChatGPT. Open Chat, Accounts, edit the account and choose Continue with ChatGPT."
+                )
             )
         with _cross_process_refresh_lock(account_id):
             # Another process may have rotated the stored refresh token while
@@ -301,8 +308,9 @@ def access_token(credentials: CredentialStore, account_id: int, force: bool = Fa
             session = load_session(credentials, account_id)
             if not is_signed_in(session):
                 raise ChatGPTError(
-                    "This account is not signed in to ChatGPT. Open Chat, Accounts, edit the account "
-                    "and choose Continue with ChatGPT."
+                    tr(
+                        "This account is not signed in to ChatGPT. Open Chat, Accounts, edit the account and choose Continue with ChatGPT."
+                    )
                 )
             try:
                 tokens = _token_request(
@@ -321,18 +329,20 @@ def access_token(credentials: CredentialStore, account_id: int, force: bool = Fa
                         session = {}
                     save_session(credentials, account_id, session)
                     _access_tokens.pop(account_id, None)
-                    raise ChatGPTError(SIGN_IN_AGAIN, exc.code) from exc
+                    raise ChatGPTError(tr(SIGN_IN_AGAIN), exc.code) from exc
                 raise
             token = tokens.get("access_token")
             if not isinstance(token, str) or not token:
-                raise ChatGPTError("ChatGPT answered the token refresh without an access token.")
+                raise ChatGPTError(
+                    tr("ChatGPT answered the token refresh without an access token.")
+                )
             # The refresh token rotates: the replacement must be saved before use.
             session["refresh_token"] = tokens.get("refresh_token") or session["refresh_token"]
             if tokens.get("scope"):
                 session["scopes"] = scope_list(tokens["scope"])
             save_session(credentials, account_id, session)
             if PLAN_SCOPE not in session.get("scopes", [PLAN_SCOPE]):
-                raise ChatGPTError(PLAN_ERRORS["chatpass_v2_scope_not_authorized"])
+                raise ChatGPTError(tr(PLAN_ERRORS["chatpass_v2_scope_not_authorized"]))
             expires_at = time.time() + _lifetime(tokens)
             _access_tokens[account_id] = (token, expires_at)
             return token
@@ -365,7 +375,7 @@ def _auth_error(response: httpx.Response) -> ChatGPTError:
             code = error
         detail = detail or str(payload.get("error_description") or "")
     detail = detail or code or f"HTTP {response.status_code}"
-    return ChatGPTError(f"ChatGPT sign-in service: {detail}", code)
+    return ChatGPTError(tr("ChatGPT sign-in service: {detail}", detail=detail), code)
 
 
 def _token_request(form: dict[str, str]) -> dict[str, Any]:
@@ -373,12 +383,14 @@ def _token_request(form: dict[str, str]) -> dict[str, Any]:
     try:
         response = httpx.post(url, data=form, timeout=AUTH_TIMEOUT)
     except httpx.HTTPError as exc:
-        raise ChatGPTError(f"Could not reach the ChatGPT sign-in service: {exc}") from exc
+        raise ChatGPTError(
+            tr("Could not reach the ChatGPT sign-in service: {exc}", exc=exc)
+        ) from exc
     if response.status_code >= 400:
         raise _auth_error(response)
     data = response.json()
     if not isinstance(data, dict):
-        raise ChatGPTError("The ChatGPT sign-in service sent an answer that could not be read.")
+        raise ChatGPTError(tr("The ChatGPT sign-in service sent an answer that could not be read."))
     return data
 
 
@@ -400,7 +412,7 @@ def signing_keys() -> dict[str, tuple[int, int]]:
     """OpenAI's published RSA signing keys, by key id."""
     jwks_uri = str(_discovery().get("jwks_uri") or "")
     if not _openai_https(jwks_uri):
-        raise ChatGPTError("The ChatGPT sign-in service named an unexpected key address.")
+        raise ChatGPTError(tr("The ChatGPT sign-in service named an unexpected key address."))
     response = httpx.get(jwks_uri, timeout=AUTH_TIMEOUT)
     if response.status_code >= 400:
         raise _auth_error(response)
@@ -438,7 +450,7 @@ def validate_id_token(
     now: float | None = None,
 ) -> dict[str, Any]:
     """The ID token's claims, once signature, issuer, audience, expiry and nonce check out."""
-    invalid = ChatGPTError("ChatGPT sent a sign-in token that did not check out.")
+    invalid = ChatGPTError(tr("ChatGPT sent a sign-in token that did not check out."))
     try:
         header_part, claims_part, signature_part = token.split(".")
         header = json.loads(_unb64url(header_part))
@@ -475,7 +487,7 @@ def validate_id_token(
 # ----- The browser sign-in -----
 
 _PAGE = (
-    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>BlindPilot</title></head>'
+    '<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>BlindPilot</title></head>'
     "<body><main><h1>BlindPilot</h1><p>{text}</p></main></body></html>"
 )
 
@@ -493,23 +505,25 @@ class _CallbackServer:
             def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
                 url = urlsplit(self.path)
                 if url.path != CALLBACK_PATH:
-                    self._page(404, "Not found.")
+                    self._page(404, tr("Not found."))
                     return
                 params = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
                 # Any other state is not this sign-in's answer: ignore it.
                 if not _same(params.get("state", ""), outer.state):
-                    self._page(400, "This address does not belong to the current sign-in.")
+                    self._page(400, tr("This address does not belong to the current sign-in."))
                     return
                 if params.get("error"):
-                    self._page(200, "Sign-in was not completed. You can close this tab.")
+                    self._page(200, tr("Sign-in was not completed. You can close this tab."))
                 else:
-                    self._page(200, "Signed in. You can close this tab and go back to BlindPilot.")
+                    self._page(
+                        200, tr("Signed in. You can close this tab and go back to BlindPilot.")
+                    )
                 if outer.result is None:
                     outer.result = params
                     outer.arrived.set()
 
             def _page(self, status: int, text: str) -> None:
-                body = _PAGE.format(text=escape(text)).encode("utf-8")
+                body = _PAGE.format(lang=tr("en"), text=escape(text)).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -530,9 +544,9 @@ class _CallbackServer:
         deadline = time.monotonic() + timeout
         while not self.arrived.wait(0.2):
             if cancel is not None and cancel.is_set():
-                raise ChatGPTError("ChatGPT sign-in was cancelled.", "cancelled")
+                raise ChatGPTError(tr("ChatGPT sign-in was cancelled."), "cancelled")
             if time.monotonic() >= deadline:
-                raise ChatGPTError("ChatGPT sign-in timed out. Try again.", "timeout")
+                raise ChatGPTError(tr("ChatGPT sign-in timed out. Try again."), "timeout")
         assert self.result is not None
         return self.result
 
@@ -578,7 +592,7 @@ def sign_in(
         if previous.get("email"):
             params.append(("login_hint", str(previous["email"])))
         if not open_browser(AUTHORIZE_URL + "?" + urlencode(params, quote_via=quote)):
-            raise ChatGPTError("Could not open your web browser for the ChatGPT sign-in.")
+            raise ChatGPTError(tr("Could not open your web browser for the ChatGPT sign-in."))
         callback = server.wait(timeout, cancel)
     finally:
         server.close()
@@ -586,25 +600,26 @@ def sign_in(
     error = callback.get("error")
     if error == "access_denied":
         raise ChatGPTError(
-            "ChatGPT sign-in was declined, so BlindPilot cannot use your ChatGPT plan. "
-            "Choose Continue with ChatGPT again and allow it, or use an OpenAI account with an API key.",
+            tr(
+                "ChatGPT sign-in was declined, so BlindPilot cannot use your ChatGPT plan. Choose Continue with ChatGPT again and allow it, or use an OpenAI account with an API key."
+            ),
             error,
         )
     if error:
         detail = callback.get("error_description") or error
-        raise ChatGPTError(f"ChatGPT sign-in failed: {detail}", error)
+        raise ChatGPTError(tr("ChatGPT sign-in failed: {detail}", detail=detail), error)
     returned = callback.get("client_id", "")
     if client_id == DYNAMIC_CLIENT:
         if not returned or returned == DYNAMIC_CLIENT:
-            raise ChatGPTError("ChatGPT did not finish registering BlindPilot. Try again.")
+            raise ChatGPTError(tr("ChatGPT did not finish registering BlindPilot. Try again."))
         client_id = returned
     elif returned and returned != client_id:
-        raise ChatGPTError("ChatGPT answered for a different app registration. Try again.")
+        raise ChatGPTError(tr("ChatGPT answered for a different app registration. Try again."))
     code = callback.get("code")
     if not code:
-        raise ChatGPTError("ChatGPT did not send a sign-in code. Try again.")
+        raise ChatGPTError(tr("ChatGPT did not send a sign-in code. Try again."))
     if cancel is not None and cancel.is_set():
-        raise ChatGPTError("ChatGPT sign-in was cancelled.", "cancelled")
+        raise ChatGPTError(tr("ChatGPT sign-in was cancelled."), "cancelled")
 
     tokens = _token_request(
         {
@@ -619,18 +634,20 @@ def sign_in(
     if not all(
         isinstance(tokens.get(k), str) for k in ("access_token", "refresh_token", "id_token")
     ):
-        raise ChatGPTError("ChatGPT sent an incomplete sign-in answer. Try again.")
+        raise ChatGPTError(tr("ChatGPT sent an incomplete sign-in answer. Try again."))
     claims = validate_id_token(tokens["id_token"], client_id, nonce, signing_keys())
     if previous.get("subject") and previous["subject"] != claims["sub"]:
         raise ChatGPTError(
-            "That is a different ChatGPT account from the one this account signed in with. "
-            "Add a new account for it instead."
+            tr(
+                "That is a different ChatGPT account from the one this account signed in with. Add a new account for it instead."
+            )
         )
     scopes = scope_list(tokens.get("scope"))
     if PLAN_SCOPE not in scopes:
         raise ChatGPTError(
-            "You signed in, but ChatGPT did not allow BlindPilot to use your ChatGPT plan. "
-            "Choose Continue with ChatGPT again and allow plan usage."
+            tr(
+                "You signed in, but ChatGPT did not allow BlindPilot to use your ChatGPT plan. Choose Continue with ChatGPT again and allow plan usage."
+            )
         )
     return {
         "client_id": client_id,
@@ -713,7 +730,10 @@ def responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str,
             )
             if mime_type.startswith(("audio/", "video/")):
                 raise ProviderError(
-                    f"{attachment.filename}: ChatGPT plan usage does not accept audio or video files."
+                    tr(
+                        "{name}: ChatGPT plan usage does not accept audio or video files.",
+                        name=attachment.filename,
+                    )
                 )
             if mime_type.startswith("image/"):
                 parts.append({"type": "input_image", "image_url": data_url})
@@ -897,11 +917,11 @@ def _search_said(action: dict[str, Any]) -> str:
     looking for words in it."""
     kind = action.get("type")
     if kind == "open_page" and action.get("url"):
-        return f"Opened {urlsplit(str(action['url'])).hostname or action['url']}"
+        return tr("Opened {said}", said=urlsplit(str(action["url"])).hostname or action["url"])
     if kind in {"find", "find_in_page"} and action.get("pattern"):
-        return f"Looked in the page for {action['pattern']}"
+        return tr("Looked in the page for {pattern}", pattern=action["pattern"])
     query = action.get("query") or ", ".join(action.get("queries") or [])
-    return f"Searched the web for {query}" if query else "Searched the web"
+    return tr("Searched the web for {query}", query=query) if query else tr("Searched the web")
 
 
 def run_local_tool(name: str, arguments: str) -> tuple[str, str]:
@@ -913,13 +933,15 @@ def run_local_tool(name: str, arguments: str) -> tuple[str, str]:
     if name == "fetch_url":
         url = str(args.get("url") or "")
         parts = urlsplit(url)
-        return fetch_url(
-            url
-        ), f"Reading {parts.hostname or url}{parts.path if parts.path != '/' else ''}"
+        address = f"{parts.hostname or url}{parts.path if parts.path != '/' else ''}"
+        return fetch_url(url), tr("Reading {address}", address=address)
     if name == "current_time":
         now = datetime.datetime.now().astimezone()
-        return now.strftime("%A %d %B %Y, %H:%M:%S %Z (UTC%z)"), "Checked the date and time"
-    return f"There is no tool named {name}.", f"The model asked for an unknown tool, {name}"
+        return now.strftime("%A %d %B %Y, %H:%M:%S %Z (UTC%z)"), tr("Checked the date and time")
+    return (
+        f"There is no tool named {name}.",
+        tr("The model asked for an unknown tool, {name}", name=name),
+    )
 
 
 # Replace an account's entire catalogue on refresh. Two subscriptions can
@@ -950,10 +972,13 @@ def fit_to_model(
     if reasoning and effort and levels and effort not in levels:
         reasoning.pop("effort")
         name = entry.get("display_name") or model
-        default = entry.get("default_reasoning_level") or "its default"
-        notice = (
-            f"{name} does not offer the thinking effort {REASONING_EFFORT_LABELS.get(effort, effort)}, "
-            f"so it used its default, {default}."
+        label = tr(REASONING_EFFORT_LABELS.get(effort, effort))
+        default = entry.get("default_reasoning_level") or tr("its default")
+        notice = tr(
+            "{name} does not offer the thinking effort {effort}, so it used its default, {default}.",
+            name=name,
+            effort=label,
+            default=default,
         )
     if reasoning and not entry.get("supports_reasoning_summary_parameter", True):
         reasoning.pop("summary", None)
@@ -968,16 +993,22 @@ def plan_error(error: Any, status: int | None = None) -> ChatGPTError:
     code = str(error.get("code") or "")
     detail = str(error.get("message") or error.get("detail") or "")
     if code == "subscription_sharing_unsupported_capability":
-        param = error.get("param") or detail or "part of the request"
-        return ChatGPTError(f"ChatGPT plan usage does not support {param}.", code)
+        param = error.get("param") or detail
+        if not param:
+            return ChatGPTError(
+                tr("ChatGPT plan usage does not support part of the request."), code
+            )
+        return ChatGPTError(tr("ChatGPT plan usage does not support {param}.", param=param), code)
     if code in PLAN_ERRORS:
-        return ChatGPTError(PLAN_ERRORS[code], code)
+        return ChatGPTError(tr(PLAN_ERRORS[code]), code)
     if status == 401:
-        return ChatGPTError("ChatGPT did not accept this sign-in. " + SIGN_IN_AGAIN, code)
+        return ChatGPTError(tr(PLAN_ERRORS["subscription_sharing_invalid_user"]), code)
     if status == 429:
-        return ChatGPTError(PLAN_ERRORS["subscription_sharing_usage_limit_exceeded"], code)
-    prefix = f"HTTP {status}: " if status else "ChatGPT: "
-    return ChatGPTError(prefix + (detail or code or "the request failed."), code)
+        return ChatGPTError(tr(PLAN_ERRORS["subscription_sharing_usage_limit_exceeded"]), code)
+    source = f"HTTP {status}" if status else "ChatGPT"
+    if detail or code:
+        return ChatGPTError(f"{source}: {detail or code}", code)
+    return ChatGPTError(tr("{source}: the request failed.", source=source), code)
 
 
 class ChatGPTProvider(BaseProvider):
@@ -1026,6 +1057,12 @@ class ChatGPTProvider(BaseProvider):
                     and item.get("visibility", "list") == "list"
                 ):
                     models.append(str(item["slug"]))
+                    self.note_model_details(str(item["slug"]), item)
+                    levels = item.get("supported_reasoning_levels")
+                    if isinstance(levels, list):
+                        self._model_details.setdefault(str(item["slug"]), {})["efforts"] = [
+                            str(level.get("effort")) for level in levels if isinstance(level, dict)
+                        ]
                     catalog[str(item["slug"])] = item
         elif isinstance(payload, dict):
             for item in payload.get("data", []):
@@ -1082,7 +1119,7 @@ class ChatGPTProvider(BaseProvider):
                 if cancel.is_set() or not calls:
                     break
                 if settings.tools_disabled:
-                    raise ProviderError("Tools are disabled for this request.")
+                    raise ProviderError(tr("Tools are disabled for this request."))
                 # The turn's own items go back as they came, searches included:
                 # leave a search out and the model runs it again.
                 outputs: list[dict[str, Any]] = []
@@ -1103,7 +1140,9 @@ class ChatGPTProvider(BaseProvider):
             yield StreamEvent("done")
             return
         if not received_text:
-            raise ProviderError("The provider completed the request without returning any text.")
+            raise ProviderError(
+                tr("The provider completed the request without returning any text.")
+            )
         listed = sources.listing()
         if listed:
             yield StreamEvent("sources", text=listed, metadata={"sources": sources.as_list()})
@@ -1138,6 +1177,10 @@ class ChatGPTProvider(BaseProvider):
         items: list[dict[str, Any]] = []
         for data in iter_sse_json(response, cancel):
             kind = data.get("type")
+            if kind in {"response.completed", "response.incomplete"} and (
+                used := read_usage(PROVIDER_CHATGPT, data.get("response") or {})
+            ):
+                yield StreamEvent("usage", metadata=used)
             if kind == "response.output_text.delta":
                 delta = data.get("delta")
                 if isinstance(delta, str) and delta:
@@ -1169,5 +1212,5 @@ class ChatGPTProvider(BaseProvider):
             elif kind == "error":
                 raise plan_error(data)
         if not finished and not cancel.is_set():
-            raise ProviderError("The ChatGPT answer stopped before it was complete. Try again.")
+            raise ProviderError(tr("The ChatGPT answer stopped before it was complete. Try again."))
         return items, received_text

@@ -37,7 +37,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from accessible_ai.models import Conversation, Message, MessageAttachment
+from localization import tr
+
+from accessible_ai.models import MESSAGE_STATUSES, Conversation, Message, MessageAttachment
 from accessible_ai.storage import preferences
 from accessible_ai.storage.database import Database
 
@@ -117,7 +119,7 @@ def _now_stamp() -> str:
 
 def _check_cancelled(cancel: Any | None) -> None:
     if cancel is not None and hasattr(cancel, "is_set") and cancel.is_set():
-        raise HistoryBackupError("Cancelled.")
+        raise HistoryBackupError("Cancelled.")  # history_dialogs compares it; never shown
 
 
 def _safe_entry_name(name: str) -> bool:
@@ -131,40 +133,51 @@ def _safe_entry_name(name: str) -> bool:
 def _check_entry_names(infos: list[zipfile.ZipInfo]) -> None:
     for info in infos:
         if not _safe_entry_name(info.filename):
-            raise HistoryBackupError(f"Archive entry {info.filename!r} is not a safe name.")
+            raise HistoryBackupError(
+                tr("Archive entry {name} is not a safe name.", name=repr(info.filename))
+            )
         is_symlink = (info.external_attr >> 16) & 0o170000 == 0o120000
         if is_symlink:
-            raise HistoryBackupError(f"Archive entry {info.filename!r} is a link.")
+            raise HistoryBackupError(
+                tr("Archive entry {name} is a link.", name=repr(info.filename))
+            )
 
 
 def _check_archive_limits(infos: list[zipfile.ZipInfo]) -> None:
     if len(infos) > _MAX_ENTRIES:
-        raise HistoryBackupError(f"Archive has too many entries ({len(infos)}).")
+        raise HistoryBackupError(tr("Archive has too many entries ({count}).", count=len(infos)))
     _check_entry_names(infos)
     total = 0
     for info in infos:
         if info.file_size > _MAX_ENTRY_BYTES:
-            raise HistoryBackupError(f"Archive entry {info.filename!r} is too large.")
+            raise HistoryBackupError(
+                tr("Archive entry {name} is too large.", name=repr(info.filename))
+            )
         total += info.file_size
         if total > _MAX_TOTAL_BYTES:
-            raise HistoryBackupError("Archive expands beyond the allowed size.")
+            raise HistoryBackupError(tr("Archive expands beyond the allowed size."))
 
 
 def _read_manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
     try:
         if archive.getinfo("manifest.json").file_size > _MAX_ENTRY_BYTES:
-            raise HistoryBackupError("The backup manifest is too large.")
+            raise HistoryBackupError(tr("The backup manifest is too large."))
         raw = archive.read("manifest.json")
     except KeyError:
-        raise HistoryBackupError("This archive has no manifest.json.") from None
+        raise HistoryBackupError(tr("This archive has no manifest.json.")) from None
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise HistoryBackupError("The backup manifest is not readable JSON.") from None
+        raise HistoryBackupError(tr("The backup manifest is not readable JSON.")) from None
     if not isinstance(data, dict) or data.get("format") != "blindpilot.backup":
-        raise HistoryBackupError("This is not a BlindPilot backup archive.")
+        raise HistoryBackupError(tr("This is not a BlindPilot backup archive."))
     if int(data.get("version") or 0) != BACKUP_FORMAT_VERSION:
-        raise HistoryBackupError(f"Backup format version {data.get('version')!r} is not supported.")
+        raise HistoryBackupError(
+            tr(
+                "Backup format version {version} is not supported.",
+                version=repr(data.get("version")),
+            )
+        )
     return data
 
 
@@ -276,7 +289,7 @@ def _db_counts(db_path: Path) -> dict[str, int]:
     try:
         row = conn.execute("PRAGMA integrity_check").fetchone()
         if not row or row[0] != "ok":
-            raise HistoryBackupError("The backup database failed its integrity check.")
+            raise HistoryBackupError(tr("The backup database failed its integrity check."))
         counts = {}
         for table in ("accounts", "profiles", "conversations", "messages"):
             counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
@@ -370,7 +383,7 @@ def _unpack(archive_path: Path, into: Path) -> tuple[BackupPreview, dict[str, Pa
     Only entries the manifest lists, with the hash it lists, are unpacked.
     """
     if not zipfile.is_zipfile(archive_path):
-        raise HistoryBackupError("This file is not a BlindPilot backup archive.")
+        raise HistoryBackupError(tr("This file is not a BlindPilot backup archive."))
     files: dict[str, Path] = {}
     try:
         with zipfile.ZipFile(archive_path) as archive:
@@ -378,28 +391,32 @@ def _unpack(archive_path: Path, into: Path) -> tuple[BackupPreview, dict[str, Pa
             _check_entry_names(archive.infolist())
             manifest = _read_manifest(archive)
             if "chat.sqlite3" not in infos:
-                raise HistoryBackupError("The backup has no chat database.")
+                raise HistoryBackupError(tr("The backup has no chat database."))
             listed = {
                 str(entry.get("name") or ""): entry.get("sha256")
                 for entry in manifest.get("entries", [])
             }
             for name in listed:
                 if name not in infos:
-                    raise HistoryBackupError(f"The backup is missing entry {name!r}.")
+                    raise HistoryBackupError(
+                        tr("The backup is missing entry {name}.", name=repr(name))
+                    )
             total = sum(infos[name].file_size for name in listed)
             if total > shutil.disk_usage(into).free:
-                raise HistoryBackupError("There is not enough free disk space for this backup.")
+                raise HistoryBackupError(tr("There is not enough free disk space for this backup."))
             for number, (name, digest) in enumerate(listed.items()):
                 # Numbered: a name that is safe in a zip can still mean something here.
                 files[name] = into / f"entry-{number}"
                 with archive.open(name) as source, open(files[name], "wb") as target:
                     shutil.copyfileobj(source, target)
                 if _sha256_file(files[name]) != digest:
-                    raise HistoryBackupError(f"Entry {name!r} does not match the manifest.")
+                    raise HistoryBackupError(
+                        tr("Entry {name} does not match the manifest.", name=repr(name))
+                    )
     except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
-        raise HistoryBackupError(f"The backup archive is damaged: {exc}") from None
+        raise HistoryBackupError(tr("The backup archive is damaged: {exc}", exc=exc)) from None
     if "chat.sqlite3" not in files:
-        raise HistoryBackupError("The backup manifest does not list its chat database.")
+        raise HistoryBackupError(tr("The backup manifest does not list its chat database."))
     counts = _db_counts(files["chat.sqlite3"])
     preview = BackupPreview(
         created_at=str(manifest.get("created_at") or ""),
@@ -533,7 +550,7 @@ def restore_backup(
                 try:
                     old_settings = _copy_aside(Path(settings_path))
                     if not preferences.save_config(Path(settings_path), settings):
-                        raise OSError("the settings file could not be written")
+                        raise OSError(tr("the settings file could not be written"))
                 except OSError:
                     if old_db is not None:
                         os.replace(old_db, db_path)
@@ -543,7 +560,9 @@ def restore_backup(
                         old_settings.unlink()
                     raise
         except (OSError, sqlite3.Error) as exc:
-            raise HistoryBackupError(f"Restore failed and live state was kept: {exc}") from None
+            raise HistoryBackupError(
+                tr("Restore failed and live state was kept: {exc}", exc=exc)
+            ) from None
     return preview
 
 
@@ -709,21 +728,21 @@ class KeptTranscripts:
 def _bskc_read(archive_path: Path) -> tuple[dict[str, Any], dict[str, bytes]]:
     """Read a .bskc zip: (conversation JSON, {attachment name: bytes})."""
     if not zipfile.is_zipfile(archive_path):
-        raise HistoryBackupError("This file is not a Basilisk conversation (.bskc).")
+        raise HistoryBackupError(tr("This file is not a Basilisk conversation (.bskc)."))
     with zipfile.ZipFile(archive_path) as archive:
         _check_archive_limits(archive.infolist())
         names = set(archive.namelist())
         if "conversation.json" not in names:
-            raise HistoryBackupError("The .bskc archive has no conversation.json.")
+            raise HistoryBackupError(tr("The .bskc archive has no conversation.json."))
         try:
             data = json.loads(archive.read("conversation.json").decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            raise HistoryBackupError("The .bskc conversation.json is not valid JSON.") from None
+            raise HistoryBackupError(tr("The .bskc conversation.json is not valid JSON.")) from None
         attachments = {
             Path(name).name: archive.read(name) for name in names if name.startswith("attachments/")
         }
     if not isinstance(data, dict):
-        raise HistoryBackupError("The .bskc conversation.json is not an object.")
+        raise HistoryBackupError(tr("The .bskc conversation.json is not an object."))
     return data, attachments
 
 
@@ -745,9 +764,9 @@ def import_bskc(archive_path: Path, database: Database, cancel: Any | None = Non
             str(item.get("content") or "") for item in systems if isinstance(item, dict)
         )
         if len(systems) > 1:
-            unsupported.append("multiple system messages combined into one prompt")
+            unsupported.append(tr("multiple system messages combined into one prompt"))
     messages_data = data.get("messages") or []
-    title = str(data.get("title") or "Imported Basilisk conversation")
+    title = str(data.get("title") or tr("Imported Basilisk conversation"))
     conversation_id = database.create_conversation(
         Conversation(
             title=title,
@@ -768,12 +787,14 @@ def import_bskc(archive_path: Path, database: Database, cancel: Any | None = Non
             location = str(attachment.get("location") or "")
             attachment_type = str(attachment.get("type") or "")
             if attachment_type == "url" or location.startswith(("http://", "https://")):
-                unsupported.append("URL attachments are not imported; only file bytes travel")
+                unsupported.append(tr("URL attachments are not imported; only file bytes travel"))
                 continue
             name = Path(location).name
             payload = attachments.get(name)
             if payload is None:
-                unsupported.append(f"attachment {name!r} missing from the archive")
+                unsupported.append(
+                    tr("attachment {name} missing from the archive", name=repr(name))
+                )
                 continue
             built.attachments.append(
                 MessageAttachment(
@@ -794,12 +815,16 @@ def import_bskc(archive_path: Path, database: Database, cancel: Any | None = Non
         model = block.get("model")
         if isinstance(model, dict):
             unsupported.append(
-                f"per-message model {model.get('model_id') or model.get('provider_id') or '?'} "
-                "kept as a note, not applied"
+                tr(
+                    "per-message model {model} kept as a note, not applied",
+                    model=model.get("model_id") or model.get("provider_id") or "?",
+                )
             )
         for key in ("temperature", "max_tokens", "top_p", "stream"):
             if key in block:
-                unsupported.append(f"message setting {key!r} is not applied on import")
+                unsupported.append(
+                    tr("message setting {key} is not applied on import", key=repr(key))
+                )
     return ImportReport(
         conversation_id=conversation_id,
         title=title,
@@ -845,7 +870,7 @@ def import_vollama(
     with none, ``system_prompt_snapshot`` is left unset so the default
     prompt applies. Message order is kept.
     """
-    title = "Imported VoLlama conversation"
+    title = tr("Imported VoLlama conversation")
     data: Any = path_or_data
     if isinstance(path_or_data, (str, os.PathLike)):
         candidate = Path(path_or_data)
@@ -857,21 +882,23 @@ def import_vollama(
             try:
                 raw_text = candidate.read_text(encoding="utf-8")
             except OSError as exc:
-                raise HistoryBackupError(f"The VoLlama save could not be read: {exc}") from None
+                raise HistoryBackupError(
+                    tr("The VoLlama save could not be read: {exc}", exc=exc)
+                ) from None
             try:
                 data = json.loads(raw_text)
             except ValueError:
-                raise HistoryBackupError("The VoLlama save is not valid JSON.") from None
+                raise HistoryBackupError(tr("The VoLlama save is not valid JSON.")) from None
         else:
             try:
                 data = json.loads(str(path_or_data))
             except ValueError:
-                raise HistoryBackupError("The VoLlama save is not valid JSON.") from None
+                raise HistoryBackupError(tr("The VoLlama save is not valid JSON.")) from None
     elif isinstance(path_or_data, (bytes, bytearray)):
         try:
             data = json.loads(bytes(path_or_data).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            raise HistoryBackupError("The VoLlama save is not valid JSON.") from None
+            raise HistoryBackupError(tr("The VoLlama save is not valid JSON.")) from None
 
     if isinstance(data, list):
         messages_data = data
@@ -883,8 +910,9 @@ def import_vollama(
                 title = data["title"]
     else:
         raise HistoryBackupError(
-            "The VoLlama save could not be read: "
-            "expected a JSON message list or an object containing one."
+            tr(
+                "The VoLlama save could not be read: expected a JSON message list or an object containing one."
+            )
         )
 
     # Validate everything before creating anything.
@@ -892,18 +920,18 @@ def import_vollama(
     for item in messages_data:
         if not isinstance(item, dict):
             raise HistoryBackupError(
-                "The VoLlama save contains a message with an invalid role or content."
+                tr("The VoLlama save contains a message with an invalid role or content.")
             )
         role = item.get("role")
         content = item.get("content")
         if role not in _VOLLAMA_ROLES or not (content is None or isinstance(content, str)):
             raise HistoryBackupError(
-                "The VoLlama save contains a message with an invalid role or content."
+                tr("The VoLlama save contains a message with an invalid role or content.")
             )
         extra: Any = {}
         for key in ("extra", "additional_kwargs"):
             if key in item and item[key] is not None and not isinstance(item[key], dict):
-                raise HistoryBackupError("The VoLlama save contains invalid message metadata.")
+                raise HistoryBackupError(tr("The VoLlama save contains invalid message metadata."))
         raw_extra = item.get("extra")
         if isinstance(raw_extra, dict):
             extra = raw_extra
@@ -912,11 +940,11 @@ def import_vollama(
         for key in ("reasoning", "tool_call_id", "name"):
             value = extra.get(key)
             if value is not None and not isinstance(value, str):
-                raise HistoryBackupError("The VoLlama save contains invalid message metadata.")
+                raise HistoryBackupError(tr("The VoLlama save contains invalid message metadata."))
         tool_calls = extra.get("tool_calls")
         if tool_calls is not None:
             if not isinstance(tool_calls, list):
-                raise HistoryBackupError("The VoLlama save contains an invalid tool call list.")
+                raise HistoryBackupError(tr("The VoLlama save contains an invalid tool call list."))
             for call in tool_calls:
                 function = call.get("function") if isinstance(call, dict) else None
                 if (
@@ -927,12 +955,12 @@ def import_vollama(
                     or not isinstance(function.get("name"), str)
                     or not function.get("name")
                 ):
-                    raise HistoryBackupError("The VoLlama save contains an invalid tool call.")
+                    raise HistoryBackupError(tr("The VoLlama save contains an invalid tool call."))
                 arguments = function.get("arguments")
                 if arguments is not None and not isinstance(
                     arguments, (str, dict, list, int, float, bool)
                 ):
-                    raise HistoryBackupError("The VoLlama save contains an invalid tool call.")
+                    raise HistoryBackupError(tr("The VoLlama save contains an invalid tool call."))
         parsed.append((str(role), content or "", dict(extra)))
 
     _check_cancelled(cancel)
@@ -946,11 +974,11 @@ def import_vollama(
     unsupported: list[str] = []
     for _role, _content, extra in parsed:
         if extra.get("reasoning"):
-            unsupported.append("reasoning is not carried over")
+            unsupported.append(tr("reasoning is not carried over"))
         if extra.get("tool_calls"):
-            unsupported.append("tool calls are not carried over")
+            unsupported.append(tr("tool calls are not carried over"))
         if extra.get("tool_call_id") or extra.get("name"):
-            unsupported.append("tool result names are not carried over")
+            unsupported.append(tr("tool result names are not carried over"))
 
     if system_parts:
         conversation_id = database.create_conversation(
@@ -980,7 +1008,7 @@ def export_interchange(conversation_id: int, database: Database) -> dict[str, An
     """A versioned JSON snapshot of one conversation, for round trips."""
     conversation = database.get_conversation(conversation_id)
     if conversation is None:
-        raise HistoryBackupError("That conversation no longer exists.")
+        raise HistoryBackupError(tr("That conversation no longer exists."))
     messages = database.list_messages(conversation_id)
     return {
         "format": INTERCHANGE_FORMAT,
@@ -991,6 +1019,7 @@ def export_interchange(conversation_id: int, database: Database) -> dict[str, An
             {
                 "role": message.role,
                 "content": message.content,
+                "status": message.status,
                 "attachments": [
                     {
                         "filename": attachment.filename,
@@ -1010,10 +1039,12 @@ def import_interchange(
 ) -> ImportReport:
     """Install an interchange snapshot as a new conversation."""
     if not isinstance(data, dict) or data.get("format") != INTERCHANGE_FORMAT:
-        raise HistoryBackupError("This file is not a BlindPilot interchange export.")
+        raise HistoryBackupError(tr("This file is not a BlindPilot interchange export."))
     if int(data.get("version") or 0) != INTERCHANGE_VERSION:
-        raise HistoryBackupError(f"Interchange version {data.get('version')!r} is not supported.")
-    title = str(data.get("title") or "Imported conversation")
+        raise HistoryBackupError(
+            tr("Interchange version {version} is not supported.", version=repr(data.get("version")))
+        )
+    title = str(data.get("title") or tr("Imported conversation"))
     conversation_id = database.create_conversation(
         Conversation(
             title=title,
@@ -1030,6 +1061,7 @@ def import_interchange(
             conversation_id=conversation_id,
             role=str(item.get("role") or "user"),
             content=str(item.get("content") or ""),
+            status=item["status"] if item.get("status") in MESSAGE_STATUSES else "",
         )
         for attachment in item.get("attachments") or []:
             if not isinstance(attachment, dict):

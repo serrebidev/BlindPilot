@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from localization import tr
+
 
 SERVICE_NAME = "BlindPilotChat"
 LEGACY_SERVICE_NAME = "AccessibleAI"
@@ -70,7 +72,7 @@ class CredentialStore:
             from keyring.errors import KeyringError
         except ImportError as exc:
             raise CredentialStoreError(
-                "No credential backend is available on this platform."
+                tr("No credential backend is available on this platform.")
             ) from exc
         try:
             keyring.set_password(SERVICE_NAME, username, api_key)
@@ -135,7 +137,7 @@ class CredentialStore:
             if error == ERROR_NOT_FOUND:
                 return ""
             raise CredentialStoreError(
-                f"Windows Credential Manager read failed with error {error}."
+                tr("Windows Credential Manager read failed with error {error}.", error=error)
             )
 
         try:
@@ -201,7 +203,7 @@ class CredentialStore:
         if not cred_write(ctypes.byref(credential), 0):
             error = ctypes.get_last_error()
             raise CredentialStoreError(
-                f"Windows Credential Manager write failed with error {error}."
+                tr("Windows Credential Manager write failed with error {error}.", error=error)
             )
 
     @staticmethod
@@ -222,7 +224,7 @@ class CredentialStore:
             if error == ERROR_NOT_FOUND:
                 return
             raise CredentialStoreError(
-                f"Windows Credential Manager delete failed with error {error}."
+                tr("Windows Credential Manager delete failed with error {error}.", error=error)
             )
 
 

@@ -11,7 +11,7 @@ from typing import Callable
 
 import wx
 
-from conversation_items import collect_items
+from conversation_items import choose_code_block, collect_items
 from localization import tr
 
 PAD_DIALOG = 12
@@ -160,21 +160,9 @@ class FavoritesDialog(wx.Dialog):
         blocks = self._blocks()
         if not blocks:
             return
-        index = 0
-        if len(blocks) > 1:
-            with wx.SingleChoiceDialog(
-                self,
-                tr("Choose a code block to copy:"),
-                tr("Copy Code Block"),
-                [
-                    f"{number}. {' '.join(block.payload.split())[:100]}"
-                    for number, block in enumerate(blocks, 1)
-                ],
-            ) as pick:
-                if pick.ShowModal() != wx.ID_OK:
-                    return
-                index = pick.GetSelection()
-        self._put(blocks[index].payload, tr("Code block copied"))
+        code = choose_code_block(self, blocks)
+        if code is not None:
+            self._put(code, tr("Code block copied"))
 
     def _remove(self) -> None:
         index = self.list.GetSelection()

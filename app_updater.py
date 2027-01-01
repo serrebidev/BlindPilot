@@ -29,6 +29,7 @@ from urllib.request import Request
 from accessible_ai.storage.paths import app_data_dir
 from certificates import open_url
 from process_utils import no_window_kwargs
+from localization import tr
 
 
 GITHUB_REPOSITORY = "serrebidev/BlindPilot"
@@ -117,7 +118,11 @@ def asset_name_for_platform(
     if system == "linux" and machine in ("x86_64", "amd64"):
         return "BlindPilot-Linux-x64.tar.gz"
     raise UpdateError(
-        f"Automatic updates are not available for {platform.system()} {platform.machine()}."
+        tr(
+            "Automatic updates are not available for {system} {machine}.",
+            system=platform.system(),
+            machine=platform.machine(),
+        )
     )
 
 
@@ -164,7 +169,7 @@ def _read_limited(response: HttpResponse, limit: int) -> bytes:
             return b"".join(chunks)
         received += len(chunk)
         if received > limit:
-            raise UpdateError("The update response exceeded the allowed size.")
+            raise UpdateError(tr("The update response exceeded the allowed size."))
         chunks.append(chunk)
 
 
@@ -183,12 +188,12 @@ def fetch_latest_release(
     except UpdateError:
         raise
     except Exception as exc:
-        raise UpdateError(f"Could not contact Forgejo: {exc}") from exc
+        raise UpdateError(tr("Could not contact Forgejo: {exc}", exc=exc)) from exc
     if not isinstance(payload, dict) or payload.get("draft"):
-        raise UpdateError("Forgejo returned an invalid latest release.")
+        raise UpdateError(tr("Forgejo returned an invalid latest release."))
     tag = str(payload.get("tag_name") or "").strip()
     if not version_tuple(tag):
-        raise UpdateError("The latest Forgejo release has no valid version tag.")
+        raise UpdateError(tr("The latest Forgejo release has no valid version tag."))
     expected_name = asset_name_for_platform(system, machine, kind)
     assets = payload.get("assets")
     if not isinstance(assets, list):
@@ -202,10 +207,12 @@ def fetch_latest_release(
         None,
     )
     if asset is None:
-        raise UpdateError(f"The release does not contain {expected_name}.")
+        raise UpdateError(
+            tr("The release does not contain {expected_name}.", expected_name=expected_name)
+        )
     size = int(asset.get("size") or 0)
     if size <= 0 or size > MAX_UPDATE_BYTES:
-        raise UpdateError("The release asset has an invalid size.")
+        raise UpdateError(tr("The release asset has an invalid size."))
     # Forgejo attachments carry no digest field, so this stays empty there
     # and verification falls through to the .sha256 sidecar below.
     digest = str(asset.get("digest") or "")
@@ -223,7 +230,7 @@ def fetch_latest_release(
     )
     checksum_url = str(checksum_asset.get("browser_download_url") or "") if checksum_asset else ""
     if not sha256 and not checksum_url:
-        raise UpdateError("The release has no SHA-256 verification data.")
+        raise UpdateError(tr("The release has no SHA-256 verification data."))
     return ReleaseInfo(
         version=".".join(map(str, version_tuple(tag))),
         tag=tag,
@@ -248,17 +255,17 @@ def _allowed_download_url(url: str) -> bool:
 
 def _checksum_from_sidecar(release: ReleaseInfo, current_version: str, opener: Opener) -> str:
     if not _allowed_download_url(release.checksum_url):
-        raise UpdateError("The checksum download URL is not trusted.")
+        raise UpdateError(tr("The checksum download URL is not trusted."))
     try:
         with opener(_request(release.checksum_url, current_version), timeout=20) as response:
             text = _read_limited(response, 4096).decode("ascii", errors="strict")
     except UpdateError:
         raise
     except Exception as exc:
-        raise UpdateError(f"Could not download the update checksum: {exc}") from exc
+        raise UpdateError(tr("Could not download the update checksum: {exc}", exc=exc)) from exc
     match = re.search(r"\b[0-9a-fA-F]{64}\b", text)
     if not match:
-        raise UpdateError("The update checksum file is invalid.")
+        raise UpdateError(tr("The update checksum file is invalid."))
     return match.group(0).casefold()
 
 
@@ -272,7 +279,7 @@ def download_update(
 ) -> Path:
     """Download a release archive and reject it unless SHA-256 matches."""
     if not _allowed_download_url(release.asset_url):
-        raise UpdateError("The update download URL is not trusted.")
+        raise UpdateError(tr("The update download URL is not trusted."))
     expected = release.sha256 or _checksum_from_sidecar(release, current_version, opener)
     # Keep the published extension: an installer has to stay a .exe to be run.
     name = release.asset_name.casefold()
@@ -291,37 +298,37 @@ def download_update(
         ):
             final_url = getattr(response, "geturl", lambda: release.asset_url)()
             if not _allowed_download_url(final_url):
-                raise UpdateError("Forgejo redirected the update to an untrusted host.")
+                raise UpdateError(tr("Forgejo redirected the update to an untrusted host."))
             while True:
                 if cancel is not None and cancel.is_set():
-                    raise UpdateCancelled("The update download was cancelled.")
+                    raise UpdateCancelled(tr("The update download was cancelled."))
                 chunk = response.read(1024 * 1024)
                 if not chunk:
                     break
                 received += len(chunk)
                 if received > MAX_UPDATE_BYTES or received > release.asset_size:
-                    raise UpdateError("The update download exceeded its published size.")
+                    raise UpdateError(tr("The update download exceeded its published size."))
                 digest.update(chunk)
                 handle.write(chunk)
                 if progress:
                     progress(received, release.asset_size)
         if cancel is not None and cancel.is_set():
-            raise UpdateCancelled("The update download was cancelled.")
+            raise UpdateCancelled(tr("The update download was cancelled."))
         if received != release.asset_size:
-            raise UpdateError("The update download was incomplete.")
+            raise UpdateError(tr("The update download was incomplete."))
         # shortcut: this hash arrives on the same channel as the asset (Forgejo),
         # so it catches a corrupted download, not a compromised release host.
         # Upgrade to a detached signature (minisign or GPG with a pinned key)
         # when the release process can sign.
         if digest.hexdigest().casefold() != expected:
-            raise UpdateError("The update failed SHA-256 verification.")
+            raise UpdateError(tr("The update failed SHA-256 verification."))
         return temporary
     except UpdateError:
         temporary.unlink(missing_ok=True)
         raise
     except Exception as exc:
         temporary.unlink(missing_ok=True)
-        raise UpdateError(f"Could not download the update: {exc}") from exc
+        raise UpdateError(tr("Could not download the update: {exc}", exc=exc)) from exc
 
 
 # Everything the two Windows helpers share. An update runs with no application
@@ -1204,17 +1211,14 @@ def macos_install_problem(app_path: Path) -> str:
         # makes somewhere in /private/var/folders. Replacing that copy updates
         # nothing: it is thrown away when the application quits, and the real
         # BlindPilot -- still sitting wherever it was unzipped -- stays old.
-        return (
-            "BlindPilot is running from a read-only copy macOS made because the "
-            "application is still where it was unzipped. Drag BlindPilot to your "
-            "Applications folder, open it from there, and check for updates again."
+        return tr(
+            "BlindPilot is running from a read-only copy macOS made because the application is still where it was unzipped. Drag BlindPilot to your Applications folder, open it from there, and check for updates again."
         )
     parent = app_path.parent
     if not os.access(parent, os.W_OK | os.X_OK) or not os.access(app_path, os.W_OK):
-        return (
-            f"This account is not allowed to change {app_path}. Move BlindPilot to a "
-            "folder you can write to, such as the Applications folder inside your "
-            "home folder, and check for updates again."
+        return tr(
+            "This account is not allowed to change {app_path}. Move BlindPilot to a folder you can write to, such as the Applications folder inside your home folder, and check for updates again.",
+            app_path=app_path,
         )
     return ""
 
@@ -1231,8 +1235,10 @@ def _require_writable(install_dir: Path) -> None:
         pass
     except PermissionError as exc:
         raise UpdateError(
-            f"This account is not allowed to change {install_dir}. Close BlindPilot, "
-            "run it once as administrator, and check for updates again."
+            tr(
+                "This account is not allowed to change {install_dir}. Close BlindPilot, run it once as administrator, and check for updates again.",
+                install_dir=install_dir,
+            )
         ) from exc
 
 
@@ -1262,6 +1268,11 @@ def pending_failure() -> tuple[str, str]:
         return "", ""
     reason = lines[0].strip() if lines else ""
     log = lines[1].strip() if len(lines) > 1 else ""
+    # The helper scripts write English, and the installer's ends with its own log.
+    reason, mark, setup_log = reason.partition(" Its log is at ")
+    reason = tr(reason)
+    if mark:
+        reason += " " + tr("Its log is at {path}.", path=setup_log.removesuffix("."))
     return reason, log
 
 
@@ -1429,12 +1440,12 @@ def _start_linux_helper_elevated(command: list[str]) -> str:
             **no_window_kwargs(),
         )
     except OSError as exc:
-        return f"pkexec could not be started ({exc})."
+        return tr("pkexec could not be started ({exc}).", exc=exc)
     if result.returncode == 0:
         return ""
     if result.returncode == 126:
-        return "The password prompt was cancelled."
-    return "This system did not authorise it, or has no way to ask for your password."
+        return tr("The password prompt was cancelled.")
+    return tr("This system did not authorise it, or has no way to ask for your password.")
 
 
 def schedule_install(archive: Path) -> None:
@@ -1445,7 +1456,7 @@ def schedule_install(archive: Path) -> None:
     long as a password prompt stays open: never call it on the GUI thread.
     """
     if not getattr(sys, "frozen", False):
-        raise UpdateError("Automatic installation is available in packaged builds only.")
+        raise UpdateError(tr("Automatic installation is available in packaged builds only."))
     executable = Path(sys.executable).resolve()
     if platform.system() == "Windows":
         install_dir = executable.parent
@@ -1504,17 +1515,17 @@ def schedule_install(archive: Path) -> None:
                 helper.unlink(missing_ok=True)
                 if script is not _WINDOWS_SETUP_HELPER:
                     raise UpdateError(
-                        "Windows did not let the update installer run, so nothing was "
-                        "changed. A security program or a company policy is the usual "
-                        "reason. Download the new version from the release page instead."
+                        tr(
+                            "Windows did not let the update installer run, so nothing was changed. A security program or a company policy is the usual reason. Download the new version from the release page instead."
+                        )
                     )
                 _start_installer_alone(archive, install_dir)
             elif answer != "ready":
-                raise UpdateError("Another BlindPilot update is already running.")
+                raise UpdateError(tr("Another BlindPilot update is already running."))
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
-            raise UpdateError(f"Could not start the update installer: {exc}") from exc
+            raise UpdateError(tr("Could not start the update installer: {exc}", exc=exc)) from exc
         return
     if platform.system() == "Darwin":
         app_path = next(
@@ -1522,7 +1533,7 @@ def schedule_install(archive: Path) -> None:
             None,
         )
         if app_path is None:
-            raise UpdateError("BlindPilot is not running from an application bundle.")
+            raise UpdateError(tr("BlindPilot is not running from an application bundle."))
         # Asked here, while there is still a window to answer into. Both of the
         # things this catches make the swap impossible, and finding that out in
         # the helper means finding it out after BlindPilot has already closed.
@@ -1554,7 +1565,7 @@ def schedule_install(archive: Path) -> None:
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
-            raise UpdateError(f"Could not start the update installer: {exc}") from exc
+            raise UpdateError(tr("Could not start the update installer: {exc}", exc=exc)) from exc
         return
     if platform.system() == "Linux":
         install_dir = executable.parent
@@ -1565,9 +1576,17 @@ def schedule_install(archive: Path) -> None:
         # before it was ever asked for; the helper itself does no network work
         # at any privilege.
         elevated = not all(os.access(path, os.W_OK) for path in (install_dir.parent, install_dir))
-        refusal = f"BlindPilot in {install_dir} can only be replaced by an administrator. "
+        refusal = (
+            tr(
+                "BlindPilot in {install_dir} can only be replaced by an administrator.",
+                install_dir=install_dir,
+            )
+            + " "
+        )
         if elevated and shutil.which("pkexec") is None:
-            raise UpdateError(refusal + "Install pkexec, or unpack the new release there yourself.")
+            raise UpdateError(
+                refusal + tr("Install pkexec, or unpack the new release there yourself.")
+            )
         log = Path(tempfile.gettempdir()) / f"{TEMPORARY_PREFIX}{os.getpid()}.log"
         clear_pending_failure()
         helper = None
@@ -1606,9 +1625,9 @@ def schedule_install(archive: Path) -> None:
         except (OSError, ValueError) as exc:
             if helper is not None:
                 helper.unlink(missing_ok=True)
-            raise UpdateError(f"Could not start the update installer: {exc}") from exc
+            raise UpdateError(tr("Could not start the update installer: {exc}", exc=exc)) from exc
         if problem:
             helper.unlink(missing_ok=True)
-            raise UpdateError(refusal + problem + " Nothing was changed.")
+            raise UpdateError(refusal + problem + " " + tr("Nothing was changed."))
         return
-    raise UpdateError("Automatic installation is not supported on this platform.")
+    raise UpdateError(tr("Automatic installation is not supported on this platform."))

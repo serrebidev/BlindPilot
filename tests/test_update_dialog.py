@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import wx
 
+import localization
 import update_dialog
 from app_updater import ReleaseInfo
 from update_dialog import UpdateDialog
@@ -140,3 +141,27 @@ def test_a_check_that_finishes_after_the_app_is_gone_stays_quiet(monkeypatch):
 
     monkeypatch.setattr(update_dialog, "fetch_latest_release", stalled)
     UpdateDialog._check_worker(stub)
+
+
+def test_the_update_button_does_its_job_whatever_language_it_is_labelled_in(monkeypatch):
+    app = wx.GetApp() or wx.App(False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(localization, "_catalog", localization.CATALOGS["pl"])
+    dialog = UpdateDialog(None, "1.0.0", lambda _text: None, start_check=False)
+    done: list[str] = []
+    monkeypatch.setattr(dialog, "_start", lambda _work: done.append("download"))
+    monkeypatch.setattr(dialog, "_install_and_restart", lambda: done.append("restart"))
+    monkeypatch.setattr(wx, "LaunchDefaultBrowser", lambda _url: done.append("page"))
+    try:
+        dialog._check_finished(_release())
+        assert dialog.primary_button.GetLabel() != "&Install update"
+        dialog._primary_action()
+        dialog._show_ready(_release())
+        dialog._primary_action()
+        monkeypatch.setattr(sys, "frozen", False, raising=False)
+        dialog._check_finished(_release())
+        dialog._primary_action()
+        assert done == ["download", "restart", "page"]
+    finally:
+        dialog.Destroy()
+        app.ProcessPendingEvents()

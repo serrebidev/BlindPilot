@@ -97,6 +97,15 @@ def test_mode_combo_opens_embedded_chat_without_replacing_agent_sessions(monkeyp
         assert frame._chat_accounts_item.IsEnabled()
         assert frame._chat_profiles_item.IsEnabled()
         first = frame.chat_panel
+        # The window's own sounds, and its settings read at each use.
+        assert first._earcons is frame.earcons
+        assert not first.auto_title()
+        monkeypatch.setattr(blindpilot_app.SETTINGS, "chat_auto_titles", True)
+        assert first.auto_title()
+        assert not frame._turn_in_flight()
+        first.generating = True
+        assert frame._turn_in_flight()
+        first.generating = False
         frame._add_chat_tab()
         frame._set_chat_model_order("name_descending")
         assert first.model_order == frame.chat_panel.model_order == "name_descending"

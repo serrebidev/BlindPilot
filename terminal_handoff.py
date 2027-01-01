@@ -30,6 +30,7 @@ from agent_backends import (
     find_backend_cli,
     subprocess_env,
 )
+from localization import tr
 
 TAG = "[terminal]"
 
@@ -206,4 +207,4 @@ def open_terminal(args: list[str], cwd: str = "") -> None:
         if shutil.which(terminal):
             subprocess.Popen([terminal, *how], close_fds=True, **where)
             return
-    raise OSError("no terminal emulator found")
+    raise OSError(tr("no terminal emulator found"))

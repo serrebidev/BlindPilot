@@ -131,11 +131,11 @@ class MuseCall:
         try:
             message = self._talk()
         except Exception as error:  # the engine could not be started or read
-            message = f"Call failed. {error}"
+            message = tr("Call failed. {error}", error=error)
         finally:
             with _calls_lock:
                 _calls -= 1
-        if message.startswith("Call failed"):
+        if message.startswith(tr("Call failed")):
             logger.warning("call ended: %s", message)
         else:
             logger.info("call ended: %s", message)
@@ -147,10 +147,10 @@ class MuseCall:
     def _talk(self) -> str:
         binary = agent_backends.find_backend_cli(agent_backends.BACKEND_MUSEAI)
         if not binary:
-            return "Call failed. muse.ai is not installed. Choose Model, Manage Backends."
+            return tr("Call failed. muse.ai is not installed. Choose Model, Manage Backends.")
         self._install_voice()
         if self.hanging_up:
-            return "Call ended."
+            return tr("Call ended.")
         env = agent_backends.subprocess_env(binary)
         env["PYTHONIOENCODING"] = "utf-8"
         env["BLINDPILOT_MUSEAI_CALL"] = "1"
@@ -176,15 +176,17 @@ class MuseCall:
                 with self._lock:
                     self._proc = proc
                     if self.hanging_up:
-                        return "Call ended."
+                        return tr("Call ended.")
                     self._send(proc, "voice_call_start")
                 for line in proc.stdout or ():
                     message = self._heard(line)
                     if message:
                         return message
                 if self.hanging_up:
-                    return "Call ended."
-                return "Call failed. muse-cli stopped. Update muse.ai in Model, Manage Backends."
+                    return tr("Call ended.")
+                return tr(
+                    "Call failed. muse-cli stopped. Update muse.ai in Model, Manage Backends."
+                )
             finally:
                 with self._lock:
                     self._close_input(proc)
@@ -249,7 +251,11 @@ class MuseCall:
             return _failure(data)
         if state == "ended":
             reason = str(data.get("reason") or "")
-            return "Call ended." if reason in ("", "hung up", "ended") else f"Call ended: {reason}."
+            return (
+                tr("Call ended.")
+                if reason in ("", "hung up", "ended")
+                else tr("Call ended: {reason}.", reason=reason)
+            )
         if state in ("installing", "connecting", "active") and not self.hanging_up:
             logger.info("call state: %s", state)
             self._post(self._on_state, state, "")
@@ -257,14 +263,14 @@ class MuseCall:
 
 
 def _failure(error: dict) -> str:
-    text = str(error.get("message") or "The call could not be made.").strip()
+    text = str(error.get("message") or tr("The call could not be made.")).strip()
     # muse-cli expects to run in a terminal; here macOS asks about BlindPilot.
     text = text.replace("for your terminal", "for BlindPilot")
     if text[-1] not in ".!?":
         text += "."
     if error.get("kind") == "auth":
-        text += " Sign in to muse.ai again in Model, Manage Backends."
-    return f"Call failed. {text}"
+        text += tr(" Sign in to muse.ai again in Model, Manage Backends.")
+    return tr("Call failed. {text}", text=text)
 
 
 def in_call(frame) -> bool:

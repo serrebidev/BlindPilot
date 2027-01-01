@@ -24,6 +24,8 @@ import queue
 import re
 import threading
 import time
+import webbrowser
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
@@ -36,14 +38,20 @@ from agent_backends import (
     _tool_use_label,
     claude_limit_warning,
     ignore_subagents,
+    subagent_finished_line,
     subagent_line,
 )
 import backend_pool
 import claude_fable
+import claude_notices
 import claude_session
+import claude_signin
 import claude_waits
+import conversation_edits
 from claude_session import _find_claude
+import codex_requests
 import diagnostics
+from localization import tr
 from markdown_rows import SentenceStreamer
 from process_utils import no_window_kwargs, windows_shutdown_words
 from questions import AskQuestions, Question, _questions, question_summary
@@ -183,7 +191,13 @@ def _looks_like_auth_error(text: str) -> bool:
     lowered = text.lower()
     return any(marker in lowered for marker in AUTH_ERROR_MARKERS) or bool(
         re.search(r"\b401\b", text)  # Alone: request IDs hold these digits too.
+        or claude_signin.ran_out(text)
     )
+
+
+def _auth_hint(text: str) -> str:
+    """What to do about a failed sign-in, for a turn on the subscription."""
+    return claude_signin.ended_message() if claude_signin.ran_out(text) else tr(AUTH_HINT)
 
 
 # The tool Claude Code stops a turn to ask a multiple-choice question with.
@@ -232,6 +246,8 @@ class ClaudeWorker(threading.Thread):
     # Background agents keep working after the turn that started them
     # ends, and report their end in whichever turn reads it.
     subagents_outlive_turn = True
+    # Every file edit this turn reported, for Changed Files.
+    edits: tuple[conversation_edits.Edit, ...] = ()
 
     def __init__(
         self,
@@ -282,6 +298,12 @@ class ClaudeWorker(threading.Thread):
         # Epoch of the limit reset this turn was stopped by, when the CLI
         # named one. The panel reads it to hold the turn until then.
         self._limit_reset_at: Optional[float] = None
+        # Turn Status reads this while Claude Code waits to send a request again.
+        self.retrying = ""
+        # Each reason for a retry, a changed model and so on, said once a turn.
+        self._told: set[str] = set()
+        # The mode the CLI is known to be in, by choice or already said.
+        self._known_mode = permission_mode
         # Asked about a tool the permission mode leaves to a person; returns
         # the control response's own body (allow or deny).
         self._on_permission = on_permission
@@ -349,8 +371,8 @@ class ClaudeWorker(threading.Thread):
         if shutdown:
             return f"{shutdown}{detail}"
         if rc is None:
-            return f"Claude Code exited without a code{detail}"
-        return f"Claude Code exited with code {rc}{detail}"
+            return tr("Claude Code exited without a code{detail}", detail=detail)
+        return tr("Claude Code exited with code {code}{detail}", code=rc, detail=detail)
 
     @staticmethod
     def _count(value: object) -> int:
@@ -458,7 +480,7 @@ class ClaudeWorker(threading.Thread):
                     agent_id,
                     subagent_line(event.get("description"), 80),
                     SUBAGENT_RUNNING,
-                    "Started in the background" if background else "Started",
+                    tr("Started in the background") if background else tr("Started"),
                 )
             elif subtype == "task_progress":
                 agent_id = session.agent_tasks.get(task_id, "")
@@ -466,14 +488,14 @@ class ClaudeWorker(threading.Thread):
                     return
                 summary = subagent_line(event.get("summary"))
                 tool = str(event.get("last_tool_name") or "")
-                report(agent_id, "", "", summary or (f"Using {tool}" if tool else ""))
+                report(agent_id, "", "", summary or (tr("Using {tool}", tool=tool) if tool else ""))
             elif subtype in ("task_updated", "task_notification"):
                 moved, ending = claude_session.task_change(event)
                 if not ending:
                     agent_id = session.agent_tasks.get(task_id, "")
                     if moved and agent_id and agent_id not in session.background_agents:
                         session.background_agents.add(agent_id)
-                        report(agent_id, "", "", "Moved to the background")
+                        report(agent_id, "", "", tr("Moved to the background"))
                     return
                 agent_id = session.agent_tasks.pop(task_id, "")
                 if not agent_id:
@@ -482,7 +504,7 @@ class ClaudeWorker(threading.Thread):
                     agent_id,
                     "",
                     ending,
-                    subagent_line(event.get("summary")) or f"Finished: {ending}",
+                    subagent_line(event.get("summary")) or subagent_finished_line(ending),
                 )
             return
         message = event.get("message")
@@ -498,19 +520,21 @@ class ClaudeWorker(threading.Thread):
                 btype = block.get("type")
                 raw_input = block.get("input")
                 params = raw_input if isinstance(raw_input, dict) else {}
-                name = str(block.get("name") or "tool")
+                name = str(block.get("name") or tr("tool"))
                 if btype == "tool_use" and name in _CLAUDE_AGENT_TOOLS:
                     call_id = str(block.get("id") or "")
                     if not call_id:
                         continue
                     session.agent_calls.add(call_id)
-                    title = params.get("description") or params.get("subagent_type") or "Subagent"
+                    title = (
+                        params.get("description") or params.get("subagent_type") or tr("Subagent")
+                    )
                     prompt = subagent_line(params.get("prompt"))
                     report(
                         call_id,
                         subagent_line(title, 80),
                         SUBAGENT_RUNNING,
-                        f"Task: {prompt}" if prompt else "",
+                        tr("Task: {task}", task=prompt) if prompt else "",
                     )
                 elif parent and btype == "text":
                     report(parent, "", "", subagent_line(block.get("text")))
@@ -524,7 +548,9 @@ class ClaudeWorker(threading.Thread):
                 call_id = str(block.get("tool_use_id") or "")
                 if parent:
                     if result:
-                        report(parent, "", "", f"Result: {subagent_line(result, 200)}")
+                        report(
+                            parent, "", "", tr("Result: {text}", text=subagent_line(result, 200))
+                        )
                     continue
                 if call_id not in session.agent_calls:
                     continue
@@ -535,7 +561,7 @@ class ClaudeWorker(threading.Thread):
                     session.background_agents.add(call_id)
                     continue
                 status = SUBAGENT_FAILED if block.get("is_error") else SUBAGENT_COMPLETED
-                report(call_id, "", status, subagent_line(result) or f"Finished: {status}")
+                report(call_id, "", status, subagent_line(result) or subagent_finished_line(status))
 
     def _record_cost(self, event: dict) -> None:
         """Count an API-credits turn's reported cost, and say it."""
@@ -551,7 +577,7 @@ class ClaudeWorker(threading.Thread):
         # Only the process's first total starts from what was saved.
         self._cost_base = None
         if cost is not None:
-            self._on_activity("notice", f"Cost: {api_credits.money(cost)}")
+            self._on_activity("notice", tr("Cost: {amount}", amount=api_credits.money(cost)))
 
     def _count_spend(self, message: dict) -> None:
         """Stop an API-credits turn whose responses so far reach the per-message limit.
@@ -577,7 +603,10 @@ class ClaudeWorker(threading.Thread):
             self._limit_said = True
             self._on_activity(
                 "notice",
-                f"Stopped at the {api_credits.money(limit)} per-message limit for API credits.",
+                tr(
+                    "Stopped at the {amount} per-message limit for API credits.",
+                    amount=api_credits.money(limit),
+                ),
             )
             # Not on this thread: the interrupt waits for a reply this thread reads.
             threading.Thread(target=self.cancel, daemon=True).start()
@@ -600,7 +629,7 @@ class ClaudeWorker(threading.Thread):
             # Anything thrown here used to end the turn without a word, leaving
             # the exit code as the whole explanation. Say what actually
             # happened instead.
-            self._fail(f"BlindPilot stopped reading Claude Code: {exc}")
+            self._fail(tr("BlindPilot stopped reading Claude Code: {error}", error=exc))
         finally:
             self._on_done()
 
@@ -636,8 +665,8 @@ class ClaudeWorker(threading.Thread):
     def _handle_control_request(self, event: dict) -> None:
         """Answer one control request from the CLI.
 
-        Apart from opted-in desktop tools, only `can_use_tool` reaches us, because that is the only kind
-        `--permission-prompt-tool stdio` turns on. AskUserQuestion arrives that
+        Connected tools ask questions through `elicitation`. Ordinary tool
+        permissions come through `can_use_tool`. AskUserQuestion arrives that
         way too: the CLI asks permission to run it and takes the answers back in
         the tool's own input, so the dialog is opened here and what the person
         chose is written into `answers` before the tool is allowed to run.
@@ -656,6 +685,9 @@ class ClaudeWorker(threading.Thread):
             if reply is not None:
                 self._write_json(reply)
                 return
+        if request.get("subtype") == "elicitation":
+            self._answer_elicitation(request_id, request)
+            return
         if request.get("subtype") != "can_use_tool":
             # Nothing else is switched on for this session. Say so rather than
             # stay silent, so an unexpected request cannot stall the turn.
@@ -687,9 +719,14 @@ class ClaudeWorker(threading.Thread):
             suggestions = request.get("permission_suggestions")
             suggestions = suggestions if isinstance(suggestions, list) else []
             reason = str(request.get("decision_reason") or "")
-            answer = self._on_permission(tool, {**payload, "_reason": reason}, suggestions)
+            shown = {**self._asking_agent(request, payload), "_reason": reason}
+            answer = self._on_permission(tool, shown, suggestions)
             if self.prompt_withdrawn():
                 return
+            for update in answer.get("updatedPermissions") or []:
+                if isinstance(update, dict) and update.get("type") == "setMode":
+                    # The person's own choice in the dialog, so not news.
+                    self._known_mode = str(update.get("mode") or "")
             if answer.get("behavior") == "allow":
                 answer = {**answer, "updatedInput": payload}
             self._write_json(
@@ -704,6 +741,127 @@ class ClaudeWorker(threading.Thread):
             )
             return
         self._deny(request_id, tool)
+
+    def _asking_agent(self, request: dict, payload: dict) -> dict:
+        """The tool's details, led by the subagent that asks when one does."""
+        agent, session = str(request.get("agent_id") or ""), self._session
+        if not agent or session is None:
+            # This label comes only from the CLI, never from tool arguments.
+            return {k: v for k, v in payload.items() if k != "asked by agent"}
+        name = subagent_line(dict(session.running_tasks()).get(agent), 60)
+        named = {"asked by agent": name or tr("name not known")}
+        return {**named, **payload, **named}
+
+    def _respond(self, request_id: str, body: dict) -> None:
+        self._write_json(
+            {
+                "type": "control_response",
+                "response": {"subtype": "success", "request_id": request_id, "response": body},
+            }
+        )
+
+    def _answer_elicitation(self, request_id: str, request: dict) -> None:
+        """An MCP server asks a yes or no, for a form, or to open a web page.
+
+        Asked in every permission mode: the question is the server's own, and
+        no mode says what the person would answer.
+        """
+        self._asking = request_id
+        if self.prompt_withdrawn():
+            return
+        server = str(request.get("mcp_server_name") or tr("A connected tool"))
+        said = [str(request.get(key) or "") for key in ("title", "message", "description")]
+        schema = request.get("requested_schema")
+        params = {
+            "serverName": server,
+            "message": "\n".join(part for part in said if part),
+            "mode": "url" if request.get("mode") == "url" else "form",
+            "requestedSchema": schema,
+        }
+        result: dict = {"action": "decline"}
+        ask = self._on_permission
+        if params["mode"] == "url":
+            url = request.get("url")
+            host = codex_requests.web_host(url)
+            if not host:
+                self._on_activity(
+                    "notice",
+                    tr(
+                        "{server} asked to open an address that BlindPilot does not open, "
+                        "so the request was declined.",
+                        server=server,
+                    ),
+                )
+            elif ask is not None:
+                shown = {"request": params["message"], "site": host, "address": url}
+                answer = ask(tr("your web browser, for {server}", server=server), shown, [])
+                if self.prompt_withdrawn():
+                    return
+                if answer.get("behavior") == "allow" and not self._cancelled:
+                    try:
+                        opened = webbrowser.open(str(url))
+                    except (OSError, webbrowser.Error):
+                        opened = False
+                    if opened:
+                        result = {"action": "accept"}
+                    else:
+                        self._on_activity("notice", tr("The web browser could not open the page."))
+        elif not codex_requests.can_show_form(schema):
+            self._on_activity(
+                "notice",
+                tr(
+                    "{server} asked for something BlindPilot cannot show, "
+                    "so the request was declined.",
+                    server=server,
+                ),
+            )
+        elif codex_requests.is_confirmation(params):
+            if ask is not None:
+                answer = ask(
+                    tr("MCP server {server}", server=server), {"request": params["message"]}, []
+                )
+                if answer.get("behavior") == "allow":
+                    result = {"action": "accept", "content": {}}
+        elif self._on_question is not None:
+            asked = codex_requests.elicitation_questions(params)
+            # In the dialog, because speech before it is cut off as it opens.
+            lead = " ".join(str(params["message"]).split())
+            asked[0] = replace(asked[0], question=f"{lead} {asked[0].question}".strip())
+            answers = self._on_question(asked)
+            if self.prompt_withdrawn():
+                return
+            result = codex_requests.elicitation_result(params, answers)
+            if result["action"] != "accept":
+                result = {"action": "cancel"}
+                if answers is not None:
+                    self._on_activity(
+                        "notice",
+                        tr("The form was not sent: a required answer was missing or not valid."),
+                    )
+        if not self.prompt_withdrawn():
+            self._respond(request_id, result)
+
+    def _tell_once(self, line: str, reason: str = "") -> None:
+        """Say something about the turn, once per reason."""
+        if line and (reason or line) not in self._told:
+            self._told.add(reason or line)
+            self._on_activity("notice", line)
+
+    def _system_news(self, event: dict) -> None:
+        """Say what explains a silence or changes what Claude may do."""
+        subtype = event.get("subtype")
+        if subtype == "api_retry":
+            self.retrying = claude_notices.retry_status(event)
+            self._tell_once(claude_notices.retry_line(event), claude_notices.retry_reason(event))
+        elif subtype == "model_fallback":
+            self._tell_once(claude_notices.fallback_line(event))
+        elif subtype == "memory_saved":
+            self._tell_once(claude_notices.memory_line(event))
+        elif subtype == "status" and event.get("permissionMode"):
+            mode = str(event["permissionMode"])
+            if mode != self._known_mode:
+                self._tell_once(claude_notices.mode_line(mode))
+            self._known_mode = mode
 
     def _deny(self, request_id: str, tool: str = "") -> None:
         """Refuse one tool call, in the words the permission mode gives it."""
@@ -772,13 +930,15 @@ class ClaudeWorker(threading.Thread):
     def _do_run(self) -> None:
         binary = _find_claude()
         if binary is None:
-            self._on_failed("Claude Code not installed. Install from claude.com/claude-code")
+            self._on_failed(tr("Claude Code not installed. Install from claude.com/claude-code"))
             return
         if self._prompt is not None and self._chosen_fable and not self._api_key:
             if not claude_session.fable_in_plan(binary, self._cwd):
                 self.prompt_unsent = True
                 self._fail(
-                    "Fable requires a verified Claude Max or Ultra subscription, or API Credits."
+                    tr(
+                        "Fable requires a verified Claude Max or Ultra subscription, or API Credits."
+                    )
                 )
                 return
             if self._fable_credit_blocked():
@@ -854,13 +1014,15 @@ class ClaudeWorker(threading.Thread):
             # OSError is the launch failing. Anything else is the pool or the
             # session objecting, and a turn that ends without a word over it
             # leaves Send disabled with nothing said.
-            self._fail(f"Failed to launch Claude Code: {exc}")
+            self._fail(tr("Failed to launch Claude Code: {error}", error=exc))
             return None
         if session is None:
             # Late, and the process that woke this tab is already gone. There
             # is nothing to read and nothing went wrong, so the turn ends the
             # way any turn that reached its end in silence ends.
-            self._on_activity("notice", "Claude Code finished the turn without saying anything.")
+            self._on_activity(
+                "notice", tr("Claude Code finished the turn without saying anything.")
+            )
         return session
 
     def _apply_remote_control(self, session: claude_session.ClaudeSession) -> None:
@@ -882,9 +1044,9 @@ class ClaudeWorker(threading.Thread):
         )
         report = self.on_remote
         if response is None or response.get("subtype") == "error":
-            error = "Claude Code did not answer" if response is None else response.get("error")
+            error = tr("Claude Code did not answer") if response is None else response.get("error")
             if report:
-                report({"error": str(error or "it was refused")})
+                report({"error": str(error or tr("it was refused"))})
             return
         session.remote_control_on = enabled
         body = response.get("response")
@@ -900,7 +1062,7 @@ class ClaudeWorker(threading.Thread):
             and claude_fable.on_credits()
         ):
             self.prompt_unsent = True
-            self._fail(_FABLE_CREDIT_REQUIRED)
+            self._fail(tr(_FABLE_CREDIT_REQUIRED))
             return True
         return False
 
@@ -918,7 +1080,7 @@ class ClaudeWorker(threading.Thread):
         if self._prompt is not None and not session.send_user(
             self._prompt, getattr(self, "_note", "")
         ):
-            self._fail("Could not send the prompt to Claude Code")
+            self._fail(tr("Could not send the prompt to Claude Code"))
             return
         self._accepting_input.set()
 
@@ -987,7 +1149,12 @@ class ClaudeWorker(threading.Thread):
                     # A request left unanswered holds the CLI for ever, and a
                     # stopped turn is still the only one listening.
                     request_id = event.get("request_id")
-                    if isinstance(request_id, str):
+                    asked = event.get("request")
+                    if not isinstance(request_id, str):
+                        continue
+                    if isinstance(asked, dict) and asked.get("subtype") == "elicitation":
+                        self._respond(request_id, {"action": "cancel"})
+                    else:
                         self._deny(request_id)
                     continue
                 # Read to the result so it is not left for a late turn to find.
@@ -1002,6 +1169,8 @@ class ClaudeWorker(threading.Thread):
                 continue
 
             etype = event.get("type")
+            if etype in ("stream_event", "assistant", "result"):
+                self.retrying = ""
             if not self._api_key:
                 model = _reported_model(event)
                 if model:
@@ -1009,7 +1178,9 @@ class ClaudeWorker(threading.Thread):
                 if on_fable and not self._chosen_fable:
                     self._drop_process()
                     self._fail(
-                        "Claude Code switched to Fable without your choosing it. The last request may have been charged."
+                        tr(
+                            "Claude Code switched to Fable without your choosing it. The last request may have been charged."
+                        )
                     )
                     return
 
@@ -1022,11 +1193,14 @@ class ClaudeWorker(threading.Thread):
             elif etype == "system" and event.get("subtype") == "init":
                 sid = event.get("session_id")
                 if self._fork_source and sid == self._fork_source:
-                    self._fail("Claude returned the source session instead of a conversation copy")
+                    self._fail(
+                        tr("Claude returned the source session instead of a conversation copy")
+                    )
                     self._drop_process()
                     return
                 if sid:
                     self._on_session(sid)
+                self._tell_once(claude_notices.server_line(event.get("mcp_servers")))
 
             elif etype == "system" and event.get("subtype") == "compact_boundary":
                 # Asked for or automatic, this is the only word of it.
@@ -1036,9 +1210,17 @@ class ClaudeWorker(threading.Thread):
                 before, after = (self._count(sizes.get(k)) for k in ("pre_tokens", "post_tokens"))
                 self._on_activity(
                     "notice",
-                    "Conversation compacted"
-                    + (f" from {before:,} to {after:,} tokens" if before and after else ""),
+                    tr(
+                        "Conversation compacted from {before} to {after} tokens",
+                        before=f"{before:,}",
+                        after=f"{after:,}",
+                    )
+                    if before and after
+                    else tr("Conversation compacted"),
                 )
+
+            elif etype == "system":
+                self._system_news(event)
 
             elif etype == "stream_event":
                 # Token-level partials (--include-partial-messages): the same
@@ -1085,7 +1267,9 @@ class ClaudeWorker(threading.Thread):
                 ):
                     self._drop_process()
                     self._fail(
-                        "Stopped when Fable began using usage credits. The last request may have been charged."
+                        tr(
+                            "Stopped when Fable began using usage credits. The last request may have been charged."
+                        )
                     )
                     return
                 if isinstance(info, dict) and info.get("status") == "rejected":
@@ -1168,12 +1352,12 @@ class ClaudeWorker(threading.Thread):
                         if thought:
                             self._on_activity("thinking", thought)
                     elif btype == "redacted_thinking":
-                        self._on_activity("thinking", "[redacted thinking]")
+                        self._on_activity("thinking", tr("[redacted thinking]"))
                     elif btype == "tool_use":
                         # The live "what is it doing" signal: announced when the
                         # tool is called, with its result following separately.
                         params = block.get("input")
-                        name = str(block.get("name") or "tool")
+                        name = str(block.get("name") or tr("tool"))
                         call_id = block.get("id")
                         if isinstance(call_id, str):
                             tool_names[call_id] = name
@@ -1200,9 +1384,15 @@ class ClaudeWorker(threading.Thread):
                 if source or session.remote_control_on:
                     self._on_activity(
                         "notice",
-                        "Scheduled check started." if source else "Message over Remote Control.",
+                        tr("Scheduled check started.")
+                        if source
+                        else tr("Message over Remote Control."),
                     )
             elif etype == "user":
+                self.edits += tuple(conversation_edits.from_claude(event.get("tool_use_result")))
+                summary = claude_notices.compact_summary(event)
+                if summary:
+                    self._on_activity("summary", summary)
                 peer = claude_waits.peer_message(event)
                 uid = str(event.get("uuid") or "")
                 if peer and (not uid or uid not in peers):
@@ -1223,7 +1413,9 @@ class ClaudeWorker(threading.Thread):
                                 if self._api_key:
                                     self._on_activity(
                                         "notice",
-                                        "API credits do not extend the session for scheduled checks.",
+                                        tr(
+                                            "API credits do not extend the session for scheduled checks."
+                                        ),
                                     )
                                 else:
                                     session.waits.record(*task_call, result)
@@ -1240,12 +1432,18 @@ class ClaudeWorker(threading.Thread):
                         # command output it never produced.
                         call_id = block.get("tool_use_id")
                         name = (
-                            tool_names.get(call_id, "tool") if isinstance(call_id, str) else "tool"
+                            tool_names.get(call_id, tr("tool"))
+                            if isinstance(call_id, str)
+                            else tr("tool")
                         )
                         refused = _was_refused(event, call_id, result)
                         first = " ".join(result.split())[:200]
-                        verb = "Refused" if refused else "Failed"
-                        self._on_activity("tool", f"{verb}: {name}: {first}")
+                        self._on_activity(
+                            "tool",
+                            tr("Refused: {name}: {reason}", name=name, reason=first)
+                            if refused
+                            else tr("Failed: {name}: {reason}", name=name, reason=first),
+                        )
                         # The full text still deserves a row of its own; the
                         # line above is the part that gets spoken.
                         self._on_activity("result", result)
@@ -1255,7 +1453,7 @@ class ClaudeWorker(threading.Thread):
                             and self._permission_mode == "bypassPermissions"
                         ):
                             gap_note_said = True
-                            self._on_activity("tool", _CLAUDE_BYPASS_GAP_NOTE)
+                            self._on_activity("tool", tr(_CLAUDE_BYPASS_GAP_NOTE))
 
             elif etype == "result":
                 complete = True
@@ -1281,11 +1479,11 @@ class ClaudeWorker(threading.Thread):
                     )
                     request_error = ""
                     if _looks_like_auth_error(detail):
-                        self._fail(API_KEY_HINT if self._api_key else AUTH_HINT)
+                        self._fail(tr(API_KEY_HINT) if self._api_key else _auth_hint(detail))
                         return
                     if event.get("startup_failure_reason") == "resume_target_not_found":
-                        detail += ". Start a new conversation to go on."
-                    note = detail or "Claude Code returned an error"
+                        detail += tr(". Start a new conversation to go on.")
+                    note = detail or tr("Claude Code returned an error")
                     if text_parts:
                         # The turn answered before it ended badly. Saying how it
                         # ended instead of the answer threw away work.
@@ -1338,7 +1536,7 @@ class ClaudeWorker(threading.Thread):
             session.wait_stderr()
             stderr_text = session.stderr_since(mark)
             if _looks_like_auth_error(stderr_text):
-                self._fail(API_KEY_HINT if self._api_key else AUTH_HINT)
+                self._fail(tr(API_KEY_HINT) if self._api_key else _auth_hint(stderr_text))
                 return
             if self._retry_without_prompt_tool(stderr_text):
                 # The installed Claude Code is older than the flag. Turn it off
@@ -1353,9 +1551,10 @@ class ClaudeWorker(threading.Thread):
             self._log_unfinished_turn(rc, complete, stderr_text)
             detail = f": {stderr_text}" if stderr_text else ""
             if not detail:
-                detail = (
+                detail = tr(
                     " without finishing the turn, and without saying why. "
-                    f"BlindPilot kept a note of it in {self._diagnostic_path()}."
+                    "BlindPilot kept a note of it in {diagnostic_path}.",
+                    diagnostic_path=self._diagnostic_path(),
                 )
             note = self._ending_note(rc, detail)
             if not text_parts:
@@ -1366,5 +1565,7 @@ class ClaudeWorker(threading.Thread):
             return
 
         if not text_parts and not compacted:
-            self._on_activity("notice", "Claude Code finished the turn without saying anything.")
+            self._on_activity(
+                "notice", tr("Claude Code finished the turn without saying anything.")
+            )
         self._on_complete("\n\n".join(text_parts).strip())

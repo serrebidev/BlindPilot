@@ -58,6 +58,7 @@ from process_utils import (
     no_window_kwargs,
     own_group_kwargs,
 )
+from localization import tr
 
 # Real muse.ai work (browsing, connectors, SSH) takes minutes; an hour covers
 # it. Past that the reply still lands in the chat, just not in this turn.
@@ -174,7 +175,9 @@ def user_text(body: dict) -> str:
     if not any(names):
         # No names to give, so the lines themselves are all there is to show.
         return str(body.get("content") or body.get("display_text") or "").strip()
-    return f"{typed_text(body)}\nAttached: {', '.join(n for n in names if n)}".strip()
+    return (
+        f"{typed_text(body)}\n" + tr("Attached: {names}", names=", ".join(n for n in names if n))
+    ).strip()
 
 
 def is_commentary(body: dict) -> bool:
@@ -201,7 +204,15 @@ def sent_file(event: dict, body: dict) -> str:
     name = str(body.get("display_text") or "").strip()
     if kind not in ("image", "file", "video", "audio") or not name:
         return ""
-    return f"muse.ai sent {'an' if kind in ('image', 'audio') else 'a'} {kind}: {name}"
+    return tr(
+        {
+            "image": "muse.ai sent an image: {name}",
+            "file": "muse.ai sent a file: {name}",
+            "video": "muse.ai sent a video: {name}",
+            "audio": "muse.ai sent an audio: {name}",
+        }[kind],
+        name=name,
+    )
 
 
 def _seq(event: dict, body: dict) -> int:
@@ -279,7 +290,7 @@ def activity_rows(
     task = _plain(goal.get("name") or payload.get("title"))
     if thread and task and thread not in said:
         said[thread] = ""
-        rows.append(f"muse.ai started a task: {task}")
+        rows.append(tr("muse.ai started a task: {task}", task=task))
     step = _plain(payload.get("subtitle") or goal.get("subtitle"))
     finished = _plain(payload.get("status_title")) == "Finished activity"
     if thread and step and not finished and said.get(thread) != step:
@@ -296,16 +307,20 @@ def activity_rows(
         status = str(action.get("status") or "").upper()
         before = said.get(key, "")
         if status in _FAILED:
-            line = f"muse.ai: failed: {title or command}"
+            line = tr("muse.ai: failed: {command}", command=title or command)
         elif status == "SUCCESS":
             line = f"muse.ai: {title or command}"
             if before.startswith(line):
                 # Already said finished, with its command named.
                 continue
             if command and not before and command not in line:
-                line += f". Ran {command}"
+                line += tr(". Ran {command}", command=command)
         else:
-            line = f"muse.ai is running {command}" if command else f"muse.ai: {title}"
+            line = (
+                tr("muse.ai is running {command}", command=command)
+                if command
+                else f"muse.ai: {title}"
+            )
         if line.rstrip(": ") != "muse.ai" and before != line:
             said[key] = line
             rows.append(line)
@@ -329,13 +344,17 @@ def _cannot_attach(path: str) -> str:
     try:
         size = os.path.getsize(path)
         if not os.path.isfile(path):
-            return f"{name} is not a file."
+            return tr("{name} is not a file.", name=name)
         with open(path, "rb"):
             pass
     except OSError as exc:
-        return f"{name} could not be read: {exc.strerror or exc}."
+        return tr("{name} could not be read: {error}.", name=name, error=exc.strerror or exc)
     if size > MAX_FILE_BYTES:
-        return f"{name} is too large for muse.ai: the most is {MAX_FILE_BYTES // 1_000_000} MB."
+        return tr(
+            "{name} is too large for muse.ai: the most is {limit} MB.",
+            name=name,
+            limit=MAX_FILE_BYTES // 1_000_000,
+        )
     return ""
 
 
@@ -455,9 +474,15 @@ class MuseAiWorker(_TurnWorker):
         if len(detail) > 200:
             detail = detail[:197] + "..."
         if code is None:
-            return f"muse-cli could not start: {detail}" if detail else "muse-cli could not start"
+            return (
+                tr("muse-cli could not start: {detail}", detail=detail)
+                if detail
+                else tr("muse-cli could not start")
+            )
         if code != 0:
-            return f"exit {code}: {detail}" if detail else f"exit {code}"
+            if detail:
+                return tr("exit {code}: {detail}", code=code, detail=detail)
+            return tr("exit {code}", code=code)
         return str(exc)
 
     def _check_approvals(self, binary: str) -> None:
@@ -478,9 +503,12 @@ class MuseAiWorker(_TurnWorker):
             if self._approval_failures >= APPROVAL_FAILURE_LIMIT and not self._approval_error_said:
                 self._on_activity(
                     "tool",
-                    "muse.ai approvals could not be checked "
-                    f"({self._approval_error_detail}). "
-                    "Open Model, muse.ai, Approvals to retry.",
+                    tr(
+                        "muse.ai approvals could not be checked "
+                        "({approval_error_detail}). "
+                        "Open Model, muse.ai, Approvals to retry.",
+                        approval_error_detail=self._approval_error_detail,
+                    ),
                 )
                 self._approval_error_said = True
             return
@@ -497,17 +525,19 @@ class MuseAiWorker(_TurnWorker):
             except ValueError:
                 self._on_activity(
                     "tool",
-                    "muse.ai returned unreadable approval details. Review the request in the muse.ai app.",
+                    tr(
+                        "muse.ai returned unreadable approval details. Review the request in the muse.ai app."
+                    ),
                 )
                 continue
             if self._on_permission is None or not {"allow_once", "deny"}.issubset(allowed):
                 self._on_activity(
                     "tool",
-                    "muse.ai needs an approval. Open Model, muse.ai, Approvals to review it.",
+                    tr("muse.ai needs an approval. Open Model, muse.ai, Approvals to review it."),
                 )
                 continue
             answer = self._on_permission(
-                "Perform an action",
+                tr("Perform an action"),
                 {"Request": request},
                 [],
             )
@@ -521,9 +551,12 @@ class MuseAiWorker(_TurnWorker):
             except ValueError as exc:
                 self._on_activity(
                     "tool",
-                    "The muse.ai approval decision could not be sent "
-                    f"({self._failure_detail(code, err, exc)}). "
-                    "Open Model, muse.ai, Approvals to retry.",
+                    tr(
+                        "The muse.ai approval decision could not be sent "
+                        "({failure_detail}). "
+                        "Open Model, muse.ai, Approvals to retry.",
+                        failure_detail=self._failure_detail(code, err, exc),
+                    ),
                 )
 
     def _start_status(self, binary: str, session: str) -> None:
@@ -660,7 +693,13 @@ class MuseAiWorker(_TurnWorker):
             if not text or body.get("activity_code") == "online" or self._settled.is_set():
                 continue
             generic = text.startswith("is ")
-            text = f"muse.ai {text}" if generic else f"muse.ai: {text}"
+            if generic:
+                text = {
+                    "is working": tr("muse.ai is working"),
+                    "is responding": tr("muse.ai is responding"),
+                }.get(text, f"muse.ai {text}")
+            else:
+                text = f"muse.ai: {text}"
             if text != said:
                 said = text
                 self._live_status = True
@@ -997,7 +1036,7 @@ class MuseAiWorker(_TurnWorker):
                 self._chat_seq = max(self._chat_seq, newest)
                 if not self._connected_said:
                     self._connected_said = True
-                    self._on_activity("notice", "Connected to muse.ai.")
+                    self._on_activity("notice", tr("Connected to muse.ai."))
             self._steps = steps
             self._writing = writing
             self.last_seq = max(self.last_seq, seen_seq(events))
@@ -1010,7 +1049,14 @@ class MuseAiWorker(_TurnWorker):
             return
         latest = time.strftime("%I:%M:%S %p", time.localtime(max(newer) / 1000)).lstrip("0")
         count = len(newer)
-        said = f"muse.ai is working: {count} step{'s' if count != 1 else ''} so far, latest at {latest}"
+        if count == 1:
+            said = tr("muse.ai is working: 1 step so far, latest at {latest}", latest=latest)
+        else:
+            said = tr(
+                "muse.ai is working: {count} steps so far, latest at {latest}",
+                count=count,
+                latest=latest,
+            )
         if said != self._step_said:
             self._step_said = said
             self._on_activity("step", said)
@@ -1043,31 +1089,38 @@ class MuseAiWorker(_TurnWorker):
             return
         binary = find_backend_cli(BACKEND_MUSEAI)
         if not binary:
-            self._fail("muse-cli is not installed. Run: uv tool install muse-cli")
+            self._fail(tr("muse-cli is not installed. Run: uv tool install muse-cli"))
             return
         size = len(json.dumps(self._prompt or ""))
         if size > MAX_MESSAGE_BYTES:
             self._fail(
-                f"This message is too long for muse.ai: about {size // 1000} KB, and the most "
-                f"it takes at once is {MAX_MESSAGE_BYTES // 1000} KB. It was not sent. "
-                "Send it in parts."
+                tr(
+                    "This message is too long for muse.ai: about {size} KB, and the most "
+                    "it takes at once is {limit} KB. It was not sent. Send it in parts.",
+                    size=size // 1000,
+                    limit=MAX_MESSAGE_BYTES // 1000,
+                )
             )
             return
         for path in self._attachments:
             problem = _cannot_attach(path)
             if problem:
-                self._fail(f"{problem} The message was not sent.")
+                self._fail(tr("{problem} The message was not sent.", problem=problem))
                 return
         session = self._session_id or ""
         if self._prompt:
-            self._on_activity("notice", "Connecting to muse.ai.")
+            self._on_activity("notice", tr("Connecting to muse.ai."))
         if not session:
             title = " ".join((self._prompt or "").split())[:_TITLE_CHARS] or "BlindPilot"
             code, out, err = self._run(binary, ["session-start", f"--title={title}"], 120)
             started = _json_from(out) if code == 0 else None
             session = str((started or {}).get("session_id") or "")
             if not session:
-                self._fail(f"muse.ai did not open a chat. {(err or out).strip()[-300:]}".strip())
+                self._fail(
+                    tr(
+                        "muse.ai did not open a chat. {value}", value=(err or out).strip()[-300:]
+                    ).strip()
+                )
                 return
             self._session_id = session
             self._on_session(session)
@@ -1087,7 +1140,10 @@ class MuseAiWorker(_TurnWorker):
         if self._chat_seq < 0:
             # Without it, everything already in the chat would come in as new.
             self._fail(
-                f"muse.ai's chat could not be read, so the message was not sent. {self._read_error}".strip()
+                tr(
+                    "muse.ai's chat could not be read, so the message was not sent. {read_error}",
+                    read_error=self._read_error,
+                ).strip()
             )
             return
         baseline = max((m[0] for m in before), default=0)
@@ -1097,10 +1153,13 @@ class MuseAiWorker(_TurnWorker):
         if self._attachments:
             count = len(self._attachments)
             self._on_activity(
-                "notice", f"Sending {count} file{'s' if count != 1 else ''} to muse.ai."
+                "notice",
+                tr("Sending 1 file to muse.ai.")
+                if count == 1
+                else tr("Sending {count} files to muse.ai.", count=count),
             )
         else:
-            self._on_activity("notice", "Sent to muse.ai. Waiting for its reply.")
+            self._on_activity("notice", tr("Sent to muse.ai. Waiting for its reply."))
         self._start_status(binary, session)
         if self._cancelled:
             return
@@ -1155,7 +1214,7 @@ class MuseAiWorker(_TurnWorker):
         if self._cancelled:
             if not self._settled.is_set():
                 self._settled.set()
-                self._on_complete("Stopped.")
+                self._on_complete(tr("Stopped."))
             return
         result = _json_from(out) if code == 0 else None
         if not result or not result.get("sent"):
@@ -1166,7 +1225,7 @@ class MuseAiWorker(_TurnWorker):
                 follow_on()
                 return
             detail = (err or out).strip()[-400:]
-            self._fail(f"muse.ai did not take the message. {detail}".strip())
+            self._fail(tr("muse.ai did not take the message. {detail}", detail=detail).strip())
             return
         reply = result.get("reply")
         text = str(reply.get("text") or "").strip() if isinstance(reply, dict) else ""
@@ -1188,8 +1247,10 @@ class MuseAiWorker(_TurnWorker):
             return
         if not text:
             self._fail(
-                "muse.ai has the message but did not answer within an hour. "
-                "Its reply will appear in the muse.ai chat."
+                tr(
+                    "muse.ai has the message but did not answer within an hour. "
+                    "Its reply will appear in the muse.ai chat."
+                )
             )
             return
         with self._relay_lock:
@@ -1215,7 +1276,11 @@ class MuseAiWorker(_TurnWorker):
         self._on_started()
         messages = self._messages(binary, session)
         if self._chat_seq < 0 and self.follow_after is None:
-            self._fail(f"muse.ai's chat could not be read. {self._read_error}".strip())
+            self._fail(
+                tr(
+                    "muse.ai's chat could not be read. {read_error}", read_error=self._read_error
+                ).strip()
+            )
             return
         # This read is the two-read rule's first look: prime it, so the
         # follow's first `_steady` is the agreeing second read for a message
@@ -1258,13 +1323,13 @@ class MuseAiWorker(_TurnWorker):
         answer = self._watch(binary, session, baseline, owed, sit_in)
         if self._cancelled:
             self._settled.set()
-            self._on_complete("Stopped.")
+            self._on_complete(tr("Stopped."))
             return
         if answer is not None:
             self._finish(answer)
             return
         self._fail(
-            "muse.ai is still working after an hour. Reopen the chat later to read its answer."
+            tr("muse.ai is still working after an hour. Reopen the chat later to read its answer.")
         )
 
     def _relay_chat_order(self, baseline: int, ready: list, owed: bool) -> tuple[str, bool]:

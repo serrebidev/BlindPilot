@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Optional, Protocol
 
 import agent_backends
+import portable_node
 import process_utils
+from certificates import open_url
 
 
 class BackendUpdateState(str, Enum):
@@ -133,6 +135,8 @@ class _NpmAdapter:
     def latest_version(self, backend: str) -> Optional[str]:
         package = self.package_name(backend)
         npm = _find_npm()
+        if package and npm is None:
+            return _registry_version(package)
         return _run_npm_metadata(npm, package) if package and npm else None
 
 
@@ -147,12 +151,18 @@ class _InstalledOnlyAdapter:
         return None
 
 
+def _registry_version(package: str) -> Optional[str]:
+    """The latest version asked of npm's registry itself, where there is no npm."""
+    try:
+        with open_url(f"https://registry.npmjs.org/{package}/latest", timeout=30) as response:
+            value = json.loads(response.read()).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and parse_version(value) else None
+
+
 def _find_npm() -> Optional[str]:
-    for name in ("npm.cmd", "npm"):
-        path = agent_backends.shutil.which(name)
-        if path:
-            return path
-    return None
+    return portable_node._find_npm()
 
 
 class BackendUpdateService:

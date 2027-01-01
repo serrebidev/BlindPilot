@@ -27,6 +27,7 @@ from typing import Any, Callable
 import agent_backends
 import owned_process
 import process_utils
+from localization import tr
 
 
 # Windows PowerShell includes System.Speech. The fixed script takes no user
@@ -335,9 +336,9 @@ def download_model() -> str:
                 bundle.extractall(unpacked, members=wanted, filter="data")
             unpacked.joinpath(SPEECH_MODEL).replace(target)
     except (OSError, tarfile.TarError, httpx.HTTPError) as exc:
-        return f"The speech model could not be downloaded. {exc}"
+        return tr("The speech model could not be downloaded. {exc}", exc=exc)
     if needs_model():
-        return "The speech model download was incomplete."
+        return tr("The speech model download was incomplete.")
     return ""
 
 
@@ -579,12 +580,12 @@ def recognizer_name() -> str:
 def shortcut_choices() -> tuple[tuple[str, str], ...]:
     """(saved value, label) for each global shortcut this platform offers."""
     if sys.platform.startswith("linux"):
-        return (("", "Off"), ("chord", "Ctrl+Alt+V"))
+        return (("", tr("Off")), ("chord", "Ctrl+Alt+V"))
     chord = "Ctrl+Command+V" if sys.platform == "darwin" else "Ctrl+Alt+V"
     return (
-        ("", "Off"),
-        ("control", "Double tap Control"),
-        ("shift", "Double tap Shift"),
+        ("", tr("Off")),
+        ("control", tr("Double tap Control")),
+        ("shift", tr("Double tap Shift")),
         ("chord", chord),
     )
 
@@ -625,9 +626,10 @@ class VoiceInput:
                     self._on_hotkey(mode)
                 else:
                     self._on_status(
-                        message
-                        or "Ctrl+Alt+V or Ctrl+Alt+Shift+V is unavailable. "
-                        "Choose another global shortcut in Voice Input."
+                        tr(message)
+                        or tr(
+                            "Ctrl+Alt+V or Ctrl+Alt+Shift+V is unavailable. Choose another global shortcut in Voice Input."
+                        )
                     )
 
         def notify(mode, message=""):
@@ -651,13 +653,16 @@ class VoiceInput:
 
                     def unavailable(mode, message=""):
                         if message:
-                            message = (
-                                f"Ctrl+Alt+V is unavailable. {message} "
-                                "Open Voice Input to start listening."
+                            message = tr(
+                                "Ctrl+Alt+V is unavailable. {message} Open Voice Input to start listening.",
+                                message=tr(message),
                             )
                         notify(mode, message)
 
-                    portal.watch_shortcuts(cancel, PORTAL_SHORTCUTS, unavailable)
+                    shortcuts = {
+                        name: (tr(text), keys) for name, (text, keys) in PORTAL_SHORTCUTS.items()
+                    }
+                    portal.watch_shortcuts(cancel, shortcuts, unavailable)
                 elif key == "chord":
                     _watch_chord(cancel, notify)
                 else:
@@ -721,16 +726,17 @@ class VoiceInput:
         if line == "ready":
             self._on_status(
                 {
-                    "wake": "Listening for Hey BlindPilot.",
-                    "once": "Listening.",
-                    "locked": "Listen lock on. Say stop listening to finish.",
+                    "wake": tr("Listening for Hey BlindPilot."),
+                    "once": tr("Listening."),
+                    "locked": tr("Listen lock on. Say stop listening to finish."),
                 }[mode]
             )
             return
         kind, _, text = line.partition(":")
         if kind == "error":
             self.stop()
-            self._on_status(text)
+            # Engines, one of them a PowerShell script, report in English.
+            self._on_status(tr(text))
             return
         if kind != "text" or not text:
             return
@@ -740,14 +746,14 @@ class VoiceInput:
                 text = text[match.end() :]
                 if not text:
                     self._awake_until = time.monotonic() + 10
-                    self._on_status("Listening.")
+                    self._on_status(tr("Listening."))
                     return
             elif time.monotonic() > self._awake_until and not _is_stop(text):
                 return
             self._awake_until = 0.0
         if _is_stop(text):
             self.stop()
-            self._on_status("Voice input off.")
+            self._on_status(tr("Voice input off."))
             return
         if mode == "once":
             self.stop()

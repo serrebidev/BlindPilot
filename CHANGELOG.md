@@ -2,6 +2,16 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.86.0 - 2027-01-01
+
+Installed agents update automatically after startup and every six hours. A Codex model refusal triggers an earlier check. Running turns and updates wait for each other. Preferences, Agents includes an opt-out. Manage Backends offers manual updates for all eleven agents. Hermes uses its own update command. SerrebiOS-managed tools stay with the system updater.
+
+Italian and Polish now cover over 5,000 messages each, including Chat, backend status, setup, help and permissions. Dialog actions and menu placement no longer depend on English labels (#163).
+
+Chat saves interrupted answers, preserves provider reasoning across follow-ups, supports longer Claude replies and prompt caching, reports usage and DeepSeek balances, and saves compaction settings. Added searchable models, thinking effort, code block copying, sound cues, sentence-by-sentence speech and optional titles.
+
+Claude Code handles connected tool forms and website requests, reports retries and sign-in problems, names requesting subagents and shows context details. Added edit summaries, Changed Files outside Git, a starting branch choice for new worktrees, and shifted number shortcuts on Linux. See the [comparison notes](docs/desktop-review-0.86.md).
+
 ## v0.85.3 - 2027-01-01
 
 Polish interface translations added (HubertMeyer, #161). Claude Code conversations with transcripts over 64 MiB now open from Recent Conversations, with search, export and the task list working again; the transcript is read on a worker thread, never the GUI thread (HubertMeyer, #162). Not checked with a screen reader.

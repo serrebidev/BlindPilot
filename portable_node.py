@@ -48,6 +48,7 @@ from agent_backends import (
     subprocess_env,
 )
 from certificates import open_url
+from localization import tr
 from process_utils import end_process_group, no_window_kwargs
 
 # An install that has produced no EOF after this long is not going to: a
@@ -167,7 +168,7 @@ def _safe_extract_node_archive(archive_path: Path, destination: Path) -> None:
             for member in archive.infolist():
                 target = (destination / member.filename).resolve()
                 if os.path.commonpath((str(root), str(target))) != str(root):
-                    raise OSError("The Node.js archive contains an unsafe path.")
+                    raise OSError(tr("The Node.js archive contains an unsafe path."))
             archive.extractall(destination)
         return
     with tarfile.open(archive_path, mode="r:gz") as archive:
@@ -182,18 +183,21 @@ def install_portable_node(log: Callable[[str], None]) -> Optional[str]:
         try:
             changed = install_path.ensure_on_path(node_bin)
             if changed:
-                log(f"Added {node_bin} to {changed}.")
+                log(tr("Added {node_bin} to {changed}.", node_bin=node_bin, changed=changed))
         except OSError as exc:
-            log(f"Node.js is installed, but adding it to PATH failed: {exc}")
+            log(tr("Node.js is installed, but adding it to PATH failed: {exc}", exc=exc))
         return existing
     if _node_archive_spec("v0.0.0") is None:
         log(
-            f"Automatic Node.js installation is not available for "
-            f"{platform.system()} {platform.machine()}."
+            tr(
+                "Automatic Node.js installation is not available for {system} {machine}.",
+                system=platform.system(),
+                machine=platform.machine(),
+            )
         )
         return None
 
-    log("Node.js and npm were not found. Installing the latest Node.js LTS for this user.")
+    log(tr("Node.js and npm were not found. Installing the latest Node.js LTS for this user."))
     try:
         releases = json.loads(_fetch_url_bytes(NODE_RELEASE_INDEX_URL).decode("utf-8"))
         release = next(
@@ -207,14 +211,14 @@ def install_portable_node(log: Callable[[str], None]) -> Optional[str]:
         version = release["version"]
         archive_name, extracted_name = _node_archive_spec(version) or ("", "")
         if not archive_name:
-            raise OSError("No official Node.js archive is available for this computer.")
+            raise OSError(tr("No official Node.js archive is available for this computer."))
         release_url = f"{NODE_RELEASE_BASE_URL}/{version}"
         checksums = _fetch_url_bytes(f"{release_url}/SHASUMS256.txt").decode("utf-8")
         checksum = next(
             line.split()[0] for line in checksums.splitlines() if line.split()[1:] == [archive_name]
         )
     except (OSError, ValueError, StopIteration, urllib.error.URLError) as exc:
-        log(f"Could not discover the current Node.js LTS release: {exc}")
+        log(tr("Could not discover the current Node.js LTS release: {exc}", exc=exc))
         return None
 
     runtime_root = _node_runtime_root()
@@ -228,7 +232,7 @@ def install_portable_node(log: Callable[[str], None]) -> Optional[str]:
         with tempfile.TemporaryDirectory(prefix="install-", dir=runtime_root) as temporary:
             temporary_path = Path(temporary)
             archive_path = temporary_path / archive_name
-            log(f"Downloading Node.js {version} from nodejs.org...")
+            log(tr("Downloading Node.js {version} from nodejs.org...", version=version))
             request = urllib.request.Request(
                 f"{release_url}/{archive_name}",
                 headers={"User-Agent": f"BlindPilot/{_app_version()}"},
@@ -242,32 +246,32 @@ def install_portable_node(log: Callable[[str], None]) -> Optional[str]:
                     output.write(chunk)
                     digest.update(chunk)
             if digest.hexdigest().casefold() != checksum.casefold():
-                raise OSError("The downloaded Node.js archive failed SHA-256 verification.")
+                raise OSError(tr("The downloaded Node.js archive failed SHA-256 verification."))
             extract_root = temporary_path / "extracted"
             _safe_extract_node_archive(archive_path, extract_root)
             extracted = extract_root / extracted_name
             if not extracted.is_dir():
-                raise OSError("The Node.js archive did not contain its expected folder.")
+                raise OSError(tr("The Node.js archive did not contain its expected folder."))
             try:
                 os.replace(extracted, destination)
             except FileExistsError:
                 pass  # Another install thread completed the same release first.
     except (OSError, tarfile.TarError, zipfile.BadZipFile, urllib.error.URLError) as exc:
-        log(f"Node.js installation failed: {exc}")
+        log(tr("Node.js installation failed: {exc}", exc=exc))
         return None
 
     npm_path = destination / ("npm.cmd" if platform.system() == "Windows" else "bin/npm")
     node_bin = destination if platform.system() == "Windows" else destination / "bin"
     if not npm_path.is_file():
-        log("Node.js was extracted, but npm was missing from the installed runtime.")
+        log(tr("Node.js was extracted, but npm was missing from the installed runtime."))
         return None
     try:
         changed = install_path.ensure_on_path(node_bin)
         if changed:
-            log(f"Added {node_bin} to {changed}.")
+            log(tr("Added {node_bin} to {changed}.", node_bin=node_bin, changed=changed))
     except OSError as exc:
-        log(f"Node.js was installed, but adding it to PATH failed: {exc}")
-    log(f"Installed Node.js and npm: {npm_path}")
+        log(tr("Node.js was installed, but adding it to PATH failed: {exc}", exc=exc))
+    log(tr("Installed Node.js and npm: {npm_path}", npm_path=npm_path))
     return str(npm_path)
 
 
@@ -290,7 +294,9 @@ def _npm_environment(npm: str) -> dict[str, str]:
     return env
 
 
-def _npm_install_argv(backend: str, latest: bool = False) -> Optional[List[str]]:
+def _npm_install_argv(
+    backend: str, latest: bool = False, prefix: Optional[Path] = None
+) -> Optional[List[str]]:
     """The npm command that installs a backend, or None if npm is unavailable.
 
     `latest` pins the package's latest tag, which is what an update wants.
@@ -304,13 +310,29 @@ def _npm_install_argv(backend: str, latest: bool = False) -> Optional[List[str]]
         "install",
         "--global",
         "--prefix",
-        str(_managed_npm_prefix()),
+        str(prefix or _managed_npm_prefix()),
         f"{package}@latest" if latest else package,
     ]
 
 
-def _npm_update_argv(backend: str) -> Optional[List[str]]:
-    return _npm_install_argv(backend, latest=True)
+def _npm_update_argv(backend: str, prefix: Optional[Path] = None) -> Optional[List[str]]:
+    return _npm_install_argv(backend, latest=True, prefix=prefix)
+
+
+def _own_npm_prefix(backend: str, binary: str) -> Optional[Path]:
+    """The person's own npm folder this launcher is in, when it can be written.
+
+    Updating there keeps one copy. Anywhere else the update goes to the managed
+    prefix, which BlindPilot runs first.
+    """
+    package = BACKENDS[normalize_backend(backend)].npm_package
+    folder = Path(binary).parent
+    windows = platform.system() == "Windows"
+    prefix = folder if windows else folder.parent
+    modules = prefix / "node_modules" if windows else prefix / "lib" / "node_modules"
+    if prefix == _managed_npm_prefix() or not os.path.isdir(modules / package):
+        return None
+    return prefix if os.access(modules, os.W_OK) and os.access(folder, os.W_OK) else None
 
 
 def _npm_uninstall_argv(package: str) -> Optional[List[str]]:
@@ -386,14 +408,14 @@ def _remove_managed_opencode_v1(log: Callable[[str], None]) -> bool:
         return True
     argv = _npm_uninstall_argv("opencode-ai")
     if argv is None:
-        log("npm could not be found, so the old managed opencode-ai package cannot be removed.")
+        log(tr("npm could not be found, so the old managed opencode-ai package cannot be removed."))
         return False
-    log("Removing the old managed opencode-ai package so opencode 2 can take its place...")
+    log(tr("Removing the old managed opencode-ai package so opencode 2 can take its place..."))
     rc = _run_logged_process(argv, log, env=_npm_environment(argv[0]))
     if rc is None:
         return False
     if _managed_opencode_v1_present():
-        log("The old managed opencode-ai package is still there after the removal attempt.")
+        log(tr("The old managed opencode-ai package is still there after the removal attempt."))
         return False
     return True
 
@@ -427,7 +449,7 @@ def _run_logged_process(
             **no_window_kwargs(),
         )
     except OSError as exc:
-        log(f"The installer could not be started: {exc}")
+        log(tr("The installer could not be started: {exc}", exc=exc))
         return None
     assert proc.stdout is not None
     output = proc.stdout
@@ -447,6 +469,6 @@ def _run_logged_process(
     reader.join(_INSTALLER_READ_TIMEOUT_SECONDS)
     if reader.is_alive():
         end_process_group(proc)
-        log("Stopped an installer that never finished.")
+        log(tr("Stopped an installer that never finished."))
         return None
     return proc.wait()

@@ -35,6 +35,8 @@ Read through :func:`build_info_lines`, never the constants directly, so an
 unpackaged build omits the lines entirely instead of showing blanks.
 """
 
+from localization import tr
+
 BUILD_COMMIT = "{commit}"
 BUILD_DATE = "{date}"
 
@@ -47,9 +49,9 @@ def build_info_lines() -> list[str]:
     """
     lines = []
     if BUILD_COMMIT:
-        lines.append(f"Build commit: {{BUILD_COMMIT}}")
+        lines.append(tr("Build commit: {{commit}}", commit=BUILD_COMMIT))
     if BUILD_DATE:
-        lines.append(f"Build date: {{BUILD_DATE}}")
+        lines.append(tr("Build date: {{date}}", date=BUILD_DATE))
     return lines
 '''
 

@@ -726,6 +726,11 @@ def _default_device_name() -> str:
     return socket.gethostname() or "this computer"
 
 
+def _access_name(access: str) -> str:
+    """ "view" or "control", as the server names it, in the person's language."""
+    return tr("control") if access == "control" else tr(access or "view")
+
+
 def _staging_dir() -> Path:
     return Path(tempfile.gettempdir()) / "blindpilot-remote-uploads"
 
@@ -788,11 +793,11 @@ class BrynifyService:
     def start_host(self) -> str:
         section = self.settings()
         if not section.get("token"):
-            return "Sign in to BlindPilot remote first (BlindPilot remote menu, Sign in)."
+            return tr("Sign in to BlindPilot remote first (BlindPilot remote menu, Sign in).")
         if not section.get("device_id"):
-            return "Register this computer first (BlindPilot remote menu, Devices and sharing)."
+            return tr("Register this computer first (BlindPilot remote menu, Devices and sharing).")
         if self.listening():
-            return f"Already listening as {self._device_label()}."
+            return tr("Already listening as {device_label}.", device_label=self._device_label())
         from brynify_host import BrynifyHost
 
         client = self.client()
@@ -810,7 +815,10 @@ class BrynifyService:
         )
         self._host.start()
         self._store(listen=True)
-        return f"Listening for BlindPilot remote requests as {self._device_label()}."
+        return tr(
+            "Listening for BlindPilot remote requests as {device_label}.",
+            device_label=self._device_label(),
+        )
 
     def stop_host(self) -> str:
         if self._host is not None:
@@ -818,7 +826,7 @@ class BrynifyService:
             self._host.stop()
             self._host = None
         self._store(listen=False)
-        return "Stopped listening for BlindPilot remote requests."
+        return tr("Stopped listening for BlindPilot remote requests.")
 
     def maybe_start_host(self) -> None:
         """At launch: resume listening when the saved setting says so."""
@@ -861,12 +869,12 @@ class BrynifyService:
                 self._share_chats = False
                 self._store(token=client.token, username=user, share_chats=False)
                 self._client = None
-                message = (
-                    f"Signed in to BlindPilot remote as {user}. Open Devices and sharing "
-                    "to register this computer."
+                message = tr(
+                    "Signed in to BlindPilot remote as {user}. Open Devices and sharing to register this computer.",
+                    user=user,
                 )
             else:
-                message = f"Sign-in failed. {result.error}"
+                message = tr("Sign-in failed. {error}", error=result.error)
             wx.CallAfter(self._announce, message)
 
         threading.Thread(target=work, name="brynify-login", daemon=True).start()
@@ -943,9 +951,9 @@ class _DevicesDialog(wx.Dialog):
         intro = wx.StaticText(
             self,
             label=(
-                "Computers signed in to this Brynify account. Sharing this "
-                "computer as View lets that person only watch its conversations; "
-                "as Control they can also send, stop and answer."
+                tr(
+                    "Computers signed in to this Brynify account. Sharing this computer as View lets that person only watch its conversations; as Control they can also send, stop and answer."
+                )
             ),
         )
         intro.Wrap(self.FromDIP(520))
@@ -1037,7 +1045,7 @@ class _DevicesDialog(wx.Dialog):
             result = self._service.client().devices()
             if not result.ok:
                 wx.CallAfter(self._service._announce, tr("Devices: {error}", error=result.error))
-                return "Devices could not be loaded."
+                return tr("Devices could not be loaded.")
             from brynify_controller import parse_devices
 
             devices = parse_devices(result.data)
@@ -1051,15 +1059,17 @@ class _DevicesDialog(wx.Dialog):
                     label = device["name"]
                     if device["platform"]:
                         label += f" ({device['platform']})"
-                    label += ", online" if device["online"] else ", offline"
+                    label += ", " + (tr("online") if device["online"] else tr("offline"))
                     if device["this_device"]:
-                        label += ", this computer"
+                        label += ", " + tr("this computer")
                     elif device["shared"]:
-                        label += f", shared with you as {device['access'] or 'view'}"
+                        label += ", " + tr(
+                            "shared with you as {access}", access=_access_name(device["access"])
+                        )
                     self._list.Append(label)
 
             wx.CallAfter(show)
-            return f"{len(devices)} device(s) on this account."
+            return tr("{count} device(s) on this account.", count=len(devices))
 
         self._run(work)
 
@@ -1142,16 +1152,16 @@ class _DevicesDialog(wx.Dialog):
             client = self._service.client()
             result = client.register_device(name, self._service._app_version)
             if not result.ok:
-                return f"Registration failed. {result.error}"
+                return tr("Registration failed. {error}", error=result.error)
             device_id = ""
             if isinstance(result.data, dict):
                 device_id = str(result.data.get("device_id") or "")
             if not device_id:
-                return "The account server registered this computer without an id."
+                return tr("The account server registered this computer without an id.")
             self._service._store(device_id=device_id, device_name=name)
             self._service._client = None
             wx.CallAfter(lambda: self._refresh() if self else None)
-            return f"Registered this computer as {name}."
+            return tr("Registered this computer as {name}.", name=name)
 
         self._run(work)
 
@@ -1183,8 +1193,8 @@ class _DevicesDialog(wx.Dialog):
         def work() -> str:
             result = self._service.client().share(device["id"], user, access)
             if result.ok:
-                return f"Shared with {user} as {access}."
-            return f"Sharing failed. {result.error}"
+                return tr("Shared with {user} as {access}.", user=user, access=_access_name(access))
+            return tr("Sharing failed. {error}", error=result.error)
 
         self._run(work)
 
@@ -1203,8 +1213,8 @@ class _DevicesDialog(wx.Dialog):
         def work() -> str:
             result = self._service.client().set_share_access(device["id"], user, access)
             if result.ok:
-                return f"{user} now has {access} access."
-            return f"Changing access failed. {result.error}"
+                return tr("{user} now has {access} access.", user=user, access=_access_name(access))
+            return tr("Changing access failed. {error}", error=result.error)
 
         self._run(work)
 
@@ -1222,8 +1232,8 @@ class _DevicesDialog(wx.Dialog):
         def work() -> str:
             result = self._service.client().unshare(device["id"], user)
             if result.ok:
-                return f"Stopped sharing with {user}."
-            return f"Stopping sharing failed. {result.error}"
+                return tr("Stopped sharing with {user}.", user=user)
+            return tr("Stopping sharing failed. {error}", error=result.error)
 
         self._run(work)
 
@@ -1260,20 +1270,20 @@ class _RemotePermissionDialog(wx.Dialog):
         sizer.Add(self._reason, 0, wx.EXPAND | wx.ALL, pad)
         if plan:
             choices: list[tuple[str, str]] = [
-                ("approve", "&Approve, accept edits"),
-                ("approve_ask", "Approve, ask &before edits"),
-                ("hold", "Approve, don't &start"),
+                ("approve", tr("&Approve, accept edits")),
+                ("approve_ask", tr("Approve, ask &before edits")),
+                ("hold", tr("Approve, don't &start")),
             ]
             if str(prompt.get("backend") or "") == "codex":
-                choices.insert(2, ("approve_fresh", "Approve, in a &new conversation"))
-            choices.append(("deny", "&Keep planning"))
+                choices.insert(2, ("approve_fresh", tr("Approve, in a &new conversation")))
+            choices.append(("deny", tr("&Keep planning")))
         else:
-            choices = [("allow", "&Allow")]
+            choices = [("allow", tr("&Allow"))]
             if prompt.get("offer_session"):
-                choices.append(("allow_session", "Allow for this &session"))
+                choices.append(("allow_session", tr("Allow for this &session")))
             if prompt.get("always"):
-                choices.append(("always", "Al&ways allow"))
-            choices.append(("deny", "De&ny"))
+                choices.append(("always", tr("Al&ways allow")))
+            choices.append(("deny", tr("De&ny")))
         buttons = wx.BoxSizer(wx.HORIZONTAL)
 
         def _handler(chosen: str):
@@ -1451,9 +1461,11 @@ class RemoteWindow(wx.Frame):
                     label = device["name"]
                     if device["platform"]:
                         label += f" ({device['platform']})"
-                    label += " offline" if not device["online"] else ""
+                    label += " " + tr("offline") if not device["online"] else ""
                     if device["shared"]:
-                        label += f", shared as {device['access'] or 'view'}"
+                        label += ", " + tr(
+                            "shared as {access}", access=_access_name(device["access"])
+                        )
                     self._device_choice.Append(label)
                 mine = next(
                     (i for i, d in enumerate(self._devices) if d["this_device"]),
@@ -1501,7 +1513,7 @@ class RemoteWindow(wx.Frame):
                 for entry in self._conversations:
                     label = entry["title"] or entry["id"]
                     if entry["running"]:
-                        label += " (working)"
+                        label += " " + tr("(working)")
                     self._conversation_list.Append(label)
 
             wx.CallAfter(show)
@@ -1739,7 +1751,7 @@ class RemoteWindow(wx.Frame):
                 return None
             dlg = QuestionDialog(
                 self,
-                str((self._device or {}).get("name") or "Another computer"),
+                str((self._device or {}).get("name") or tr("Another computer")),
                 questions,
                 announce=self._service._announce,
             )
@@ -1772,17 +1784,19 @@ class RemoteWindow(wx.Frame):
         lines: list[str] = []
         for message in remote.messages:
             who = {
-                "user": "You",
-                "assistant": message.get("name") or "Assistant",
-                "tool": message.get("name") or "Tool",
-                "system": "System",
+                "user": tr("You"),
+                "assistant": message.get("name") or tr("Assistant"),
+                "tool": message.get("name") or tr("Tool"),
+                "system": tr("System"),
             }.get(str(message.get("role") or ""), str(message.get("role") or ""))
             content = str(message.get("content") or "")
             if message.get("cut"):
-                content += "\n[Part of this message is on that computer; the whole thing is not shown here.]"
+                content += "\n" + tr(
+                    "[Part of this message is on that computer; the whole thing is not shown here.]"
+                )
             lines.append(f"{who}: {content}" if content else f"{who}:")
         if remote.stream_text:
-            lines.append(f"Assistant (streaming): {remote.stream_text}")
+            lines.append(tr("Assistant (streaming): {text}", text=remote.stream_text))
         shown = "\n\n".join(lines)
         if shown != self._rendered:
             # Leave the caret where the person is reading; follow the end
@@ -1803,7 +1817,7 @@ class RemoteWindow(wx.Frame):
             bits.append(remote.folder)
         if remote.model:
             bits.append(remote.model)
-        bits.append("working" if remote.running else (remote.status or "ready"))
+        bits.append(tr("working") if remote.running else (remote.status or tr("ready")))
         if remote.running_tool:
             bits.append(remote.running_tool)
         if remote.outcome:
@@ -1910,7 +1924,11 @@ class RemoteWindow(wx.Frame):
 
         def work() -> None:
             result = self._ask(rp.ACTION_STOP, {"conversation": conversation_id})
-            message = "Stopped there." if result.ok else f"Stopping there failed. {result.error}"
+            message = (
+                tr("Stopped there.")
+                if result.ok
+                else tr("Stopping there failed. {error}", error=result.error)
+            )
             wx.CallAfter(self._service._announce, message)
 
         self._thread(work)

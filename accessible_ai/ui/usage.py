@@ -28,7 +28,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
             # when the report arrives, so it is read rather than only announced.
             self.report = wx.TextCtrl(
                 self,
-                value="Checking…",
+                value=tr("Checking…"),
                 size=self.FromDIP(wx.Size(460, 160)),
                 style=wx.TE_MULTILINE | wx.TE_READONLY,
             )
@@ -49,7 +49,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
             self.CentreOnParent()
 
         def _fetch(self) -> None:
-            self.report.SetValue("Checking…")
+            self.report.SetValue(tr("Checking…"))
 
             def work() -> str:
                 return format_report(usage_report(account, credentials))
@@ -58,7 +58,7 @@ def show_usage_dialog(parent, account, credentials, speak: Callable[[str], None]
 
         def _shown(self, text, error) -> None:
             if error:
-                self.report.SetValue(f"Could not check usage: {error}")
+                self.report.SetValue(tr("Could not check usage: {error}", error=error))
                 speak(tr("Could not check usage: {error}", error=error))
                 return
             self.report.SetValue(str(text))

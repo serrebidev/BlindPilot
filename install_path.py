@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from claude_session import _login_shell
+from localization import tr
 
 
 def _same_dir(a: str, b: str) -> bool:
@@ -315,7 +316,7 @@ def ensure_on_path(directory: Path) -> Optional[str]:
     """
     _add_to_process_path(directory)
     if platform.system() == "Windows":
-        return "your user PATH" if ensure_on_windows_path(directory) else None
+        return tr("your user PATH") if ensure_on_windows_path(directory) else None
     return ensure_on_posix_path(directory)
 
 

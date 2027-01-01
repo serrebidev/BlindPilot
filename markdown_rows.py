@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
 from markdown_it import MarkdownIt
+from localization import tr
 
 # A response is segmented with CommonMark rules plus tables. Tables are routine
 # in agent output; without the rule a table reads as one prose row of pipes.
@@ -109,11 +110,11 @@ _LANG_NAMES = {
 PREVIEW_LIMIT = 1024
 
 
-def message_preview(text: str, hint: str = "Press Enter for full text.") -> str:
+def message_preview(text: str, hint: str = "") -> str:
     """Keep a single focus event from handing a whole document to speech."""
     if len(text) <= PREVIEW_LIMIT:
         return text
-    return f"{text[:PREVIEW_LIMIT].rstrip()}… {hint}"
+    return f"{text[:PREVIEW_LIMIT].rstrip()}… {hint or tr('Press Enter for full text.')}"
 
 
 @dataclass
@@ -278,9 +279,9 @@ def _prose_label(kind: str, text: str) -> str:
     # Headings read as plain text (no "Heading:" prefix). Lists and quotes keep
     # a short cue so their structure is still obvious when navigating by ear.
     if kind == "list":
-        return f"List: {flat}"
+        return tr("List: {text}", text=flat)
     if kind == "quote":
-        return f"Quote: {flat}"
+        return tr("Quote: {text}", text=flat)
     return flat
 
 
@@ -304,11 +305,11 @@ def _code_row(tok, response_number: int) -> Row:
     code = tok.content.rstrip("\n")
     lang = _lang_display(tok.info)
     n = _line_count(code)
-    lines_word = "line" if n == 1 else "lines"
+    size = tr("1 line") if n == 1 else tr("{count} lines", count=n)
     if lang:
-        label = f"Code block, {lang}, {n} {lines_word}"
+        label = tr("Code block, {language}, {size}", language=tr(lang), size=size)
     else:
-        label = f"Code block, {n} {lines_word}"
+        label = tr("Code block, {size}", size=size)
     return Row(
         kind="code",
         label=label,
@@ -341,7 +342,7 @@ def _emit_table(inner: list, rows: List[Row], response_number: int) -> None:
         cells = [_flatten(_inline_plain_text(t)) for t in row_tokens if t.type == "inline"]
         text = ", ".join(cell for cell in cells if cell)
         if text:
-            rows.append(_prose_row(text, response_number, label=f"Row: {text}"))
+            rows.append(_prose_row(text, response_number, label=tr("Row: {text}", text=text)))
 
 
 def _emit(tokens: list, rows: List[Row], response_number: int) -> None:
@@ -412,8 +413,8 @@ def response_header_label(response_number: int, first: str = "") -> str:
     "Response 12" for the newest message in the list."""
     first = " ".join((first or "").split())
     if not first:
-        return f"Response {response_number}"
-    return f"Response {response_number}: {first}"
+        return tr("Response {n}", n=response_number)
+    return tr("Response {n}: {first}", n=response_number, first=first)
 
 
 def parse_response(text: str, response_number: int) -> List[Row]:
@@ -426,7 +427,7 @@ def parse_response(text: str, response_number: int) -> List[Row]:
     full = _strip_noise((text or "").strip())
     header = Row(
         kind="header",
-        label=f"Response {response_number}",
+        label=response_header_label(response_number),
         payload=full,
         response_number=response_number,
         source=text or "",
@@ -464,7 +465,7 @@ def _transcript_block(row: Row) -> str:
         return f"{fence}{row.lang_token or ''}\n{row.payload}\n{fence}"
     cue = _TRANSCRIPT_CUES.get(row.kind)
     if cue:
-        return f"{cue} {row.payload}" if row.payload else cue
+        return f"{tr(cue)} {row.payload}" if row.payload else tr(cue)
     return row.payload
 
 
@@ -533,7 +534,7 @@ def markdown_page(text: str, title: str, viewer: bool = False) -> str:
     )
 
 
-def reassemble_all(rows: List[Row], header: str = "Response {}") -> str:
+def reassemble_all(rows: List[Row], header: str = "") -> str:
     """Every row in the list, start to finish, for 'copy whole conversation'.
 
     Same rendering as :func:`reassemble`, in one run over the whole list, with
@@ -543,7 +544,11 @@ def reassemble_all(rows: List[Row], header: str = "Response {}") -> str:
     blocks: List[str] = []
     for row in rows:
         if row.kind == "header":
-            blocks.append(header.format(row.response_number))
+            blocks.append(
+                header.format(row.response_number)
+                if header
+                else response_header_label(row.response_number)
+            )
             continue
         block = _transcript_block(row)
         if block:
@@ -662,6 +667,71 @@ def release_remainder(text: str, streamed: int, emit: Callable[[str], None]) -> 
     if text[streamed:].strip():
         emit(text[streamed:])
     return len(text)
+
+
+# Where a sentence ends: a stop, any closing marks, then a space. Not before a
+# small letter, which is what follows "e.g." and not what starts a sentence.
+_SPEECH_STOP_RE = re.compile(r"[.!?…][\"'”’)\]*_`~]*(?=\s)(?!\s+[a-zß-öø-ÿ])|[。！？][”’」』）]*")
+_SPEECH_FENCE_RE = re.compile(r"\s*(?:(?:[-*+>]|\d{1,9}[.)])\s+)*(`{3,}|~{3,})(.*)")
+# A heading or list item: whatever was before it has ended.
+_SPEECH_ITEM_RE = re.compile(r"\s*(?:[-*+]|#{1,6}|\d{1,9}[.)])\s")
+_OPEN_MARK_RES = (
+    re.compile(r"`+"),
+    re.compile(r"~~"),
+    re.compile(r"(?<=[^\s*])\*+|\*+(?=[^\s*])"),
+    re.compile(r"(?<!\w)_|_(?!\w)"),
+)
+
+
+def _marks_closed(text: str) -> bool:
+    """Whether emphasis, code spans and links opened in `text` also end in it."""
+    return (
+        all(len(mark.findall(text)) % 2 == 0 for mark in _OPEN_MARK_RES)
+        and text.count("[") <= text.count("]")
+        and not re.search(r"\]\([^)]*$", text)
+    )
+
+
+def split_for_speech(text: str) -> tuple[str, str]:
+    """Markdown still arriving, as (what can be spoken now, what has to wait).
+
+    The first part ends at a sentence, a list item, a heading or a paragraph,
+    never inside a code block, a table or a pair of emphasis marks, so
+    ``spoken_text`` reads each part as it would have read the whole.
+    """
+    ready = position = 0
+    fence = ""
+    in_table = False
+    for line in text.splitlines(keepends=True):
+        start, position = position, position + len(line)
+        mark = _SPEECH_FENCE_RE.match(line)
+        if fence:
+            if mark and line.endswith("\n") and mark[1].startswith(fence) and not mark[2].strip():
+                fence, ready = "", position
+            continue
+        if mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence, ready, in_table = mark[1], start, False
+            continue
+        if line.lstrip().startswith("|"):
+            if not in_table:
+                in_table, ready = True, start
+            continue
+        if in_table or _SPEECH_ITEM_RE.match(line):
+            in_table, ready = False, start
+        if not line.strip():
+            if line.endswith("\n"):
+                ready = position
+            continue
+        for stop in _SPEECH_STOP_RE.finditer(text, start, position + 80):
+            if stop.start() >= position:
+                break
+            part = text[ready : stop.end()]
+            # "1." opens a list item; it does not end a sentence.
+            if _marks_closed(_SPEECH_ITEM_RE.sub("", part, count=1)) and not re.fullmatch(
+                r"\s*\d+\.", part
+            ):
+                ready = stop.end()
+    return text[:ready], text[ready:]
 
 
 def spoken_text(text: str, *, code_blocks: bool = True) -> str:

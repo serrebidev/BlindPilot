@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 from urllib.parse import quote, unquote
+from localization import tr
 
 LIST_TOOL = "ListAgents"
 REMOTE_KIND = "Remote Control"
@@ -51,7 +52,7 @@ class RemoteSession:
 
     def describe(self) -> str:
         state = _STATES.get(self.state.strip().lower(), self.state.strip().replace("_", " "))
-        return f"{self.name}, {state}" if state else self.name
+        return f"{self.name}, {tr(state)}" if state else self.name
 
 
 def parse_list(text: str) -> list[RemoteSession]:

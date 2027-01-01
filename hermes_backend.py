@@ -45,6 +45,7 @@ from typing import Any, Optional, Protocol, Sequence
 from certificates import certificate_context
 from owned_process import owned_popen
 from process_utils import read_stderr_lines
+from localization import tr
 
 # Hermes' launcher is a plain executable on PATH, but the gateway itself is a
 # Python module inside Hermes' own virtual environment. A GUI cannot rely on
@@ -646,11 +647,15 @@ def mint_ws_ticket(url: str, username: str, password: str) -> tuple[str, str]:
     # the default; the environment variable above is the deliberate opt-in.
     if base.startswith("http://") and not _insecure_login_allowed():
         raise OSError(
-            f"Hermes at {base} does not use TLS, so a password sent there would "
-            "cross the network in clear text and will not be sent. Configure "
-            "the remote with a wss:// address (turn on TLS, or put an https "
-            f"reverse proxy in front of it). If this connection is trusted and "
-            f"you accept the risk, set {INSECURE_LOGIN_ENV}=1."
+            tr(
+                "Hermes at {base} does not use TLS, so a password sent there would "
+                "cross the network in clear text and will not be sent. Configure "
+                "the remote with a wss:// address (turn on TLS, or put an https "
+                "reverse proxy in front of it). If this connection is trusted and "
+                "you accept the risk, set {INSECURE_LOGIN_ENV}=1.",
+                base=base,
+                INSECURE_LOGIN_ENV=INSECURE_LOGIN_ENV,
+            )
         )
 
     # One jar spans the whole exchange and is handed back to the caller. The
@@ -691,18 +696,25 @@ def mint_ws_ticket(url: str, username: str, password: str) -> tuple[str, str]:
         code = exc.code
         exc.close()
         if code in (401, 403):
-            raise OSError(f"Hermes at {base} rejected that username and password.") from exc
+            raise OSError(
+                tr("Hermes at {base} rejected that username and password.", base=base)
+            ) from exc
         if code == 400:
             # Hermes answers 400 to a Host it was not told to expect, which is
             # what a reverse proxy sending its own Host produces. Nothing about
             # the password is involved, and "HTTP 400" alone reads like one.
             raise OSError(
-                f"Hermes at {base} refused the address, not the password: it only "
-                "answers to the name it was given. Set dashboard.public_url on that "
-                "Hermes to the address you are connecting to, or start it with "
-                "'hermes serve --host 0.0.0.0'."
+                tr(
+                    "Hermes at {base} refused the address, not the password: it only "
+                    "answers to the name it was given. Set dashboard.public_url on that "
+                    "Hermes to the address you are connecting to, or start it with "
+                    "'hermes serve --host 0.0.0.0'.",
+                    base=base,
+                )
             ) from exc
-        raise OSError(f"Could not sign in to Hermes at {base}: HTTP {code}") from exc
+        raise OSError(
+            tr("Could not sign in to Hermes at {base}: HTTP {code}", base=base, code=code)
+        ) from exc
     except Exception as exc:  # noqa: BLE001 - network, DNS, TLS all land here
         raise OSError(_remote_failure_message(base, exc)) from exc
 
@@ -713,10 +725,12 @@ def mint_ws_ticket(url: str, username: str, password: str) -> tuple[str, str]:
         exc.close()
         raise OSError(_no_ticket_message(base, code)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise OSError(f"Signed in to Hermes at {base}, but it issued no ticket.") from exc
+        raise OSError(
+            tr("Signed in to Hermes at {base}, but it issued no ticket.", base=base)
+        ) from exc
     ticket = str(payload.get("ticket") or "")
     if not ticket:
-        raise OSError(f"Signed in to Hermes at {base}, but it issued no ticket.")
+        raise OSError(tr("Signed in to Hermes at {base}, but it issued no ticket.", base=base))
     return ticket, _cookie_header(jar, url)
 
 
@@ -756,17 +770,24 @@ def _no_ticket_message(base: str, code: int) -> str:
     """
     asks = hermes_asks_for_a_login(base)
     if asks is False:
-        return (
-            f"Hermes at {base} did not ask for a sign-in, so it issued no ticket. It "
-            "accepts only its own session token: choose Session token in Remote Hermes."
+        return tr(
+            "Hermes at {base} did not ask for a sign-in, so it issued no ticket. It "
+            "accepts only its own session token: choose Session token in Remote Hermes.",
+            base=base,
         )
     if asks is True:
-        return (
-            f"Hermes at {base} asked for a sign-in, and then did not recognise the "
-            f"session it had just issued (HTTP {code}). A proxy in front of it may be "
-            "dropping its cookies."
+        return tr(
+            "Hermes at {base} asked for a sign-in, and then did not recognise the "
+            "session it had just issued (HTTP {code}). A proxy in front of it may be "
+            "dropping its cookies.",
+            base=base,
+            code=code,
         )
-    return f"Signed in to Hermes at {base}, but it issued no ticket (HTTP {code})."
+    return tr(
+        "Signed in to Hermes at {base}, but it issued no ticket (HTTP {code}).",
+        base=base,
+        code=code,
+    )
 
 
 def remote_ws_url(host: str, port: int = 9119, secure: bool = False) -> str:
@@ -839,25 +860,29 @@ def _remote_failure_message(url: str, exc: Exception) -> str:
     status = _handshake_status(exc)
     if status or "handshake" in lowered:
         code = f" (HTTP {status})" if status else ""
-        return (
-            f"Hermes at {url} refused the connection key{code}. Check the key in "
-            "Remote Hermes settings, then try again."
+        return tr(
+            "Hermes at {url} refused the connection key{code}. Check the key in "
+            "Remote Hermes settings, then try again.",
+            url=url,
+            code=code,
         )
     if "refused" in lowered:
-        return (
-            f"Nothing is listening at {url}. Start Hermes there with "
-            "'hermes serve', then try again."
+        return tr(
+            "Nothing is listening at {url}. Start Hermes there with "
+            "'hermes serve', then try again.",
+            url=url,
         )
     if "name or service not known" in lowered or "getaddrinfo" in lowered:
-        return f"The address {url} could not be found. Check the host name."
+        return tr("The address {url} could not be found. Check the host name.", url=url)
     if "timed out" in lowered or "timeout" in lowered:
         # A closed port on a reachable machine also reports a timeout rather
         # than a refusal, so name both causes instead of guessing one.
-        return (
-            f"{url} did not answer. Check that Hermes is running there with "
-            "'hermes serve', and that the machine is awake and reachable."
+        return tr(
+            "{url} did not answer. Check that Hermes is running there with "
+            "'hermes serve', and that the machine is awake and reachable.",
+            url=url,
         )
-    return f"Could not reach Hermes at {url}: {detail}"
+    return tr("Could not reach Hermes at {url}: {detail}", url=url, detail=detail)
 
 
 # A WebSocket upgrade that is refused never becomes a connection: the server
@@ -903,7 +928,11 @@ def _refusal_evidence(exc: Exception) -> str:
     server = ""
     if isinstance(headers, dict):
         server = str(headers.get("server") or headers.get("Server") or "").strip()
-    return f"something calling itself {server}" if server else "something that is not Hermes"
+    return (
+        tr("something calling itself {server}", server=server)
+        if server
+        else tr("something that is not Hermes")
+    )
 
 
 def _upgrade_refused_message(
@@ -935,11 +964,14 @@ def _upgrade_refused_message(
             # password is proven, and the refusal is not Hermes'. Saying "check
             # the key" or "check that the proxy allows WebSockets" would both be
             # untrue: something is answering in Hermes' place.
-            return (
-                f"Hermes at {url} accepted the username and password, then refused the "
-                f"connection (HTTP {status}), but the refusal is not Hermes' own: it came "
-                f"from {refuser}. The password is not the problem and neither is the key, "
-                "so look at what is between this computer and Hermes."
+            return tr(
+                "Hermes at {url} accepted the username and password, then refused the "
+                "connection (HTTP {status}), but the refusal is not Hermes' own: it came "
+                "from {refuser}. The password is not the problem and neither is the key, "
+                "so look at what is between this computer and Hermes.",
+                url=url,
+                status=status,
+                refuser=refuser,
             )
         if verified:
             # Empty refusal, so Hermes answered and turned the ticket down. A
@@ -947,36 +979,47 @@ def _upgrade_refused_message(
             # that minted this one reached Hermes, so the WebSocket has to reach
             # the same Hermes -- which a load balancer in front of several does
             # not manage without session affinity.
-            return (
-                f"Hermes at {url} accepted the username and password, then refused the "
-                f"connection (HTTP {status}) and gave no reason of its own, which is how it "
+            return tr(
+                "Hermes at {url} accepted the username and password, then refused the "
+                "connection (HTTP {status}) and gave no reason of its own, which is how it "
                 "refuses a ticket it did not issue. The password is not the problem: the "
                 "WebSocket has to reach the same Hermes that signed you in. If that address "
-                "is a load balancer in front of more than one Hermes, that is what to check."
+                "is a load balancer in front of more than one Hermes, that is what to check.",
+                url=url,
+                status=status,
             )
         if credential == "token" and asks_for_login:
-            return (
-                f"Hermes at {url} refused the session token. That Hermes is reachable from "
+            return tr(
+                "Hermes at {url} refused the session token. That Hermes is reachable from "
                 "other computers, so it requires a sign-in instead of a token: choose "
-                "Username and password in Remote Hermes, then try again."
+                "Username and password in Remote Hermes, then try again.",
+                url=url,
             )
-        return (
-            f"Hermes at {url} refused the connection key (HTTP {status}). Check the key "
-            "in Remote Hermes settings, then try again."
+        return tr(
+            "Hermes at {url} refused the connection key (HTTP {status}). Check the key "
+            "in Remote Hermes settings, then try again.",
+            url=url,
+            status=status,
         )
     if status in (404, 405):
-        return (
-            f"There is nothing at {url} to connect to (HTTP {status}). A proxy in front of "
-            "that address may not be passing WebSocket connections through to Hermes."
+        return tr(
+            "There is nothing at {url} to connect to (HTTP {status}). A proxy in front of "
+            "that address may not be passing WebSocket connections through to Hermes.",
+            url=url,
+            status=status,
         )
     if status >= 500:
-        return (
-            f"The server at {url} failed the connection (HTTP {status}). Hermes may not be "
-            "running there, or the proxy in front of it may not be reaching it."
+        return tr(
+            "The server at {url} failed the connection (HTTP {status}). Hermes may not be "
+            "running there, or the proxy in front of it may not be reaching it.",
+            url=url,
+            status=status,
         )
-    return (
-        f"Hermes at {url} refused the connection (HTTP {status}). Check the address and the "
-        "key in Remote Hermes settings, then try again."
+    return tr(
+        "Hermes at {url} refused the connection (HTTP {status}). Check the address and the "
+        "key in Remote Hermes settings, then try again.",
+        url=url,
+        status=status,
     )
 
 
@@ -1230,7 +1273,7 @@ class StdioTransport:
             wsl_python = wsl_hermes_python()
             launcher = wsl_exe()
             if not wsl_python or not launcher:
-                raise OSError("Hermes Agent is installed but its Python environment is missing")
+                raise OSError(tr("Hermes Agent is installed but its Python environment is missing"))
             command = [
                 launcher,
                 "--cd",
@@ -1362,13 +1405,15 @@ class StdioTransport:
         if self._peer == "Hermes" and any(
             "owned by a running gateway" in line for line in self._stderr
         ):
-            return (
+            return tr(
                 "Hermes is already running for this profile, and Blind Pilot "
                 "could not attach to it. Close the other Hermes window or "
                 "stop its gateway, then try again."
             )
         detail = "\n".join(self._stderr[-6:]).strip()
-        return detail or f"{self._peer} closed the connection before the turn completed"
+        return detail or tr(
+            "{peer} closed the connection before the turn completed", peer=self._peer
+        )
 
 
 class WebSocketTransport:
@@ -1442,7 +1487,7 @@ class WebSocketTransport:
             from websocket import create_connection  # type: ignore
         except ImportError as exc:  # pragma: no cover - dependency probe
             raise OSError(
-                "Remote Hermes needs the websocket-client package: pip install websocket-client"
+                tr("Remote Hermes needs the websocket-client package: pip install websocket-client")
             ) from exc
         signed_in = False
         cookies = ""
@@ -1493,8 +1538,11 @@ class WebSocketTransport:
                 # No key was involved: the attach presents a one-shot ticket the
                 # gateway on this computer minted moments ago.
                 raise OSError(
-                    f"The Hermes gateway running on this computer refused the connection "
-                    f"(HTTP {status}). No key is involved here; restart Hermes, then try again."
+                    tr(
+                        "The Hermes gateway running on this computer refused the connection "
+                        "(HTTP {status}). No key is involved here; restart Hermes, then try again.",
+                        status=status,
+                    )
                 ) from exc
             # Only a token can be swapped for a password, and only a server that
             # answers the question is worth asking.
@@ -1521,9 +1569,12 @@ class WebSocketTransport:
             if answered is not None and answered != GATEWAY_WS_PROTOCOL:
                 self.close()
                 raise OSError(
-                    "The running Hermes gateway answered with an unexpected "
-                    f"protocol ({answered}); it may be a different Hermes "
-                    "version than the one installed."
+                    tr(
+                        "The running Hermes gateway answered with an unexpected "
+                        "protocol ({answered}); it may be a different Hermes "
+                        "version than the one installed.",
+                        answered=answered,
+                    )
                 )
         self._closing.clear()
         self._reader = threading.Thread(target=self._read_forever, daemon=True)
@@ -1579,7 +1630,7 @@ class WebSocketTransport:
         reader = self._reader
         if reader is not None and not reader.is_alive() and not self._closing.is_set():
             if not self._error:
-                self._error = "the connection to Hermes stopped being read"
+                self._error = tr("the connection to Hermes stopped being read")
             return False
         try:
             self._ws.send(json.dumps(message, ensure_ascii=False))
@@ -1622,8 +1673,15 @@ class WebSocketTransport:
 
     def failure_detail(self) -> str:
         if self._error:
-            return f"Lost the connection to Hermes at {self._display_url}: {self._error}"
-        return f"Hermes at {self._display_url} closed the connection before the turn completed"
+            return tr(
+                "Lost the connection to Hermes at {display_url}: {error}",
+                display_url=self._display_url,
+                error=self._error,
+            )
+        return tr(
+            "Hermes at {display_url} closed the connection before the turn completed",
+            display_url=self._display_url,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1742,12 +1800,12 @@ def _ready_or_fail(transport: Transport, deadline_seconds: float) -> str:
         frame = transport.receive(0.5)
         if frame is None:
             if not transport.connected():
-                return transport.failure_detail() or "Hermes closed the connection."
+                return transport.failure_detail() or tr("Hermes closed the connection.")
             continue
         params = frame.get("params")
         if isinstance(params, dict) and params.get("type") == "gateway.ready":
             return ""
-    return "Hermes did not respond in time."
+    return tr("Hermes did not respond in time.")
 
 
 def _ask(transport: Transport, request_id: int, method: str, params: dict) -> tuple[Any, str]:
@@ -1758,15 +1816,15 @@ def _ask(transport: Transport, request_id: int, method: str, params: dict) -> tu
         frame = transport.receive(0.5)
         if frame is None:
             if not transport.connected():
-                return None, transport.failure_detail() or "Hermes closed the connection."
+                return None, transport.failure_detail() or tr("Hermes closed the connection.")
             continue
         if frame.get("id") != request_id:
             continue
         error = frame.get("error")
         if isinstance(error, dict):
-            return None, str(error.get("message") or f"Hermes refused {method}.")
+            return None, str(error.get("message") or tr("Hermes refused {method}.", method=method))
         return frame.get("result"), ""
-    return None, "Hermes did not answer in time."
+    return None, tr("Hermes did not answer in time.")
 
 
 def hermes_session_catalog(
@@ -1799,7 +1857,7 @@ def hermes_session_catalog(
         )
     else:
         if not hermes_installed():
-            return [], set(), "Hermes Agent was not found on this computer."
+            return [], set(), tr("Hermes Agent was not found on this computer.")
         transport = local_transport(cwd or str(Path.home()))
     try:
         transport.start()  # type: ignore[attr-defined]
@@ -1814,7 +1872,7 @@ def hermes_session_catalog(
         if problem:
             return [], set(), problem
         if not isinstance(result, dict):
-            return [], set(), "Hermes returned no session list."
+            return [], set(), tr("Hermes returned no session list.")
         sessions: list[dict] = []
         for row in result.get("sessions") or []:
             if not isinstance(row, dict):
@@ -1883,7 +1941,9 @@ def _slash_rows(result: object) -> list[tuple[str, str]]:
             continue
         name = str(item.get("text") or "").strip().lstrip("/")
         if name:
-            commands.append((f"/{name}", str(item.get("meta") or f"Run Hermes' /{name}")))
+            commands.append(
+                (f"/{name}", str(item.get("meta") or tr("Run Hermes' /{name}", name=name)))
+            )
     return commands
 
 
@@ -1911,7 +1971,7 @@ def hermes_model_options(
         )
     else:
         if not hermes_installed():
-            return [], [], "", "", "Hermes Agent was not found on this computer."
+            return [], [], "", "", tr("Hermes Agent was not found on this computer.")
         transport = local_transport(cwd or str(Path.home()))
     try:
         transport.start()  # type: ignore[attr-defined]
@@ -1927,10 +1987,10 @@ def hermes_model_options(
         if problem:
             return [], [], "", "", problem
         if not isinstance(result, dict):
-            return [], [], "", "", "Hermes returned no model list."
+            return [], [], "", "", tr("Hermes returned no model list.")
         models, current = _model_rows(result)
         if not models:
-            return [], [], "", "", "Hermes reported no usable models."
+            return [], [], "", "", tr("Hermes reported no usable models.")
         # The catalog does not carry the reasoning levels, because they are
         # not per-provider: Hermes accepts the same fixed set for every
         # model and simply ignores one a model cannot use.

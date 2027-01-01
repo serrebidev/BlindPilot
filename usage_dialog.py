@@ -30,11 +30,15 @@ def spending_lines() -> list[str]:
         balance = api_credits.balance_line(provider)
         if spent or balance:
             lines.append(
-                f"{company} API credits: {api_credits.money(spent)} spent since the total was "
-                f"last reset, of a {api_credits.money(api_credits.overall_limit(provider))} limit"
+                tr(
+                    "{company} API credits: {spent} spent since the total was last reset, of a {limit} limit",
+                    company=company,
+                    spent=api_credits.money(spent),
+                    limit=api_credits.money(api_credits.overall_limit(provider)),
+                )
             )
         if balance:
-            lines.append(f"{company} API credits: {balance}")
+            lines.append(tr("{company} API credits: {balance}", company=company, balance=balance))
     return lines
 
 
@@ -48,7 +52,7 @@ def backend_lines(backend: str) -> list[str] | None:
             return None
         lines = backends.backend_usage_lines(backend, binary)
     except Exception as exc:
-        return [f"{label}: could not be read: {exc}"]
+        return [tr("{label}: could not be read: {exc}", label=label, exc=exc)]
     return [f"{label}: {line}" for line in lines]
 
 
@@ -133,13 +137,18 @@ class UsageDialog(wx.Dialog):
         # One row, rather than one to arrow past for each.
         if self._quiet:
             names = ", ".join(sorted(self._quiet, key=str.casefold))
-            self.list.Append(f"No usage limits reported: {names}")
+            self.list.Append(tr("No usage limits reported: {names}", names=names))
         if not self.list.GetCount():
-            self.list.Append("Nothing to show. No coding agent is installed.")
+            self.list.Append(tr("Nothing to show. No coding agent is installed."))
         if self.list.GetSelection() == wx.NOT_FOUND:
             self.list.SetSelection(0)
         count = self.list.GetCount()
-        said = f"{count} line{'' if count == 1 else 's'}, read at {time.strftime('%H:%M')}"
+        clock = time.strftime("%H:%M")
+        said = (
+            tr("1 line, read at {time}", time=clock)
+            if count == 1
+            else tr("{count} lines, read at {time}", count=count, time=clock)
+        )
         self.status.SetLabel(said)
         self._announce(said)
 
@@ -166,7 +175,11 @@ class UsageDialog(wx.Dialog):
         try:
             api_credits.set_balance(float(text) if text else None, provider)
         except (ValueError, OSError):
-            self._announce(f"Error: {text or 'the balance'} could not be saved as an amount")
+            self._announce(
+                tr("Error: {text} could not be saved as an amount", text=text)
+                if text
+                else tr("Error: the balance could not be saved as an amount")
+            )
             return
         self.list.SetFocus()
         self.refresh()

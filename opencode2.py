@@ -21,6 +21,7 @@ import re
 from typing import Optional
 
 import questions
+from localization import tr
 
 # What ``opencode --version`` prints: ``opencode v2.5.1`` for opencode 2, a
 # bare ``1.14.3`` for opencode 1.
@@ -221,7 +222,7 @@ def auth_methods(integration: object) -> list[dict]:
             methods.append(
                 {
                     "type": "api",
-                    "label": str(method.get("label") or "Manually enter API key"),
+                    "label": str(method.get("label") or tr("Manually enter API key")),
                     "prompts": form_prompts(method.get("form")),
                 }
             )
@@ -229,7 +230,7 @@ def auth_methods(integration: object) -> list[dict]:
             methods.append(
                 {
                     "type": "oauth",
-                    "label": str(method.get("label") or "Sign in with a browser"),
+                    "label": str(method.get("label") or tr("Sign in with a browser")),
                     "prompts": form_prompts(method.get("form")),
                     "methodID": str(method["id"]),
                 }
@@ -278,9 +279,9 @@ def attempt_outcome(status: object) -> tuple[bool, str]:
         return True, ""
     if state == "failed":
         message = str(info.get("message") or "") if isinstance(info, dict) else ""
-        return True, message or "The sign-in failed."
+        return True, message or tr("The sign-in failed.")
     if state == "expired":
-        return True, "The sign-in expired before it was finished. Try again."
+        return True, tr("The sign-in expired before it was finished. Try again.")
     return False, ""
 
 
@@ -329,11 +330,11 @@ def execution_error(error: object) -> str:
     provider is not signed in (or the model does not exist): its message
     names the model but not the way out.
     """
-    message = error_text(error, "opencode reported an error")
+    message = error_text(error, tr("opencode reported an error"))
     if isinstance(error, dict) and error.get("type") == "provider.no-route":
-        message = (
-            f"{message.rstrip('.')}. Type /connect to sign in to its provider, "
-            "or choose another model."
+        message = tr(
+            "{message}. Type /connect to sign in to its provider, or choose another model.",
+            message=message.rstrip("."),
         )
     return message
 
@@ -354,7 +355,7 @@ _SHOWN_CHANGE = 20_000
 
 def permission_details(request: dict) -> tuple[str, dict]:
     """A ``permission.asked`` request as the permission dialog's tool and details."""
-    action = str(request.get("action") or "a tool")
+    action = str(request.get("action") or tr("a tool"))
     resources = [str(item) for item in request.get("resources") or []]
     metadata = request.get("metadata")
     details: dict = {}
@@ -370,7 +371,7 @@ def permission_details(request: dict) -> tuple[str, dict]:
     )
     if changes:
         cut = len(changes) > _SHOWN_CHANGE
-        details["changes"] = changes[:_SHOWN_CHANGE] + ("\n(more not shown)" if cut else "")
+        details["changes"] = changes[:_SHOWN_CHANGE] + (tr("\n(more not shown)") if cut else "")
     return action, details
 
 
@@ -385,7 +386,7 @@ def tool_output(content: object) -> str:
         elif item.get("type") == "file":
             name = str(item.get("name") or item.get("uri") or "").strip()
             if name:
-                lines.append(f"File: {name}")
+                lines.append(tr("File: {name}", name=name))
     return "\n".join(lines)
 
 
@@ -429,8 +430,8 @@ def form_questions(form: object) -> tuple[questions.Question, ...]:
         text = detail or heading or title or str(field["key"])
         if kind == "boolean":
             options: tuple[questions.QuestionOption, ...] = (
-                questions.QuestionOption(_YES),
-                questions.QuestionOption(_NO),
+                questions.QuestionOption(tr(_YES)),
+                questions.QuestionOption(tr(_NO)),
             )
         else:
             options = tuple(
@@ -476,7 +477,7 @@ def form_answer(form: object, answers: list[list[str]]) -> dict:
         if kind == "multiselect":
             answer[key] = picked
         elif kind == "boolean":
-            answer[key] = picked[0] == _YES
+            answer[key] = picked[0] == tr(_YES)
         elif kind in ("number", "integer"):
             try:
                 number = float(picked[0])

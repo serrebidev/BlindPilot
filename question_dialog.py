@@ -56,7 +56,7 @@ class QuestionDialog(wx.Dialog):
 
     OTHER = "Other: type your own answer"
     # Said for a "pick as many as you like" question with nothing checked.
-    NONE = "None of these"
+    NONE = "None of these"  # sent to the agent in English
 
     def __init__(
         self,
@@ -196,7 +196,7 @@ class QuestionDialog(wx.Dialog):
             # lines, so Enter starts a new line and Ctrl+Enter sends it.
             if question.secret:
                 entry = wx.TextCtrl(self._scroll, style=wx.TE_PROCESS_ENTER | wx.TE_PASSWORD)
-                entry.SetHelpText("Enter sends your answer.")
+                entry.SetHelpText(tr("Enter sends your answer."))
                 # TE_PROCESS_ENTER takes Enter away from the dialog's default
                 # button and gives it to the box, so without this the key does
                 # nothing whatsoever in the one place a turn waits to be let go.
@@ -204,7 +204,7 @@ class QuestionDialog(wx.Dialog):
             else:
                 entry = wx.TextCtrl(self._scroll, style=wx.TE_MULTILINE | wx.TE_RICH2)
                 entry.SetMinSize(self.FromDIP(wx.Size(-1, 70)))
-                entry.SetHelpText("Enter starts a new line. Ctrl+Enter sends your answer.")
+                entry.SetHelpText(tr("Enter starts a new line. Ctrl+Enter sends your answer."))
 
                 def _answer_key(event: wx.KeyEvent, box: wx.TextCtrl = entry) -> None:
                     self._on_answer_key(event, box)
@@ -411,9 +411,13 @@ class QuestionDialog(wx.Dialog):
             self._reached.add(index)
             self._picker_or_text(index).SetFocus()
             self._announce(
-                f"You have not been to {question.question} "
-                f"Its answer is {', '.join(self._chosen(index))}. "
-                "Press Send answers again to send it."
+                tr(
+                    "You have not been to {question} Its answer is {answer}. Press Send answers again to send it.",
+                    question=question.question,
+                    answer=", ".join(
+                        tr(one) if one == self.NONE else one for one in self._chosen(index)
+                    ),
+                )
             )
             return False
         return True

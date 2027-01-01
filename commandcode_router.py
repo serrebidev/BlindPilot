@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from certificates import open_url
+from localization import tr
 
 # The capability tiers, cheapest first. A tier is a human judgement; only the
 # price ranking inside it is automatic.
@@ -230,15 +231,25 @@ class Route:
 
     def describe(self) -> str:
         """One line, for reading back: what the next turn will run as."""
-        parts = [f"Auto model {self.model}", f"{self.tier} task"]
+        # The tiers' own names are also what the router keys on.
+        tiers = {
+            QUICK: "quick task",
+            STANDARD: "standard task",
+            DEEP: "deep task",
+            "free": "free task",
+        }
+        parts = [
+            tr("Auto model {model}", model=self.model),
+            tr(tiers[self.tier]) if self.tier in tiers else tr("{tier} task", tier=self.tier),
+        ]
         if self.cooldown and self.cost == 0:
-            parts.append("free model during cooldown")
+            parts.append(tr("free model during cooldown"))
         if self.effort:
-            parts.append(f"{self.effort} effort")
+            parts.append(tr("{effort} effort", effort=self.effort))
         if self.priced and self.cost is not None:
-            parts.append(f"about ${self.cost:.5f} a request")
+            parts.append(tr("about ${cost} a request", cost=f"{self.cost:.5f}"))
         if self.cooldown:
-            parts.append("while Command Code cools down")
+            parts.append(tr("while Command Code cools down"))
         return ", ".join(parts) + "."
 
 
@@ -859,9 +870,8 @@ def live_price_catalog(*, cancel_event: Optional[threading.Event] = None) -> dic
 # per-turn free retry covers the tail.
 _LIMIT_COOLDOWN_MINUTES: dict[int, int] = {5: 2, 10: 30}
 
-# What a limit exit code means, said in the recorded reason and in the
-# notice that announces a retry. Both live here so the router and the
-# worker never phrase the same stop two ways.
+# What a limit exit code means, kept as the recorded reason. The worker's
+# _FREE_RETRY_NOTICES says the same in the notice that announces a retry.
 LIMIT_LABELS = {5: "rate limit", 10: "credit limit"}
 
 # The code-10 window above is the default; this env var overrides it (parsed

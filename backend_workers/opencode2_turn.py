@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Optional
 import agent_backends as ab
 import opencode2
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 
 # The events that end a run, one way or another.
@@ -145,8 +146,10 @@ class Opencode2Turn:
         plan = self._permission_mode == "plan"
         if plan and "plan" not in self._v2_agents():
             raise OSError(
-                "This opencode has no plan agent, so plan mode cannot be used. "
-                "Choose another permission mode."
+                tr(
+                    "This opencode has no plan agent, so plan mode cannot be used. "
+                    "Choose another permission mode."
+                )
             )
         ref = self._v2_model()
         if not self._session_id:
@@ -158,7 +161,7 @@ class Opencode2Turn:
             created = opencode2.data(server.request("POST", "/api/session", body=body, timeout=120))
             session_id = created.get("id") if isinstance(created, dict) else None
             if not session_id:
-                raise OSError("opencode did not return a conversation id")
+                raise OSError(tr("opencode did not return a conversation id"))
             self._session_id = str(session_id)
             return
         if ref is not None:
@@ -176,7 +179,7 @@ class Opencode2Turn:
             wanted = "build" if "build" in agents else ""
             if not wanted:
                 self._on_activity(
-                    "notice", "opencode has no build agent to return to; still using plan."
+                    "notice", tr("opencode has no build agent to return to; still using plan.")
                 )
         if wanted:
             server.request(
@@ -215,9 +218,10 @@ class Opencode2Turn:
                 server.request("POST", path, body=body, timeout=60)
             except (OSError, ValueError) as exc:
                 if not self._cancelled:
-                    detail = ab.opencode_error_text(exc, "the request failed")
+                    detail = ab.opencode_error_text(exc, tr("the request failed"))
                     self._on_activity(
-                        "tool", f"opencode did not take the steering message: {detail}"
+                        "tool",
+                        tr("opencode did not take the steering message: {detail}", detail=detail),
                     )
 
         ab.threading.Thread(target=deliver, daemon=True).start()
@@ -245,31 +249,35 @@ class Opencode2Turn:
         try:
             self._stream = self._server.open("GET", "/api/event", timeout=None)
         except (OSError, ValueError) as exc:
-            self._fail(ab.opencode_error_text(exc, "Could not follow opencode's progress."))
+            self._fail(ab.opencode_error_text(exc, tr("Could not follow opencode's progress.")))
             return
         try:
             problem = ""
             try:
                 self._v2_open_session()
             except (OSError, ValueError) as exc:
-                problem = ab.opencode_error_text(exc, "Could not start an opencode conversation.")
+                problem = ab.opencode_error_text(
+                    exc, tr("Could not start an opencode conversation.")
+                )
             if problem.startswith("Session not found") and self._session_id:
                 # Deleted, or in another database: every later message to it
                 # would fail the same way.
                 self.lost_session = True
                 if self._compact:
-                    problem = "opencode no longer has this conversation. Nothing was compacted."
+                    problem = tr("opencode no longer has this conversation. Nothing was compacted.")
                 else:
                     self._session_id, problem = "", ""
                     self.session_replaced = True
                     self._on_activity(
                         "notice",
-                        "opencode no longer has this conversation. Starting a new one, which "
-                        "does not know what was said before.",
+                        tr(
+                            "opencode no longer has this conversation. Starting a new one, which "
+                            "does not know what was said before."
+                        ),
                     )
                     self._v2_open_session()
         except (OSError, ValueError) as exc:
-            problem = ab.opencode_error_text(exc, "Could not start an opencode conversation.")
+            problem = ab.opencode_error_text(exc, tr("Could not start an opencode conversation."))
         if problem:
             self._fail(problem)
             return
@@ -281,7 +289,7 @@ class Opencode2Turn:
         try:
             self._v2_start()
         except (OSError, ValueError) as exc:
-            self._fail(ab.opencode_error_text(exc, "opencode would not accept the message."))
+            self._fail(ab.opencode_error_text(exc, tr("opencode would not accept the message.")))
             return
         if self._cancelled:
             self._v2_interrupt()
@@ -308,12 +316,12 @@ class Opencode2Turn:
             # Deliberately broad: Stop closes the connection from another
             # thread mid-read.
             if not self._cancelled:
-                self._fail(ab.opencode_error_text(exc, "opencode's event stream ended"))
+                self._fail(ab.opencode_error_text(exc, tr("opencode's event stream ended")))
             return
         finally:
             self._accepting_input.clear()
         if not self._cancelled:
-            self._fail("opencode closed the connection before the turn finished")
+            self._fail(tr("opencode closed the connection before the turn finished"))
 
     def _v2_event(self, kind: str, body: dict) -> bool:
         """Handle one event. True when the turn is over."""
@@ -339,7 +347,7 @@ class Opencode2Turn:
             self._v2_running = True
             if kind == "session.compaction.started" and not self._compact:
                 self._on_activity(
-                    "notice", "The conversation is nearly full. opencode is summarizing it."
+                    "notice", tr("The conversation is nearly full. opencode is summarizing it.")
                 )
         elif kind == "session.inbox.enqueued":
             self._v2_inbox.add(str(body.get("inboxID") or ""))
@@ -371,9 +379,9 @@ class Opencode2Turn:
                 self._emitted.add(key)
                 self._on_activity("thinking", text)
         elif kind == "session.tool.input.started":
-            self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or "tool")
+            self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or tr("tool"))
         elif kind == "session.tool.called":
-            name = self._v2_tools.get(str(body.get("id") or ""), "tool")
+            name = self._v2_tools.get(str(body.get("id") or ""), tr("tool"))
             # What was said before the tool is read before it.
             self._v2_flush_text()
             self._v2_child_resumed(name, body.get("input"))
@@ -388,18 +396,20 @@ class Opencode2Turn:
             if output:
                 self._on_activity("result", output)
         elif kind == "session.tool.failed":
-            name = self._v2_tools.get(str(body.get("id") or ""), "tool")
-            self._on_activity("result", opencode2.error_text(body.get("error"), f"{name} failed"))
+            name = self._v2_tools.get(str(body.get("id") or ""), tr("tool"))
+            self._on_activity(
+                "result", opencode2.error_text(body.get("error"), tr("{name} failed", name=name))
+            )
         elif kind == "session.retry.scheduled":
             reason = opencode2.error_text(body.get("error"), "")
-            line = f"opencode is retrying (attempt {body.get('attempt') or 1})"
+            line = tr("opencode is retrying (attempt {attempt})", attempt=body.get("attempt") or 1)
             self._on_activity("tool", f"{line}: {reason}" if reason else line)
         elif kind == "permission.asked":
             self._v2_permission(body)
         elif kind == "form.created":
             self._v2_form(body.get("form"))
         elif kind == "session.compaction.failed" and self._compact:
-            self._fail(opencode2.error_text(body.get("error"), "opencode could not compact"))
+            self._fail(opencode2.error_text(body.get("error"), tr("opencode could not compact")))
             return True
         elif kind == "session.compaction.ended" and self._compact:
             self._finish()
@@ -430,10 +440,12 @@ class Opencode2Turn:
                 # person stopping the run: it ends the turn there rather than
                 # carrying on without. That is the answer it was given, not a
                 # failure, and the decline itself was already spoken.
-                self._on_activity("notice", "opencode ended the turn there.")
+                self._on_activity("notice", tr("opencode ended the turn there."))
                 self._finish()
                 return True
-            self._fail(f"opencode stopped the turn ({reason or 'interrupted'})")
+            self._fail(
+                tr("opencode stopped the turn ({reason})", reason=reason or tr("interrupted"))
+            )
             return True
         return False
 
@@ -477,7 +489,7 @@ class Opencode2Turn:
     def _v2_child_started(self, child: str, body: dict) -> None:
         self._children[child] = ab.SUBAGENT_RUNNING
         name = ab.subagent_line(body.get("title") or body.get("agent"), 80)
-        self._on_subagent(child, name or "Subagent", ab.SUBAGENT_RUNNING, "")
+        self._on_subagent(child, name or tr("Subagent"), ab.SUBAGENT_RUNNING, "")
 
     def _v2_child_resumed(self, tool: str, arguments: object) -> None:
         """Follow a subagent that is sent more work: it is not created again."""
@@ -492,7 +504,7 @@ class Opencode2Turn:
             if self._children[child] != ab.SUBAGENT_RUNNING:
                 # Another round, such as reading what its own subagent found.
                 self._children[child] = ab.SUBAGENT_RUNNING
-                self._on_subagent(child, "", ab.SUBAGENT_RUNNING, "Working again")
+                self._on_subagent(child, "", ab.SUBAGENT_RUNNING, tr("Working again"))
         elif kind == "session.text.ended":
             text = ab.subagent_line(body.get("text"))
             key = f"text:{body.get('assistantMessageID')}:{body.get('ordinal')}"
@@ -500,9 +512,9 @@ class Opencode2Turn:
                 self._emitted.add(key)
                 self._on_subagent(child, "", "", text)
         elif kind == "session.tool.input.started":
-            self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or "tool")
+            self._v2_tools[str(body.get("id") or "")] = str(body.get("name") or tr("tool"))
         elif kind == "session.tool.called":
-            name = self._v2_tools.get(str(body.get("id") or ""), "tool")
+            name = self._v2_tools.get(str(body.get("id") or ""), tr("tool"))
             self._v2_child_resumed(name, body.get("input"))
             self._on_subagent(child, "", "", ab._opencode_tool_label(name, body.get("input")))
         elif kind == "permission.asked":
@@ -519,18 +531,28 @@ class Opencode2Turn:
             if status and self._children.get(child) != status:
                 self._children[child] = status
                 detail = opencode2.error_text(body.get("error"), "") if body.get("error") else ""
-                self._on_subagent(child, "", status, detail or f"Finished: {status}")
+                self._on_subagent(child, "", status, detail or ab.subagent_finished_line(status))
 
     # ----- permissions and questions -----
 
-    def _v2_send(self, method: str, path: str, body: Optional[dict], what: str) -> bool:
+    def _v2_send(self, method: str, path: str, body: Optional[dict], is_question: bool) -> bool:
         try:
             self._server.request(method, path, body=body, timeout=30)
             return True
         except (OSError, ValueError) as exc:
-            problem = ab.opencode_error_text(exc, f"opencode would not accept {what}")
+            problem = ab.opencode_error_text(
+                exc,
+                tr("opencode would not accept a question")
+                if is_question
+                else tr("opencode would not accept a permission request"),
+            )
         # Unanswered, the turn waits for an answer that is never coming.
-        self._on_activity("notice", f"Could not answer {what}: {problem}")
+        self._on_activity(
+            "notice",
+            tr("Could not answer a question: {problem}", problem=problem)
+            if is_question
+            else tr("Could not answer a permission request: {problem}", problem=problem),
+        )
         return False
 
     def _v2_permission(self, body: dict) -> None:
@@ -567,7 +589,7 @@ class Opencode2Turn:
             "POST",
             f"{self._v2_session_path(owner)}/permission/{ab._path_part(request_id)}/reply",
             {"decision": reply, "message": reason} if reply == "reject" else {"decision": reply},
-            "a permission request",
+            is_question=False,
         )
         if answered and reply == "reject":
             self._v2_declined = True
@@ -576,7 +598,9 @@ class Opencode2Turn:
                 return
             self._on_activity(
                 "tool",
-                f"Declined {action or 'a request'} — the permission mode does not allow it",
+                tr("Declined {action} — the permission mode does not allow it", action=action)
+                if action
+                else tr("Declined a request — the permission mode does not allow it"),
             )
 
     def _v2_form(self, form: object) -> None:
@@ -590,9 +614,12 @@ class Opencode2Turn:
         if asked:
             self._on_activity("tool", ab.questions.question_summary(asked, answers))
         if answers is None:
-            if self._v2_send("DELETE", path, None, "a question"):
+            if self._v2_send("DELETE", path, None, is_question=True):
                 self._v2_declined = True
             return
         self._v2_send(
-            "POST", f"{path}/reply", {"answer": opencode2.form_answer(form, answers)}, "a question"
+            "POST",
+            f"{path}/reply",
+            {"answer": opencode2.form_answer(form, answers)},
+            is_question=True,
         )

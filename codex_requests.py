@@ -7,10 +7,14 @@ and question dialogs; the worker does the sending.
 from __future__ import annotations
 
 import collections
+import math
+import re
 from typing import Optional, Sequence
+from urllib.parse import urlsplit
 
 import agent_backends
 from questions import Question, QuestionOption
+from localization import tr
 
 # Auto-review denials kept per conversation for /approve, as Codex's own CLI does.
 DENIALS_KEPT = 10
@@ -24,7 +28,11 @@ def _dict(value: object) -> dict:
 # ----- approvals -----
 
 
-FILE_CHANGE_WORDS = {"add": "Added", "delete": "Deleted", "update": "Edited"}
+FILE_CHANGE_LINES = {
+    "add": "Added: {path}",
+    "delete": "Deleted: {path}",
+    "update": "Edited: {path}",
+}
 # Of a change's text, how much the permission dialog shows.
 _SHOWN_CHANGE = 20_000
 
@@ -39,8 +47,8 @@ def file_change_lines(changes: object) -> list[str]:
         kind = change.get("kind")
         moved = _dict(kind).get("move_path")
         word = str(_dict(kind).get("type") or kind or "")
-        line = f"{FILE_CHANGE_WORDS.get(word, 'Changed')}: {path}"
-        lines.append(f"{line}, moved to {moved}" if moved else line)
+        line = tr(FILE_CHANGE_LINES.get(word, "Changed: {path}"), path=path)
+        lines.append(tr("{line}, moved to {moved}", line=line, moved=moved) if moved else line)
     return lines
 
 
@@ -53,7 +61,7 @@ def approval_request(
         params["command"] = agent_backends.codex_command(params["command"])
     network = _dict(params.get("networkApprovalContext"))
     if network.get("host"):
-        tool = f"network access to {network['host']}"
+        tool = tr("network access to {host}", host=network["host"])
     else:
         tool = str(params.get("command") or params.get("tool") or kind)
     payload = {key: params[key] for key in ("command", "cwd", "reason") if params.get(key)}
@@ -66,7 +74,9 @@ def approval_request(
             if _dict(change).get("path") and change.get("diff")
         )
         payload["changes"] = (
-            text if len(text) <= _SHOWN_CHANGE else f"{text[:_SHOWN_CHANGE]}\n(more not shown)"
+            text
+            if len(text) <= _SHOWN_CHANGE
+            else tr("{value}\n(more not shown)", value=text[:_SHOWN_CHANGE])
         )
     if network.get("host"):
         payload["network"] = f"{network.get('protocol') or ''} {network['host']}".strip()
@@ -135,16 +145,24 @@ def approval_decision(answer: object, suggestions: Sequence[dict]) -> object:
     return "accept"
 
 
+def _access_line(access: str, path: object) -> str:
+    if access == "read":
+        return tr("Read {path}", path=path)
+    if access == "write":
+        return tr("Write {path}", path=path)
+    return f"{access.capitalize()} {path}".strip()
+
+
 def permission_lines(permissions: dict) -> str:
     """Extra permissions asked for, one per line."""
     lines = []
     if _dict(permissions.get("network")).get("enabled"):
-        lines.append("Network access")
+        lines.append(tr("Network access"))
     files = _dict(permissions.get("fileSystem"))
     for access in ("read", "write"):
         paths = files.get(access)
         for path in paths if isinstance(paths, list) else []:
-            lines.append(f"{access.capitalize()} {path}")
+            lines.append(_access_line(access, path))
     entries = files.get("entries")
     for entry in entries if isinstance(entries, list) else []:
         row = _dict(entry)
@@ -153,11 +171,11 @@ def permission_lines(permissions: dict) -> str:
         named = where.get("path") or where.get("pattern") or special.get("path")
         if not named:
             kind = str(special.get("kind") or "")
-            named = {"project_roots": "the project folder", "root": "the whole disk"}.get(
+            named = {"project_roots": tr("the project folder"), "root": tr("the whole disk")}.get(
                 kind, kind.replace("_", " ")
             )
-        lines.append(f"{str(row.get('access') or '').capitalize()} {named}".strip())
-    return "\n".join(lines) or "Nothing named"
+        lines.append(_access_line(str(row.get("access") or ""), named))
+    return "\n".join(lines) or tr("Nothing named")
 
 
 # ----- MCP elicitation -----
@@ -217,10 +235,61 @@ def tool_approval_result(answer: object) -> dict:
     return result
 
 
+def web_host(url: object) -> str:
+    """Where a server's page really is, or "" for an address not to be opened.
+
+    Nothing that hides where it goes: a name before the host, a backslash, a
+    character nobody sees, letters of another alphabet. Plain http only on
+    this computer.
+    """
+    if not isinstance(url, str) or not url.isascii() or not url.isprintable():
+        return ""
+    if " " in url or "\\" in url:
+        return ""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return ""
+    shown = f"[{host}]" if ":" in host else host
+    if parts.netloc.lower() not in (shown, f"{shown}:{port}"):
+        return ""
+    if not re.fullmatch(r"[a-z0-9._:-]+", host):
+        return ""
+    local = host in ("localhost", "127.0.0.1", "::1")
+    return host if parts.scheme == "https" or (parts.scheme == "http" and local) else ""
+
+
+def can_show_form(schema: object) -> bool:
+    """Whether every field of a form is one the question dialog can ask.
+
+    A form with no fields is a plain yes or no. One with no list of fields is
+    a request gone wrong, and a yes to that would be a yes to anything.
+    """
+    fields = _dict(schema).get("properties")
+    if not isinstance(fields, dict):
+        return False
+    needed = _dict(schema).get("required")
+    if needed is not None and (
+        not isinstance(needed, list)
+        or any(not isinstance(name, str) or name not in fields for name in needed)
+    ):
+        return False
+    return all(
+        isinstance(field, dict)
+        and "properties" not in field
+        and "$ref" not in field
+        and (
+            field.get("type") in ("string", "number", "integer", "boolean") or bool(_choices(field))
+        )
+        for field in fields.values()
+    )
+
+
 def _choices(schema: dict) -> list[tuple[str, object]]:
     """(shown, sent) for each value a field offers; empty for a free answer."""
     if schema.get("type") == "boolean":
-        return [("Yes", True), ("No", False)]
+        return [(tr("Yes"), True), (tr("No"), False)]
     if schema.get("type") == "array":
         schema = _dict(schema.get("items"))
     titled = schema.get("oneOf") or schema.get("anyOf")
@@ -249,7 +318,7 @@ def elicitation_questions(params: dict) -> list[Question]:
         if field.get("description"):
             text += f": {field['description']}"
         if name not in needed:
-            text += " (optional)"
+            text += tr(" (optional)")
         questions.append(
             Question(
                 question=text,
@@ -294,6 +363,8 @@ def elicitation_result(params: dict, answers: Optional[Sequence[Sequence[str]]])
                 try:
                     number = float(part)
                 except ValueError:
+                    return refused
+                if not math.isfinite(number):
                     return refused
                 if field.get("type") == "integer" and not number.is_integer():
                     return refused

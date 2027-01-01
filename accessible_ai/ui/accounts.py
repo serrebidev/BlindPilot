@@ -225,10 +225,10 @@ class AccountEditorDialog(wx.Dialog):
         main_grid = wx.FlexGridSizer(cols=2, vgap=pad, hgap=pad_dialog)
         main_grid.AddGrowableCol(1, 1)
 
-        self.name = self._add_text(main_grid, panel, "Account name:", "Account name")
+        self.name = self._add_text(main_grid, panel, tr("Account name:"), tr("Account name"))
 
         main_grid.Add(wx.StaticText(panel, label=tr("Provider:")), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.provider = wx.Choice(panel, choices=[PROVIDER_LABELS[p] for p in PROVIDER_ORDER])
+        self.provider = wx.Choice(panel, choices=[tr(PROVIDER_LABELS[p]) for p in PROVIDER_ORDER])
         self.provider.SetName(tr("Provider"))
         main_grid.Add(self.provider, 1, wx.EXPAND)
 
@@ -238,13 +238,13 @@ class AccountEditorDialog(wx.Dialog):
         self.api_key.SetName(tr("API key"))
         main_grid.Add(self.api_key, 1, wx.EXPAND)
         self.default_model = self._add_text(
-            main_grid, panel, "Default model, optional:", "Default model"
+            main_grid, panel, tr("Default model, optional:"), tr("Default model")
         )
         self.timeout = self._add_text(
             main_grid,
             panel,
-            "Request timeout in seconds:",
-            "Request timeout in seconds",
+            tr("Request timeout in seconds:"),
+            tr("Request timeout in seconds"),
         )
 
         main_grid.Add(wx.StaticText(panel, label=tr("Streaming:")), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -278,7 +278,9 @@ class AccountEditorDialog(wx.Dialog):
         # A wxStaticBoxSizer's contents must be children of its wxStaticBox, not
         # of the surrounding panel, or wxWidgets warns and the box does not
         # reliably hide its contents with itself.
-        self.compat_box = wx.StaticBoxSizer(wx.VERTICAL, panel, "Custom OpenAI-compatible server")
+        self.compat_box = wx.StaticBoxSizer(
+            wx.VERTICAL, panel, tr("Custom OpenAI-compatible server")
+        )
         compat_parent = self.compat_box.GetStaticBox()
         compat_grid = wx.FlexGridSizer(cols=2, vgap=pad, hgap=pad_dialog)
         compat_grid.AddGrowableCol(1, 1)
@@ -286,15 +288,20 @@ class AccountEditorDialog(wx.Dialog):
         self.base_url = self._add_text(
             compat_grid,
             compat_parent,
-            "Server base URL:",
-            "OpenAI-compatible server base URL",
+            tr("Server base URL:"),
+            tr("OpenAI-compatible server base URL"),
         )
 
         compat_grid.Add(
             wx.StaticText(compat_parent, label=tr("API mode:")), 0, wx.ALIGN_CENTER_VERTICAL
         )
         self.api_mode = wx.Choice(
-            compat_parent, choices=[API_MODE_LABELS[m] for m in API_MODE_ORDER]
+            compat_parent,
+            choices=[
+                # The other modes are the APIs' own names.
+                tr("Automatic") if m == API_MODE_AUTO else API_MODE_LABELS[m]
+                for m in API_MODE_ORDER
+            ],
         )
         self.api_mode.SetName(tr("API mode"))
         compat_grid.Add(self.api_mode, 1, wx.EXPAND)
@@ -313,7 +320,7 @@ class AccountEditorDialog(wx.Dialog):
         self.compat_box.Add(compat_note, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
         outer.Add(self.compat_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad_dialog)
 
-        advanced_box = wx.StaticBoxSizer(wx.VERTICAL, panel, "Advanced request settings")
+        advanced_box = wx.StaticBoxSizer(wx.VERTICAL, panel, tr("Advanced request settings"))
         advanced_parent = advanced_box.GetStaticBox()
         advanced_grid = wx.FlexGridSizer(cols=2, vgap=pad, hgap=pad_dialog)
         advanced_grid.AddGrowableCol(1, 1)
@@ -352,7 +359,7 @@ class AccountEditorDialog(wx.Dialog):
             label=(
                 tr(
                     "API keys are stored in {CREDENTIAL_STORE_NAME}. OpenRouter response caching is always disabled and cached OpenRouter responses are rejected.",
-                    CREDENTIAL_STORE_NAME=CREDENTIAL_STORE_NAME,
+                    CREDENTIAL_STORE_NAME=tr(CREDENTIAL_STORE_NAME),
                 )
             ),
         )
@@ -454,7 +461,7 @@ class AccountEditorDialog(wx.Dialog):
         self.compat_box.ShowItems(is_compatible)
         self.compat_box.GetStaticBox().Show(is_compatible)
 
-        self.provider_note.SetLabel(BUILTIN_PROVIDER_NOTES.get(provider, CUSTOM_PROVIDER_NOTE))
+        self.provider_note.SetLabel(tr(BUILTIN_PROVIDER_NOTES.get(provider, CUSTOM_PROVIDER_NOTE)))
         self.provider_note.Wrap(self.FromDIP(NOTE_WRAP))
         is_chatgpt = provider == PROVIDER_CHATGPT
         self.api_key_label.Show(not is_chatgpt)
@@ -472,11 +479,15 @@ class AccountEditorDialog(wx.Dialog):
         running = self.chatgpt_cancel is not None
         session = self._chatgpt_signed_in()
         if running:
-            status = "Waiting for you to finish signing in in your browser."
+            status = tr("Waiting for you to finish signing in in your browser.")
         elif session:
-            status = f"Signed in as {session.get('email') or 'your ChatGPT account'}."
+            status = (
+                tr("Signed in as {email}.", email=session["email"])
+                if session.get("email")
+                else tr("Signed in as your ChatGPT account.")
+            )
         else:
-            status = "Not signed in."
+            status = tr("Not signed in.")
         self.chatgpt_status.SetLabel(status)
         self.chatgpt_button.SetLabel(
             tr("&Cancel sign-in") if running else tr("&Continue with ChatGPT")
@@ -522,7 +533,9 @@ class AccountEditorDialog(wx.Dialog):
         if result is not None and not cancelled:
             if previous.get("client_id"):
                 wx.MessageBox(
-                    f"Signed in to ChatGPT as {result.get('email') or 'your account'}.",
+                    tr("Signed in to ChatGPT as {email}.", email=result["email"])
+                    if result.get("email")
+                    else tr("Signed in to ChatGPT as your account."),
                     "ChatGPT",
                     wx.OK | wx.ICON_INFORMATION,
                     self,
@@ -538,7 +551,7 @@ class AccountEditorDialog(wx.Dialog):
                     tr("You're using your ChatGPT plan"),
                     wx.OK | wx.ICON_INFORMATION,
                 )
-                dialog.SetOKLabel("&Got it")
+                dialog.SetOKLabel(tr("&Got it"))
                 dialog.ShowModal()
                 dialog.Destroy()
         elif error is not None and getattr(error, "code", "") != "cancelled":
@@ -572,10 +585,10 @@ class AccountEditorDialog(wx.Dialog):
         self.chatgpt_session.pop("refresh_token", None)
         self._update_chatgpt_status()
         self.chatgpt_button.SetFocus()
-        text = "Signed out of ChatGPT."
+        text = tr("Signed out of ChatGPT.")
         if not confirmed:
-            text += (
-                " OpenAI did not confirm the sign-out. To be sure, disconnect BlindPilot in "
+            text += " " + tr(
+                "OpenAI did not confirm the sign-out. To be sure, disconnect BlindPilot in "
                 "ChatGPT's settings."
             )
         if had_stored and account_id is not None:
@@ -587,9 +600,9 @@ class AccountEditorDialog(wx.Dialog):
 
             drop = agent_backends.forget_codex_plan_account(int(account_id))
             if drop.choice_cleared:
-                text += " " + CODEX_OWN_LOGIN_AGAIN
+                text += " " + tr(CODEX_OWN_LOGIN_AGAIN)
             if drop.waited:
-                text += " " + CODEX_TURN_WAIT.format(label=self.account.name)
+                text += " " + tr(CODEX_TURN_WAIT, label=self.account.name)
         wx.MessageBox(text, "ChatGPT", wx.OK | wx.ICON_INFORMATION, self)
 
     def on_cancel(self, event: wx.CommandEvent) -> None:
@@ -629,7 +642,9 @@ class AccountEditorDialog(wx.Dialog):
                 return
         elif is_builtin_provider(provider) and not api_key and provider != PROVIDER_OLLAMA:
             wx.MessageBox(
-                f"An API key is required for {PROVIDER_LABELS[provider]}.",
+                tr(
+                    "An API key is required for {provider}.", provider=tr(PROVIDER_LABELS[provider])
+                ),
                 tr("Account Settings"),
                 wx.OK | wx.ICON_ERROR,
                 self,
@@ -655,7 +670,7 @@ class AccountEditorDialog(wx.Dialog):
             headers = json.loads(self.custom_headers.GetValue().strip() or "{}")
             body = json.loads(self.custom_body.GetValue().strip() or "{}")
             if not isinstance(headers, dict) or not isinstance(body, dict):
-                raise ValueError("Custom headers and request body must both be JSON objects.")
+                raise ValueError(tr("Custom headers and request body must both be JSON objects."))
             headers = {str(k): str(v) for k, v in headers.items()}
         except (json.JSONDecodeError, ValueError) as exc:
             wx.MessageBox(
@@ -733,7 +748,7 @@ class AccountEditorDialog(wx.Dialog):
             wx.MessageBox(
                 tr(
                     "Could not store the API key in {CREDENTIAL_STORE_NAME}: {exc}",
-                    CREDENTIAL_STORE_NAME=CREDENTIAL_STORE_NAME,
+                    CREDENTIAL_STORE_NAME=tr(CREDENTIAL_STORE_NAME),
                     exc=exc,
                 ),
                 tr("Account Settings"),
@@ -895,8 +910,8 @@ class AccountsDialog(wx.Dialog):
         say it too, or finding the default means arrowing the whole list and
         listening to a checkbox change behind you.
         """
-        label = f"{account.name}, {PROVIDER_LABELS.get(account.provider, account.provider)}"
-        return f"{label}, default" if account.is_default else label
+        label = f"{account.name}, {tr(PROVIDER_LABELS.get(account.provider, account.provider))}"
+        return tr("{name}, default", name=label) if account.is_default else label
 
     def _sync_default_check(self) -> None:
         """Point the checkbox at whichever account the cursor is on."""
@@ -934,7 +949,7 @@ class AccountsDialog(wx.Dialog):
         so it is not offered. The list is the one the listbox already holds,
         read once for both rather than a second time for this.
         """
-        choices: list[tuple[str, Account | None]] = [(CODEX_LOGIN_LABEL, None)]
+        choices: list[tuple[str, Account | None]] = [(tr(CODEX_LOGIN_LABEL), None)]
         choices.extend(
             (account.name, account)
             for account in self.accounts
@@ -1000,9 +1015,9 @@ class AccountsDialog(wx.Dialog):
         # in a GUI callback, and the window's own menu handlers write this same
         # file the same way. Nothing here waits on anything off this machine.
         said = (
-            f"Codex will use the ChatGPT plan Account {label}."
+            tr("Codex will use the ChatGPT plan Account {label}.", label=label)
             if plan is not None
-            else CODEX_OWN_LOGIN_AGAIN
+            else tr(CODEX_OWN_LOGIN_AGAIN)
         )
         switch = agent_backends.switch_codex_plan_account(plan)
         if switch.waited:
@@ -1011,7 +1026,7 @@ class AccountsDialog(wx.Dialog):
             # promises, and the switch happens once it has. Said, because a
             # switch that silently waits is one nobody knows to wait for.
             if previous is not None:
-                said += " " + CODEX_SWITCH_WAITS.format(label=previous.label)
+                said += " " + tr(CODEX_SWITCH_WAITS, label=previous.label)
         elif switch.saved:
             logger.info(
                 "Codex backend Account is now name=%s", plan.name if plan else CODEX_LOGIN_LABEL
@@ -1019,7 +1034,7 @@ class AccountsDialog(wx.Dialog):
         else:
             # What the choice shows goes back to what is actually saved.
             self._sync_codex_account()
-            said = CODEX_SAVE_FAILED
+            said = tr(CODEX_SAVE_FAILED)
         self._say(said)
         event.Skip()
 
@@ -1086,14 +1101,18 @@ class AccountsDialog(wx.Dialog):
         self.listbox.SetFocus()
         remaining = self.selected()
         self._say(
-            f"Deleted {account.name}."
+            tr("Deleted {name}.", name=account.name)
             if remaining is None
-            else f"Deleted {account.name}. {remaining.name} is selected."
+            else tr(
+                "Deleted {name}. {remaining} is selected.",
+                name=account.name,
+                remaining=remaining.name,
+            )
         )
         if waited:
-            self._say(CODEX_TURN_WAIT.format(label=account.name))
+            self._say(tr(CODEX_TURN_WAIT, label=account.name))
 
-    def _run_model_action(self, success_prefix: str) -> None:
+    def _run_model_action(self, success: Callable[[int], str]) -> None:
         if self.model_action_running:
             return
         account = self.selected()
@@ -1104,10 +1123,10 @@ class AccountsDialog(wx.Dialog):
         def work() -> None:
             try:
                 models = self.model_service.refresh_models(account)
-                wx.CallAfter(self._model_action_done, f"{success_prefix} {len(models)} models.")
+                wx.CallAfter(self._model_action_done, success(len(models)))
             except Exception as exc:
                 logger.exception("Model action failed for account name=%s", account.name)
-                wx.CallAfter(self._model_action_done, f"Error: {exc}", True)
+                wx.CallAfter(self._model_action_done, tr("Error: {error}", error=exc), True)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1148,7 +1167,13 @@ class AccountsDialog(wx.Dialog):
         event.Skip()
 
     def on_test(self, event: wx.CommandEvent) -> None:
-        self._run_model_action("Connection succeeded. The provider returned")
+        self._run_model_action(
+            lambda count: tr(
+                "Connection succeeded. The provider returned {count} models.", count=count
+            )
+        )
 
     def on_refresh(self, event: wx.CommandEvent) -> None:
-        self._run_model_action("Model list refreshed with")
+        self._run_model_action(
+            lambda count: tr("Model list refreshed with {count} models.", count=count)
+        )

@@ -63,14 +63,15 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             pending = self._shown = self._pending()
             self.list.Clear()
             for text, _files, _backend in pending:
-                self.list.Append(text if text and text.strip() else "Attached files")
+                self.list.Append(text if text and text.strip() else tr("Attached files"))
             paused = bool(getattr(self._panel, "_queue_paused", False))
             self.pause.SetLabel(tr("Res&ume queue") if paused else tr("&Pause queue"))
             for button in (self.edit, self.now, self.remove):
                 button.Enable(bool(pending))
             self.clear.Enable(bool(pending))
             self.status.SetLabel(
-                f"{len(pending)} waiting." + (" The queue is paused." if paused else "")
+                tr("{count} waiting.", count=len(pending))
+                + (" " + tr("The queue is paused.") if paused else "")
             )
 
         def _one(self):
@@ -132,7 +133,7 @@ def show_queue_dialog(parent, panel, speak: Callable[[str], None]) -> None:
             self._panel._pending_messages = kept
             if not kept:
                 self._panel._queue_paused = False
-            speak(f"Removed {len(pending) - len(kept)} queued messages.")
+            speak(tr("Removed {count} queued messages.", count=len(pending) - len(kept)))
             self._refresh()
 
         def _clear(self, _event) -> None:

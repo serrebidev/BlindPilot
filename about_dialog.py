@@ -79,9 +79,9 @@ def serrebi_links(github_repo, forgejo_repo, branch="main"):
     return [
         (f"GitHub: {github_repo}", f"https://github.com/{github_repo}"),
         (f"Forgejo: {forgejo_repo}", forgejo),
-        ("Projects: projects.serrebiradio.com", "https://projects.serrebiradio.com"),
+        (tr("Projects: projects.serrebiradio.com"), "https://projects.serrebiradio.com"),
         ("Telegram: SerrebiProjects", "https://t.me/SerrebiProjects"),
-        ("Full credits (CREDITS.md)", f"{forgejo}/src/branch/{branch}/CREDITS.md"),
+        (tr("Full credits (CREDITS.md)"), f"{forgejo}/src/branch/{branch}/CREDITS.md"),
     ]
 
 

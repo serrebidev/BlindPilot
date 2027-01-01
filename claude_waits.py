@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import weakref
+from localization import tr
 
 TOOLS = {"ScheduleWakeup", "CronCreate", "CronDelete", "Monitor"}
 _lock = threading.Lock()
@@ -28,15 +29,18 @@ class Waits:
             if not params.get("stop") and isinstance(delay, (int, float)):
                 delay = max(60, min(3600, delay))
                 when = time.strftime("%H:%M", time.localtime(time.time() + delay))
-                self.checks["loop"] = (now + delay + 600, f"Scheduled check at {when}")
+                self.checks["loop"] = (
+                    now + delay + 600,
+                    tr("Scheduled check at {when}", when=when),
+                )
         elif len(self.checks) < 50:
             if name == "CronCreate":
                 match = re.search(r"\btask\s+([\w-]+)", result, re.I)
                 key = match[1] if match else result[:100]
-                label = f"Scheduled check ({params.get('cron', '')})"
+                label = tr("Scheduled check ({cron})", cron=params.get("cron", ""))
             else:
                 key = "watch:" + str(params.get("description", ""))[:100]
-                label = f"Watching {key[6:]}"
+                label = tr("Watching {what}", what=key[6:])
             self.checks[key] = (now + 7 * 86400, label)
 
     def reserve(self, remote: bool, hours: int, limit: int) -> str:
@@ -49,14 +53,16 @@ class Waits:
             deadline = now + hours * 3600 if hours else 0.0
             if hours:
                 when = time.strftime("%H:%M", time.localtime(time.time() + hours * 3600))
-                parts.insert(0, f"Remote Control online until {when}")
+                parts.insert(0, tr("Remote Control online until {when}", when=when))
         with _lock:
             self.until = 0.0
             self.status = ""
             if not deadline:
                 return ""
             if sum(other.until > now for other in _slots) >= limit:
-                return "Claude tab limit reached. This tab will not stay open for checks or Remote Control."
+                return tr(
+                    "Claude tab limit reached. This tab will not stay open for checks or Remote Control."
+                )
             _slots.add(self)
             self.until = deadline
             self.status = ". ".join(parts) + "."
@@ -70,5 +76,5 @@ def peer_message(event: dict) -> str:
     body = origin.get("body")
     if not isinstance(body, str) or not body.strip():
         return ""
-    name = " ".join(str(origin.get("name") or "another Claude session").split())[:100]
-    return f"From {name}: {body.strip()}"
+    name = " ".join(str(origin.get("name") or tr("another Claude session")).split())[:100]
+    return tr("From {name}: {body}", name=name, body=body.strip())

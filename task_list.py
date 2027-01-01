@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from localization import tr
 
 PENDING, IN_PROGRESS, COMPLETED = "pending", "in_progress", "completed"
 _SPOKEN = {PENDING: "To do", IN_PROGRESS: "In progress", COMPLETED: "Done"}
@@ -141,7 +142,8 @@ class TaskList:
     def lines(self) -> list[str]:
         """'1. Done: Write the tests', one per step, in the agent's order."""
         return [
-            f"{n}. {_SPOKEN[task.status]}: {task.subject}" for n, task in enumerate(self.tasks, 1)
+            f"{n}. {tr(_SPOKEN[task.status])}: {task.subject}"
+            for n, task in enumerate(self.tasks, 1)
         ]
 
     def progress(self) -> str:
@@ -149,6 +151,8 @@ class TaskList:
         if not self.tasks:
             return ""
         done = sum(task.status == COMPLETED for task in self.tasks)
-        said = f"Tasks: {done} of {len(self.tasks)} done."
+        said = tr("Tasks: {done} of {count} done.", done=done, count=len(self.tasks))
         current = next((task for task in self.tasks if task.status == IN_PROGRESS), None)
-        return f"{said} In progress: {current.subject}." if current else said
+        if current:
+            said += " " + tr("In progress: {subject}.", subject=current.subject)
+        return said

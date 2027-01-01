@@ -227,6 +227,27 @@ def assign(chosen: dict[str, str], rows: Sequence[Command], name: str, key: str)
     return after
 
 
+def press_shifted_digit(frame: wx.Frame, event: wx.KeyEvent) -> bool:
+    """Run the menu command of a key such as Ctrl+Shift+4 on Linux; True when one ran.
+
+    GTK reads that key as Ctrl+Shift+$, so its menus never match it. Called
+    before they see the key, so a keyboard they do match runs it once.
+    """
+    chord = of_event(event) if "gtk3" in wx.PlatformInfo else None
+    bar = frame.GetMenuBar() if chord else None
+    if not chord or not bar or not chord[0] & wx.ACCEL_SHIFT or chr(chord[1]) not in "0123456789":
+        return False
+    for index in range(bar.GetMenuCount()):
+        for item, _path in _items(bar.GetMenu(index), ""):
+            if item.IsEnabled() and parse(item.GetItemLabel().partition("\t")[2]) == chord:
+                if item.IsCheckable():
+                    item.Check(item.GetKind() == wx.ITEM_RADIO or not item.IsChecked())
+                command = wx.CommandEvent(wx.wxEVT_MENU, item.GetId())
+                command.SetInt(int(item.IsCheckable() and item.IsChecked()))
+                return bool(frame.ProcessEvent(command))
+    return False
+
+
 def owner(chosen: dict[str, str], rows: Sequence[Command], chord: Chord) -> Optional[Command]:
     return next((r for r in rows if parse(chosen.get(r.name, r.default)) == chord), None)
 

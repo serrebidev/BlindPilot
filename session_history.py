@@ -79,6 +79,7 @@ from agent_backends import (
 )
 from markdown_rows import strip_noise
 from task_list import CLAUDE_TASK_TOOLS, TaskList
+from localization import tr
 
 # How long a title may be before it is cut. Long enough to tell two similar
 # conversations apart when they are read out, short enough that arrowing
@@ -1260,9 +1261,9 @@ def _museai_entries(cwd: Optional[str]) -> List[HistoryEntry]:
                 backend=BACKEND_MUSEAI,
                 session_id=session_id,
                 title=(
-                    "Main chat"
+                    tr("Main chat")
                     if chat.get("thread") is False
-                    else make_title(str(chat.get("title") or "")) or "Untitled muse.ai chat"
+                    else make_title(str(chat.get("title") or "")) or tr("Untitled muse.ai chat")
                 ),
                 path="",
                 modified=stamp,
@@ -1421,7 +1422,7 @@ def _freebuff_desktop_entries(cwd: Optional[str]) -> List[HistoryEntry]:
                 HistoryEntry(
                     backend=BACKEND_FREEBUFF,
                     session_id=str(row["id"]),
-                    title=make_title(str(row["title"] or "")) or "FreeBuff Desktop thread",
+                    title=make_title(str(row["title"] or "")) or tr("FreeBuff Desktop thread"),
                     path=str(db),
                     modified=float(row["updated_at"] or 0) / 1000,
                     cwd=session_cwd,
@@ -2175,20 +2176,20 @@ def describe_age(modified: float, now: Optional[float] = None) -> str:
     once the relative form stops being useful.
     """
     if not modified:
-        return "unknown"
+        return tr("unknown")
     now = time.time() if now is None else now
     seconds = now - modified
     if seconds < 60:
-        return "just now"
+        return tr("just now")
     minutes = int(seconds // 60)
     if minutes < 60:
-        return "1 minute ago" if minutes == 1 else f"{minutes} minutes ago"
+        return tr("1 minute ago") if minutes == 1 else tr("{count} minutes ago", count=minutes)
     hours = int(seconds // 3600)
     if hours < 24:
-        return "1 hour ago" if hours == 1 else f"{hours} hours ago"
+        return tr("1 hour ago") if hours == 1 else tr("{count} hours ago", count=hours)
     days = int(seconds // 86400)
     if days == 1:
-        return "yesterday"
+        return tr("yesterday")
     if days < 7:
-        return f"{days} days ago"
+        return tr("{count} days ago", count=days)
     return time.strftime("%d %B %Y", time.localtime(modified))

@@ -61,7 +61,6 @@ from process_utils import (
     windows_shutdown_words,
 )
 from commandcode_router import (
-    LIMIT_LABELS,
     Route,
     best_free_model,
     record_capacity_hit,
@@ -73,6 +72,7 @@ from commandcode_router import (
 )
 from hermes_backend import STDERR_KEEP_LINES
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 # The window's permission vocabulary translated to Command Code's. "bypass" has
 # no --permission-mode value at all -- it is the launch-only --yolo flag -- so
@@ -193,12 +193,10 @@ COMMANDCODE_MAX_TURNS = 500
 # than failing, so the note is what a listener hears when there is an answer to
 # keep, and the failure is for a run that had nothing to hand back at all.
 _TURN_LIMIT_NOTE = (
-    f"Command Code stopped at its turn limit of {COMMANDCODE_MAX_TURNS} turns before "
+    "Command Code stopped at its turn limit of {turns} turns before "
     "finishing. What follows is as far as it had got, not a finished answer."
 )
-_TURN_LIMIT_FAILURE = (
-    f"Command Code used all {COMMANDCODE_MAX_TURNS} of its turns without finishing an answer."
-)
+_TURN_LIMIT_FAILURE = "Command Code used all {turns} of its turns without finishing an answer."
 
 # What bypass still does not cover, said once when a turn in bypass mode has a
 # tool refused. Command Code checks the rules and the root/home breaker before
@@ -286,6 +284,11 @@ _CAPACITY_MARKERS = re.compile(r"(?i)(\b429\b|at capacity|limited providers|prov
 
 # Said once when Auto routing was on but a capacity stop could not switch
 # models -- the one retry was already spent, or the turn produced work to keep.
+_FREE_RETRY_NOTICES = {
+    5: "Command Code rate limit reached. Retrying with free model {model}.",
+    10: "Command Code credit limit reached. Retrying with free model {model}.",
+}
+
 _CAPACITY_NO_RETRY = "Command Code providers were at capacity; this turn cannot switch models."
 
 
@@ -512,18 +515,18 @@ class CommandcodeWorker(threading.Thread):
             # raises on the finished answer must not re-announce the turn
             # as failed after it succeeded.
             if not self._failed and not self._clean_end and not self._completed:
-                self._fail(f"Command Code turn failed: {exc}")
+                self._fail(tr("Command Code turn failed: {error}", error=exc))
         finally:
             self._close_process()
             for call_id in self._subagent_calls:
                 # A background agent lives in the process that just ended.
-                self._on_subagent(call_id, "", SUBAGENT_STOPPED, "Stopped when the turn ended")
+                self._on_subagent(call_id, "", SUBAGENT_STOPPED, tr("Stopped when the turn ended"))
             self._on_done()
 
     def _run_compaction(self) -> None:
         """Keep the original session until a summarized replacement is saved."""
         if not self._session_id:
-            self._fail("There is no Command Code conversation to compact.")
+            self._fail(tr("There is no Command Code conversation to compact."))
             return
         prompts = [
             "Summarize this conversation for another coding agent to continue. "
@@ -540,7 +543,9 @@ class CommandcodeWorker(threading.Thread):
             sessions: list[str] = []
             self._on_activity(
                 "tool",
-                "Summarizing conversation" if stage == 0 else "Saving compacted conversation",
+                tr("Summarizing conversation")
+                if stage == 0
+                else tr("Saving compacted conversation"),
             )
             child = CommandcodeWorker(
                 prompts[stage],
@@ -576,7 +581,9 @@ class CommandcodeWorker(threading.Thread):
                 return
             if not answers or not sessions:
                 self._fail(
-                    "Command Code did not save the compacted conversation. The original session is still selected."
+                    tr(
+                        "Command Code did not save the compacted conversation. The original session is still selected."
+                    )
                 )
                 return
             if stage == 0:
@@ -590,7 +597,9 @@ class CommandcodeWorker(threading.Thread):
                 self._remember_session(sessions[-1])
                 self._completed = True
                 self._on_complete(
-                    "Conversation compacted into a new session. The original remains in Recent Conversations."
+                    tr(
+                        "Conversation compacted into a new session. The original remains in Recent Conversations."
+                    )
                 )
 
     def _compaction_child_failed(self, message: str) -> None:
@@ -603,7 +612,7 @@ class CommandcodeWorker(threading.Thread):
         """
         if "found to resume" in message:
             self.lost_session = True
-            self._fail(_COMPACT_SESSION_LOST)
+            self._fail(tr(_COMPACT_SESSION_LOST))
         else:
             self._fail(message)
 
@@ -612,7 +621,7 @@ class CommandcodeWorker(threading.Thread):
             return
         binary = find_backend_cli(BACKEND_COMMANDCODE)
         if not binary:
-            self._fail("Command Code is not installed. Run: npm install -g command-code")
+            self._fail(tr("Command Code is not installed. Run: npm install -g command-code"))
             return
         if self._auto_route and self._prompt and not self._prompt.lstrip().startswith("/"):
             try:
@@ -627,14 +636,16 @@ class CommandcodeWorker(threading.Thread):
                     self._effort = self._effort or chosen.effort
                     note = chosen.describe()
                 elif chosen.cooldown:
-                    note = (
+                    note = tr(
                         "Auto could not confirm a free model during cooldown; "
                         "using the Command Code default."
                     )
                 else:
-                    note = "Auto could not confirm a current model; using the Command Code default."
+                    note = tr(
+                        "Auto could not confirm a current model; using the Command Code default."
+                    )
             except Exception:  # noqa: BLE001 - routing must never stop a turn
-                note = "Auto routing unavailable; using the Command Code default."
+                note = tr("Auto routing unavailable; using the Command Code default.")
             if self._cancelled:
                 return
             self._on_activity("auto_route", note)
@@ -660,11 +671,21 @@ class CommandcodeWorker(threading.Thread):
                 if retry_effort and retry_effort != self._run_effort:
                     self._on_activity(
                         "tool",
-                        f"{self._effort_note} Running the turn with {retry_effort} instead.",
+                        tr(
+                            "{effort_note} Running the turn with {retry_effort} instead.",
+                            effort_note=self._effort_note,
+                            retry_effort=retry_effort,
+                        ),
                     )
                 else:
                     retry_effort = ""
-                    self._on_activity("tool", f"{self._effort_note} Running the turn without one.")
+                    self._on_activity(
+                        "tool",
+                        tr(
+                            "{effort_note} Running the turn without one.",
+                            effort_note=self._effort_note,
+                        ),
+                    )
                 self._close_process()
                 self._reset_run_state()
                 self._run_turn(binary, retry_effort, self._run_model)
@@ -674,7 +695,7 @@ class CommandcodeWorker(threading.Thread):
                 # the same prompt runs as a fresh conversation and its new
                 # session id is reported through on_session as any other.
                 self._session_retried = True
-                self._on_activity("tool", _SESSION_LOST_NOTE)
+                self._on_activity("tool", tr(_SESSION_LOST_NOTE))
                 self._close_process()
                 self._reset_run_state()
                 self._session_id = None
@@ -682,9 +703,11 @@ class CommandcodeWorker(threading.Thread):
                 continue
             if self._capacity_retry is not None and not self._capacity_retried:
                 target = self._capacity_retry
-                notice = (
-                    f"Command Code providers at capacity for {self._capacity_failed_model}. "
-                    f"Retrying with {target.model}."
+                notice = tr(
+                    "Command Code providers at capacity for {capacity_failed_model}. "
+                    "Retrying with {model}.",
+                    capacity_failed_model=self._capacity_failed_model,
+                    model=target.model,
                 )
                 self._rerun_on_model(
                     binary, target, lambda: setattr(self, "_capacity_retried", True), notice
@@ -692,8 +715,13 @@ class CommandcodeWorker(threading.Thread):
                 continue
             if self._free_fallback is not None and not self._free_fallback_retried:
                 target = self._free_fallback
-                limit = LIMIT_LABELS.get(self._free_fallback_code, "provider capacity")
-                notice = f"Command Code {limit} reached. Retrying with free model {target.model}."
+                notice = tr(
+                    _FREE_RETRY_NOTICES.get(
+                        self._free_fallback_code,
+                        "Command Code provider capacity reached. Retrying with free model {model}.",
+                    ),
+                    model=target.model,
+                )
                 self._rerun_on_model(
                     binary, target, lambda: setattr(self, "_free_fallback_retried", True), notice
                 )
@@ -746,7 +774,7 @@ class CommandcodeWorker(threading.Thread):
                 **no_window_kwargs(),
             )
         except (OSError, ValueError) as exc:
-            self._fail(f"Could not start Command Code: {exc}")
+            self._fail(tr("Could not start Command Code: {error}", error=exc))
             return
         self._proc = proc
         # Stop can arrive while Popen is creating the process. cancel() had
@@ -933,7 +961,7 @@ class CommandcodeWorker(threading.Thread):
         elif etype == "tool_queued":
             call_id = str(event.get("toolCallId") or "")
             if call_id:
-                self._tool_names[call_id] = str(event.get("toolName") or "tool")
+                self._tool_names[call_id] = str(event.get("toolName") or tr("tool"))
                 self._tool_subjects[call_id] = _tool_subject(event.get("input"))
                 params = event.get("input")
                 self._tool_inputs[call_id] = params if isinstance(params, dict) else {}
@@ -952,7 +980,7 @@ class CommandcodeWorker(threading.Thread):
             if call_id in self._subagent_calls:
                 self._subagent_calls.discard(call_id)
                 reason = subagent_line(event.get("error") or event.get("hookOutput"))
-                self._on_subagent(call_id, "", SUBAGENT_FAILED, reason or "Failed")
+                self._on_subagent(call_id, "", SUBAGENT_FAILED, reason or tr("Failed"))
             self._tool_refused(event)
         elif etype == "message_end":
             self._end_message(event)
@@ -983,12 +1011,14 @@ class CommandcodeWorker(threading.Thread):
             return
         elif etype == "api_retry":
             reason = str(event.get("error") or "").strip()
-            line = f"Command Code is retrying (attempt {event.get('attempt') or 1})"
+            line = tr(
+                "Command Code is retrying (attempt {attempt})", attempt=event.get("attempt") or 1
+            )
             self._on_activity("tool", f"{line}: {reason}" if reason else line)
         elif etype == "stream_restart":
             self._release_all()
             self._on_activity(
-                "tool", "Command Code lost the connection and is starting this answer again"
+                "tool", tr("Command Code lost the connection and is starting this answer again")
             )
         elif etype == "notice" and str(event.get("message") or "").strip():
             self._on_activity("notice", str(event["message"]).strip())
@@ -1008,14 +1038,16 @@ class CommandcodeWorker(threading.Thread):
         if etype in ("subagent_start", "subagent_progress"):
             self._tool_ran = True
         params = self._tool_inputs.get(call_id, {})
-        kind = str(event.get("subagentType") or "agent")
+        kind = str(event.get("subagentType") or tr("agent"))
         if etype == "subagent_start":
             self._subagent_calls.add(call_id)
             name = subagent_line(params.get("description") or kind, 80)
             task = subagent_line(params.get("prompt") or params.get("task"))
-            self._on_subagent(call_id, name, SUBAGENT_RUNNING, f"Task: {task}" if task else "")
+            self._on_subagent(
+                call_id, name, SUBAGENT_RUNNING, tr("Task: {task}", task=task) if task else ""
+            )
         elif etype == "subagent_progress":
-            tool = str(event.get("toolName") or "tool")
+            tool = str(event.get("toolName") or tr("tool"))
             # The child's input arrives as its one telling value, a string.
             tool_input = event.get("toolInput")
             if not isinstance(tool_input, dict):
@@ -1031,7 +1063,9 @@ class CommandcodeWorker(threading.Thread):
             self._subagent_calls.discard(call_id)
             tokens = event.get("tokensUsed")
             line = (
-                f"Finished, {tokens} tokens" if isinstance(tokens, int) and tokens else "Finished"
+                tr("Finished, {tokens} tokens", tokens=tokens)
+                if isinstance(tokens, int) and tokens
+                else tr("Finished")
             )
             self._on_subagent(call_id, "", SUBAGENT_COMPLETED, line)
 
@@ -1056,7 +1090,7 @@ class CommandcodeWorker(threading.Thread):
 
     def _tool_running(self, event: dict) -> None:
         call_id = str(event.get("toolCallId") or "")
-        name = str(event.get("toolName") or self._tool_names.get(call_id, "tool"))
+        name = str(event.get("toolName") or self._tool_names.get(call_id, tr("tool")))
         params = dict(self._tool_inputs.get(call_id, {}))
         # Usually null; when set it is the best detail for a tool with no
         # phrasing of its own.
@@ -1085,11 +1119,15 @@ class CommandcodeWorker(threading.Thread):
         was refused without saying which one.
         """
         call_id = str(event.get("toolCallId") or "")
-        name = str(event.get("toolName") or self._tool_names.get(call_id, "tool"))
+        name = str(event.get("toolName") or self._tool_names.get(call_id, tr("tool")))
         subject = self._tool_subjects.get(call_id, "")
-        line = f"Refused: {name}: {subject}" if subject else f"Refused: {name}"
+        line = (
+            tr("Refused: {name}: {reason}", name=name, reason=subject)
+            if subject
+            else tr("Refused: {name}", name=name)
+        )
         if name in _WITHHELD_HEADLESS_TOOLS:
-            line += " — Command Code withholds this tool from a headless run."
+            line += tr(" — Command Code withholds this tool from a headless run.")
         self._last_refusal = line
         self._on_activity("tool", line)
         self._say_bypass_gap()
@@ -1102,20 +1140,30 @@ class CommandcodeWorker(threading.Thread):
         ``hookOutput``, which is the sentence worth repeating.
         """
         call_id = str(event.get("toolCallId") or "")
-        name = str(event.get("toolName") or self._tool_names.get(call_id, "tool"))
+        name = str(event.get("toolName") or self._tool_names.get(call_id, tr("tool")))
         blocked = "hookOutput" in event
         detail = str(event.get("hookOutput") or event.get("error") or "").strip()
         first = detail.splitlines()[0][:200] if detail else ""
-        verb = "Blocked" if blocked else "Failed"
         print_mode = blocked and _PRINT_MODE_BLOCK in detail
         if print_mode:
             first = self._tool_subjects.get(call_id, "")
-        line = f"{verb}: {name}: {first}" if first else f"{verb}: {name}"
+        if blocked:
+            line = (
+                tr("Blocked: {name}: {reason}", name=name, reason=first)
+                if first
+                else tr("Blocked: {name}", name=name)
+            )
+        else:
+            line = (
+                tr("Failed: {name}: {reason}", name=name, reason=first)
+                if first
+                else tr("Failed: {name}", name=name)
+            )
         self._last_refusal = line
         self._on_activity("tool", line)
         if print_mode and not self._block_note_said:
             self._block_note_said = True
-            self._on_activity("notice", _PRINT_MODE_BLOCK_NOTE)
+            self._on_activity("notice", tr(_PRINT_MODE_BLOCK_NOTE))
         if blocked:
             self._say_bypass_gap()
 
@@ -1124,14 +1172,14 @@ class CommandcodeWorker(threading.Thread):
         if self._gap_note_said or self._permission_mode != _BYPASS_MODE:
             return
         self._gap_note_said = True
-        self._on_activity("tool", _BYPASS_GAP_NOTE)
+        self._on_activity("tool", tr(_BYPASS_GAP_NOTE))
 
     def _say_capacity_no_retry(self) -> None:
         """Explain, once a turn, why a capacity stop could not switch models."""
         if self._capacity_note_said or not self._auto_free_fallback:
             return
         self._capacity_note_said = True
-        self._on_activity("notice", _CAPACITY_NO_RETRY)
+        self._on_activity("notice", tr(_CAPACITY_NO_RETRY))
 
     def _note_context_usage(self, usage: object) -> None:
         """Remember the context size the last model request carried.
@@ -1209,7 +1257,7 @@ class CommandcodeWorker(threading.Thread):
             # one automatic free-model retry. Do not fail until _finish.
             # An unknown subtype lands here too: the protocol naming
             # something new must not be read as a finished answer.
-            self._result_error = self._error_text(frame) or "Command Code reported an error."
+            self._result_error = self._error_text(frame) or tr("Command Code reported an error.")
             return
         if subtype == "max_turns":
             # Out of turns, which is not the same as a failed turn: print mode
@@ -1220,12 +1268,12 @@ class CommandcodeWorker(threading.Thread):
             final = str(frame.get("finalText") or "").strip()
             text = final or "".join(self._assistant_parts).strip()
             if not text:
-                self._fail(_TURN_LIMIT_FAILURE)
+                self._fail(tr(_TURN_LIMIT_FAILURE, turns=COMMANDCODE_MAX_TURNS))
                 return
             # Kept, not discarded, and said before the answer is settled so it
             # is not mistaken for a finished one - the same treatment a FreeBuff
             # turn cut off at its hour gets.
-            self._on_activity("notice", _TURN_LIMIT_NOTE)
+            self._on_activity("notice", tr(_TURN_LIMIT_NOTE, turns=COMMANDCODE_MAX_TURNS))
             self._completed = True
             self._on_complete(text)
             return
@@ -1235,7 +1283,7 @@ class CommandcodeWorker(threading.Thread):
         final = str(frame.get("finalText") or "").strip()
         text = final or "".join(self._assistant_parts).strip()
         self._completed = True
-        self._on_complete(text or "Finished with nothing to say.")
+        self._on_complete(text or tr("Finished with nothing to say."))
 
     def _permission_stopped(self, frame: dict) -> None:
         """A refusal nobody could answer ended the run, and the answer it made
@@ -1253,13 +1301,13 @@ class CommandcodeWorker(threading.Thread):
         failure it used to be reported as every time.
         """
         self._say_bypass_gap()
-        lead = f"{self._last_refusal} — " if self._last_refusal else ""
+        lead = tr("{refusal} — ", refusal=self._last_refusal) if self._last_refusal else ""
         final = str(frame.get("finalText") or "").strip()
         text = final or "".join(self._assistant_parts).strip()
         if not text:
-            self._fail(f"{lead}{_PERMISSION_STOP_FAILURE}")
+            self._fail(lead + tr(_PERMISSION_STOP_FAILURE))
             return
-        self._on_activity("notice", f"{lead}{_PERMISSION_STOP_NOTE}")
+        self._on_activity("notice", lead + tr(_PERMISSION_STOP_NOTE))
         self._completed = True
         self._on_complete(text)
 
@@ -1286,7 +1334,7 @@ class CommandcodeWorker(threading.Thread):
                 self._release_all()
                 text = "".join(self._assistant_parts).strip()
                 self._completed = True
-                self._on_complete(text or "Stopped")
+                self._on_complete(text or tr("Stopped"))
             return
         if code == 0 and self._run_model:
             try:
@@ -1302,8 +1350,10 @@ class CommandcodeWorker(threading.Thread):
                 # would walk straight back into the same stop.
                 self._on_activity(
                     "notice",
-                    "Command Code's cooldown could not be recorded; paid models "
-                    "may be chosen again before the limit actually resets.",
+                    tr(
+                        "Command Code's cooldown could not be recorded; paid models "
+                        "may be chosen again before the limit actually resets."
+                    ),
                 )
         if self._completed or self._failed:
             return
@@ -1352,7 +1402,7 @@ class CommandcodeWorker(threading.Thread):
                         self._free_fallback_code = code or 0
                         return
                     self._on_activity(
-                        "notice", "Auto free retry unavailable: no confirmed free model."
+                        "notice", tr("Auto free retry unavailable: no confirmed free model.")
                     )
             else:
                 # Otherwise fall through: the stop is reported like any other
@@ -1365,11 +1415,17 @@ class CommandcodeWorker(threading.Thread):
                 self._free_fallback = fallback
                 self._free_fallback_code = code or 0
                 return
-            self._on_activity("notice", "Auto free retry unavailable: no confirmed free model.")
+            self._on_activity("notice", tr("Auto free retry unavailable: no confirmed free model."))
         elif self._auto_free_fallback and code in (5, 10) and not self._free_fallback_retried:
-            reason = "already ran a tool" if self._tool_ran else "already produced an answer"
-            self._on_activity("notice", f"Auto free retry skipped: this turn {reason}.")
+            self._on_activity(
+                "notice",
+                tr("Auto free retry skipped: this turn already ran a tool.")
+                if self._tool_ran
+                else tr("Auto free retry skipped: this turn already produced an answer."),
+            )
         message = _EXIT_MESSAGES.get(code) if code is not None else None
+        if message:
+            message = tr(message, turns=COMMANDCODE_MAX_TURNS)
         if self._result_error:
             message = f"{message} {self._result_error}" if message else self._result_error
         if message is None:
@@ -1377,17 +1433,21 @@ class CommandcodeWorker(threading.Thread):
             if shutdown:
                 message = shutdown
             else:
-                message = "Command Code stopped before the turn completed"
+                message = tr("Command Code stopped before the turn completed")
                 # A missing code and a clean exit 0 with no result line say
                 # different things to whoever debugs them, so both are named.
-                message += f" (exit code {code})." if code is not None else "."
+                message += tr(" (exit code {code}).", code=code) if code is not None else "."
         detail = self._error_tail()
         if self._result_error and self._result_error in detail:
             detail = ""
         if detail:
             message = f"{message} {detail}"
         if self._free_fallback_retried:
-            message = f"Command Code's free fallback {self._run_model} also failed: {message}"
+            message = tr(
+                "Command Code's free fallback {run_model} also failed: {message}",
+                run_model=self._run_model,
+                message=message,
+            )
         self._fail(message[:600])
 
     def _safe_to_replay(self) -> bool:
@@ -1543,7 +1603,7 @@ def _tool_label(name: str, params: dict) -> str:
     if name == "read_directory":
         path = str(params.get("path") or "").rstrip("/\\")
         folder = os.path.basename(path)
-        return f"Listing {folder}" if folder else "Listing a folder"
+        return tr("Listing {folder}", folder=folder) if folder else tr("Listing a folder")
     return _tool_use_label(_CLAUDE_TOOL_NAMES.get(name, name), params)
 
 

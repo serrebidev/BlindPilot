@@ -1,3 +1,18 @@
+# BlindPilot 0.86.0
+
+- BlindPilot checks installed agents for updates shortly after startup and every six hours. Running tasks finish first. If you send a message during an update, it waits until the update finishes. To opt out, clear **Keep installed agents updated automatically** in Preferences, Agents. SerrebiOS continues to manage its own packages.
+- An old Codex can make GPT-6.3 Astra look unavailable on your ChatGPT account. BlindPilot checks for a newer Codex when this happens. When you hear that Codex has updated, send the message again. Manage Backends also offers manual updates for all eleven agents.
+- Chat keeps partial replies after Stop or an error. Search Models filters the list as you type. Ctrl+F9 changes thinking effort, and Ctrl+I reports usage when available. You can copy code blocks, hear sound cues and enable automatic titles in Preferences, General. Titles use an extra request per chat.
+- Claude Chat can give longer answers. DeepSeek follow-ups keep the reasoning the service requires. Chat remembers your compaction threshold and uses the model’s context size when available.
+- Claude Code announces retries, model and permission changes, connected tool problems and expiring sign-ins. You can answer a connected tool’s form or review a website request. Session Status can tell you what fills the context.
+- Changed Files works outside Git for edits reported by Claude Code or Codex. New worktrees can start on the latest default branch from origin. Ctrl+Shift+4 and other shifted number shortcuts work on Linux.
+- Italian and Polish now cover more than 5,000 interface messages each. Update buttons, Remote Control choices and menu ordering work across languages.
+
+# BlindPilot 0.85.3
+
+- **Polish:** BlindPilot's windows and menus are available in Polish.
+- **Long Claude Code conversations:** a conversation with a transcript over 64 MiB now opens from Recent Conversations instead of looking empty.
+
 # BlindPilot 0.85.2
 
 - **SerrebiOS and other systems that install BlindPilot from the SerrebiOS DNF repository:** BlindPilot no longer updates itself there. New versions come with your system's software updates, and Help, Check for Updates says so. Before, its own updater replaced files that belong to the system package. Nothing changes on Windows, on the Mac, or for a copy you downloaded yourself.

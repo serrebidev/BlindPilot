@@ -486,3 +486,33 @@ def test_a_restored_database_starts_the_open_chat_afresh(tmp_path: Path) -> None
     finally:
         frame.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_a_once_only_notice_is_given_once_for_each_conversation(frame, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from accessible_ai.models import GenerationSettings, StreamEvent
+    from accessible_ai.ui import chat_panel
+
+    db, account, _other = _seeded(tmp_path)
+    panel = _panel(frame, db)
+    notice = StreamEvent("status", "No thinking.", metadata={"once": "thinking_off"})
+    panel.generation_service = SimpleNamespace(generate=lambda *a, **k: iter([notice]))
+    given: list[tuple] = []
+    monkeypatch.setattr(panel, "_report_generation_status", lambda *args: given.append(args))
+    monkeypatch.setattr(panel, "_generation_finished", lambda error: given.append(("end", error)))
+    monkeypatch.setattr(chat_panel, "_NOTICES_GIVEN", set())
+    monkeypatch.setattr(chat_panel.wx, "CallAfter", lambda call, *args: call(*args))
+    # Run the worker in place, so each turn is over before the next.
+    monkeypatch.setattr(
+        chat_panel.threading,
+        "Thread",
+        lambda target, daemon: SimpleNamespace(start=target),
+    )
+    for conversation in (1, 1, 2):
+        panel.current_conversation_id = conversation
+        panel._start_generation(
+            account, "a/one", GenerationSettings("a/one", []), regenerating=False
+        )
+    shown = ("No thinking.", True, False)
+    assert given == [shown, ("end", None), ("end", None), shown, ("end", None)]

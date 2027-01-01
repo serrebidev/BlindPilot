@@ -211,7 +211,9 @@ Ctrl+Shift+S searches the messages of every past conversation, from every backen
 
 ### New Session
 
-The folder box starts on the folder you opened last, and Up and Down go through the others you've used, newest first. From GitHub (Alt+H) lists your GitHub repositories, or lets you type owner/name, and clones it into your projects folder if it isn't there yet; it needs the GitHub CLI (gh), signed in. Tick Work in a new git worktree (Alt+W) and type a branch name to work on a copy of the repository on that branch, next to the original, so your own folder is left alone. An existing branch is checked out; a new name makes the branch.
+The folder box starts on the folder you opened last, and Up and Down go through the others you've used, newest first. From GitHub (Alt+H) lists your GitHub repositories, or lets you type owner/name, and clones it into your projects folder if it isn't there yet; it needs the GitHub CLI (gh), signed in. Tick Work in a new git worktree (Alt+W) and type a branch name to work on a copy of the repository on that branch, next to the original, so your own folder is left alone. An existing branch is checked out; a new name makes the branch. For a new branch, choose whether to start from the current checkout or the latest default branch on origin. If BlindPilot cannot fetch that branch, it starts from the current checkout and tells you why.
+
+After Claude Code or Codex edits files, live activity includes a summary before the answer. Press Ctrl+Shift+D for Changed Files. Outside a Git repository, the list covers edits the agent reported in this tab. It cannot detect other changes on disk.
 
 ### Agent conversations
 
@@ -316,6 +318,8 @@ The System Speech voice list (under Options) includes the platform voices plus, 
 
 ### Questions and permissions
 
+Claude Code names the subagent asking for permission when it supplies a name. A connected tool can ask you to fill in a form or open a page. Check the site and address before allowing it. Escape declines the request. In Chat Permissions, BlindPilot separates project rules that Claude Code ignores until you trust the folder.
+
 When an agent asks you something, you get a dialog. If it writes a question into its answer instead of asking properly, BlindPilot notices that too and opens the same dialog. What you type goes back as your next message. A friendly "Want me to run the tests too?" at the end of a finished task is left alone. Turn the whole thing off under Options if you'd rather a task just end. With several questions, Send answers stops once at any you have not been to and says the answer it would send.
 
 Some answers carry a preview: a longer sketch of what choosing that one would mean. When any answer in a question has one, a Preview box under the answers shows the preview of the answer you are on, and follows as you move.
@@ -365,6 +369,8 @@ It also shows what your tabs on API credits have cost. Set Starting Balance take
 
 ## Things to know about each agent
 
+Claude Code announces retries, model changes and permission mode changes. Turn Status repeats a pending retry. Session Status includes a breakdown of context use when Claude provides it. If Claude reports an end date for your sign-in, BlindPilot warns you up to five days ahead. Run `claude auth login` in a terminal to renew it.
+
 **Automatic switching is on by default for coding sessions.** When a backend reports exhausted credits or a plan limit, BlindPilot checks other installed backends for a sign-in and permission controls. It retries once in the same tab and folder. The new provider receives the request, its attachments, excerpts from up to four recent exchanges and available partial output. It may charge your account. BlindPilot asks the new agent to check existing work before repeating actions. Review any external actions the first agent may already have taken.
 
 Press Stop during the check to cancel. To turn switching off, clear **Switch to another signed-in backend when credits run out** in Preferences. Drafts stay in the prompt. Queued messages stay paused on their original backend. Slash commands and agent relays do not switch automatically. The separate Auto-continue preference controls waiting for Claude Code or Codex when switching is off or no alternative is available.
@@ -387,13 +393,19 @@ Left and Right switch message groups in the Agent and Chat lists. Return to All 
 
 ## Chat mode
 
+Choose Chat, Search Models to filter by name or by details such as context size, price or image support. Press Down to reach the matches, then Enter to choose. Ctrl+F9 opens Thinking Effort for the current model. The choices depend on the account and model.
+
+Stop keeps the part of the answer you received and marks it stopped. A reply cut short by an error is marked failed. Both stay in the conversation for follow-up questions. Use the History context menu to copy a code block. Chat follows your sound settings and can read live replies a sentence at a time.
+
+To have the model name new chats, open Preferences, General and enable short titles. This sends the start of each new conversation to the same account in an extra request that can cost credits. A name you type yourself takes precedence.
+
 Options, Message times in lists offers relative or local clock times in both modes. Times are off by default. Restored Agent transcripts without individual timestamps omit them.
 
 In Agent and Chat Recent Conversations, Ctrl+P pins or unpins the selected conversation. Pinned conversations sort first. New Session suggests folders from Codex or Antigravity history after recent folders when using that backend. Antigravity sessions can be previewed and reopened in Recent Conversations.
 
 In Chat, sending text during a reply queues it for the next turn. Ctrl+Shift+Backspace in the message box takes the last queued message back. Stop, a failed reply, or a change of account or model returns pending text to the draft. In the History list, Delete removes one saved message and Shift+Delete removes it and all later messages, including attachments. Both require confirmation.
 
-In Chat, Alt+M focuses History and Alt+W focuses the message box. Ctrl+Shift+C copies the last reply. Ctrl+I reports the selected account, model, history count and speech mode. Ctrl+K compacts a saved chat. The History context menu lets you choose live, completion-only or silent response speech and opt into compaction after 100 entries or at a percentage of the model’s context window. Enter the window size in tokens and a percentage. This estimates one token per four characters of message and system text, excluding attachments. Automatic compaction waits until there are at least eight entries for the percentage option. These choices apply to the current open chat. Compaction sends history to the saved account for summarization and can cost credits. The original stays in Recent Conversations.
+In Chat, Alt+M focuses History and Alt+W focuses the message box. Ctrl+Shift+C copies the last reply. Ctrl+I reports the selected account, model, history count and speech mode. It also reports timing, tokens, context use and cost when available. Read the full message for details about one reply. ChatGPT plan replies have no dollar estimate. Ctrl+K compacts a saved chat. The History context menu lets you choose live, completion-only or silent response speech and opt into compaction after 100 entries or at a percentage of the model’s context window. Choose a percentage. If the model has no known window size, enter it in tokens first. This estimates one token per four characters of message and system text, excluding attachments. Automatic compaction waits until there are at least eight entries for the percentage option. The compaction threshold is saved with the conversation. Compaction sends history to the saved account for summarization and can cost credits. The original stays in Recent Conversations.
 
 Ctrl+Shift+F attaches files. You can also drop files on the prompt or paste files or an image. Alt+N focuses Chat attachments. Delete removes selected files. In Chat Recent Conversations, F2 renames a chat and Ctrl+P pins or unpins it. Pinned chats appear first.
 
@@ -465,6 +477,8 @@ Help, Check for Updates downloads the new version, checks it's the real file, an
 
 To have updates install by themselves, tick Install updates automatically in that window. From then on BlindPilot checks the moment it starts, installs a new version straight away, closes, reopens, and says which version is open. An open conversation closes too, and stays in Recent Conversations. Only a running task, an unsent message, an open window or a call holds the update back, and it installs as soon as they are finished. If a version fails to install, BlindPilot tells you and doesn't try that one by itself again. To stop automatic updates, untick Install updates automatically, without asking, on the General tab in Preferences. On Linux, a copy in a folder you can't write to, such as /opt, still asks for your password.
 
+Your agents are kept current too. BlindPilot looks for new versions shortly after it starts and every six hours, updates every agent you have installed, and says which one changed. It waits for a running task to finish, and a message you send during an update goes right after it. To turn this off, clear Keep installed agents updated automatically on the Agents tab in Preferences.
+
 ## Privacy
 
 BlindPilot has no accounts, tracking, or analytics of its own. It talks to the agents and AI services you set up, each under their own privacy policy, and to GitHub to check for updates. Its log records what the app did, never your prompts, the answers, your files, or your passwords.
@@ -507,7 +521,7 @@ python -m PyInstaller --noconfirm --clean BlindPilot.spec
 
 `BlindPilot.spec` reads the version from `APP_VERSION` in `blindpilot_app.py` and carries the bundle identifier, minimum macOS version, and icon (`tools/make_icon.py` generates the icon files into `packaging/`). The one-directory layout is what lets the updater replace the app after it exits. The Windows installer is `installer/BlindPilot.iss` (Inno Setup).
 
-Push a `v*` tag, then start `.github/workflows/release.yml` on GitHub runners with `gh workflow run release.yml --repo serrebidev/BlindPilot --ref vX.Y.Z`. It runs the tests and the packaged startup checks (`--startup-smoke`, `--startup-gui-smoke`), then publishes the Windows installer, the Windows zip, the Apple Silicon macOS zip, and a SHA-256 file for each on Forgejo. The updater verifies that SHA-256 before installing. macOS builds are ad-hoc signed, not notarized.
+Push a `v*` tag, then start `.github/workflows/release.yml` on GitHub runners with `gh workflow run release.yml --repo serrebidev/BlindPilot --ref vX.Y.Z`. It runs the tests and the packaged startup checks (`--startup-smoke`, `--startup-gui-smoke`), then publishes the Windows installer, the Windows zip, the Apple Silicon macOS zip, the Linux x64 tarball, and a SHA-256 file for each on Forgejo. The updater verifies that SHA-256 before installing. macOS builds are ad-hoc signed, not notarized.
 
 ### How each backend is driven
 

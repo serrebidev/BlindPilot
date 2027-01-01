@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from localization import tr
+
 from accessible_ai.models import (
     Account,
     PROVIDER_CHATGPT,
@@ -77,4 +79,4 @@ def create_provider(account: Account, credentials: CredentialStore) -> BaseProvi
         return OpenAICompatibleProvider(account, credentials)
     if account.provider == PROVIDER_OLLAMA:
         return OllamaProvider(account, credentials)
-    raise ProviderError(f"Unknown provider type: {account.provider}")
+    raise ProviderError(tr("Unknown provider type: {provider}", provider=account.provider))

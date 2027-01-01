@@ -13,6 +13,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
+from localization import tr
 
 
 @dataclass(frozen=True)
@@ -246,7 +247,7 @@ def question_summary(questions: Sequence[Question], answers: Optional[list[list[
     """
     if answers is None:
         asked = " ".join(question.question for question in questions)
-        return f"Question left unanswered: {asked}"
+        return tr("Question left unanswered: {asked}", asked=asked)
     parts = []
     for index, question in enumerate(questions):
         chosen = answers[index] if index < len(answers) else []
@@ -255,13 +256,15 @@ def question_summary(questions: Sequence[Question], answers: Optional[list[list[
             # is read back, copied, and saved, so it gets the fact of an answer
             # and not the answer itself.
             parts.append(
-                f'You answered "{question.question}".'
+                tr('You answered "{question}".', question=question.question)
                 if chosen
-                else f'You left "{question.question}" unanswered.'
+                else tr('You left "{question}" unanswered.', question=question.question)
             )
             continue
-        said = ", ".join(chosen) if chosen else "nothing"
-        parts.append(f'You answered "{question.question}" with "{said}".')
+        said = ", ".join(chosen) if chosen else tr("nothing")
+        parts.append(
+            tr('You answered "{question}" with "{said}".', question=question.question, said=said)
+        )
     return " ".join(parts)
 
 

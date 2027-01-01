@@ -63,7 +63,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             outer = wx.BoxSizer(wx.VERTICAL)
             pad = self.FromDIP(PAD)
             outer.Add(wx.StaticText(self, label=tr("Sound &pack:")), 0, wx.ALL, pad)
-            self.choice = wx.Choice(self, choices=["Built-in"] + self._packs)
+            self.choice = wx.Choice(self, choices=[tr("Built-in")] + self._packs)
             self.choice.SetName(tr("Sound pack"))
             outer.Add(self.choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, pad)
             current = str(_config().get("sound_pack") or "")
@@ -91,7 +91,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             self.CentreOnParent()
 
         def _apply(self, name: str) -> None:
-            if name == "Built-in":
+            if not name:
                 earcons.set_pack(None)
                 saved = _save({"sound_pack": ""})
                 self.status.SetLabel(tr("Built-in sounds."))
@@ -101,15 +101,16 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
             else:
                 earcons.set_pack(str(packs_dir() / name))
                 saved = _save({"sound_pack": name})
-                self.status.SetLabel(f"Sound pack {name}.")
+                self.status.SetLabel(tr("Sound pack {name}.", name=name))
                 speak(
-                    f"Sound pack {name}."
+                    tr("Sound pack {name}.", name=name)
                     if saved
                     else tr("Sound pack {name} (not saved).", name=name)
                 )
 
         def _use(self, _event) -> None:
-            self._apply(self.choice.GetString(self.choice.GetSelection()))
+            index = self.choice.GetSelection()
+            self._apply(self.choice.GetString(index) if index > 0 else "")
 
         def _import(self, _event) -> None:
             dialog = wx.FileDialog(
@@ -117,7 +118,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
                 tr("Import sound pack"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard="Sound packs (*.zip)|*.zip",
+                wildcard=tr("Sound packs") + " (*.zip)|*.zip",
             )
             try:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
@@ -133,7 +134,7 @@ def show_pack_dialog(parent, earcons: Earcons, speak: Callable[[str], None]) -> 
                 return
             note = ""
             if result.unknown:
-                note = " Not installed: " + ", ".join(result.unknown) + "."
+                note = " " + tr("Not installed: {names}.", names=", ".join(result.unknown))
             self.status.SetLabel(
                 tr("Pack {name} imported.{note}", name=result.folder.name, note=note)
             )
@@ -239,7 +240,7 @@ def show_custom_cues_dialog(parent, earcons: Earcons, speak: Callable[[str], Non
                 tr("Choose a sound file"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard=f"Audio files ({wanted})|{wanted}",
+                wildcard=f"{tr('Audio files')} ({wanted})|{wanted}",
             ) as dialog:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
                     return
@@ -287,7 +288,7 @@ def show_speech_dialog(
             self.enabled.SetValue(bool(self._settings.enabled and self._settings.speak_responses))
             outer.Add(self.enabled, 0, wx.ALL, pad)
             outer.Add(wx.StaticText(self, label=tr("&Voice:")), 0, wx.LEFT | wx.RIGHT, pad)
-            self.voice = wx.Choice(self, choices=speech.voices() or ["(none available)"])
+            self.voice = wx.Choice(self, choices=speech.voices() or [tr("(none available)")])
             self.voice.SetName(tr("System speech voice"))
             if self._settings.voice in speech.voices():
                 self.voice.SetSelection(list(speech.voices()).index(self._settings.voice))
@@ -354,7 +355,7 @@ def show_speech_dialog(
             settings = self._current_settings()
             speech.apply(settings)
             cancel = Event()
-            spoken = "BlindPilot system speech test."
+            spoken = tr("BlindPilot system speech test.")
 
             def work() -> None:
                 speech.speak(spoken, cancel)

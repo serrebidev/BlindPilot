@@ -7,6 +7,7 @@ from typing import Callable, Optional
 import agent_backends as ab
 import questions
 from agent_backends import FreebuffTerminal, _TurnWorker
+from localization import tr
 
 
 class FreebuffWorker(_TurnWorker):
@@ -99,7 +100,7 @@ class FreebuffWorker(_TurnWorker):
     def _do_run(self) -> None:
         binary = ab.find_backend_cli(ab.BACKEND_FREEBUFF)
         if not binary:
-            self._fail("FreeBuff is not installed. Run: npm install -g freebuff")
+            self._fail(tr("FreeBuff is not installed. Run: npm install -g freebuff"))
             return
         # Reading the model catalog means scanning the whole of FreeBuff, which
         # is far too slow to do before sending a message. The recorded choice is
@@ -112,10 +113,14 @@ class FreebuffWorker(_TurnWorker):
             if wanted and wanted != self._model:
                 self._tell_model_once(
                     (wanted, self._model),
-                    f"FreeBuff no longer offers {wanted}; using {self._model} instead",
+                    tr(
+                        "FreeBuff no longer offers {wanted}; using {model} instead",
+                        wanted=wanted,
+                        model=self._model,
+                    ),
                 )
         except OSError as exc:
-            self._fail(f"Could not select the FreeBuff model: {exc}")
+            self._fail(tr("Could not select the FreeBuff model: {error}", error=exc))
             return
         models: list[str] = []
         before = ab._freebuff_chat_dirs(self._cwd)
@@ -126,10 +131,12 @@ class FreebuffWorker(_TurnWorker):
         )
         if self._session_id and chat_path is None:
             self._fail(
-                "FreeBuff cannot resume this conversation in its CLI. "
-                "Desktop conversations must be continued in FreeBuff Desktop; "
-                "For a CLI conversation, open its original project folder; "
-                "if it was deleted, start a new conversation."
+                tr(
+                    "FreeBuff cannot resume this conversation in its CLI. "
+                    "Desktop conversations must be continued in FreeBuff Desktop; "
+                    "For a CLI conversation, open its original project folder; "
+                    "if it was deleted, start a new conversation."
+                )
             )
             return
         log_offset = 0
@@ -166,18 +173,23 @@ class FreebuffWorker(_TurnWorker):
             try:
                 read = self._spawn_pty(args)
             except ImportError:
-                package = "pyte" if ab.platform.system() == "Windows" else "pexpect and pyte"
-                self._fail(f"FreeBuff support needs {package}. Reinstall BlindPilot dependencies.")
+                package = "pyte" if ab.platform.system() == "Windows" else tr("pexpect and pyte")
+                self._fail(
+                    tr(
+                        "FreeBuff support needs {package}. Reinstall BlindPilot dependencies.",
+                        package=package,
+                    )
+                )
                 return
             except Exception as exc:
-                self._fail(f"Failed to launch FreeBuff: {exc}")
+                self._fail(tr("Failed to launch FreeBuff: {error}", error=exc))
                 return
         adopted_at = ab.time.monotonic()
 
         try:
             import pyte
         except ImportError:
-            self._fail("FreeBuff support needs pyte. Reinstall BlindPilot dependencies.")
+            self._fail(tr("FreeBuff support needs pyte. Reinstall BlindPilot dependencies."))
             return
         from freebuff_screen import repaired_history_screen
 
@@ -284,7 +296,7 @@ class FreebuffWorker(_TurnWorker):
             try:
                 return self._spawn_pty(args)
             except Exception as exc:
-                self._fail(f"Failed to launch FreeBuff: {exc}")
+                self._fail(tr("Failed to launch FreeBuff: {error}", error=exc))
                 return None
 
         while not self._cancelled and ab.time.monotonic() < deadline:
@@ -331,7 +343,7 @@ class FreebuffWorker(_TurnWorker):
                     if ab._freebuff_dropped_new_chat(
                         before, self._cwd, getattr(self._pty, "pid", 0)
                     ):
-                        self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                        self._fail(tr(ab._FREEBUFF_REJOIN_MESSAGE))
                         return
                     # Whatever killed it said so on the terminal before dying —
                     # a missing Node, a failed download, a refused login. That
@@ -357,7 +369,7 @@ class FreebuffWorker(_TurnWorker):
                 if folder_asked_at is None:
                     folder_asked_at = now
                 if now - folder_asked_at >= ab._FREEBUFF_FOLDER_PATIENCE_SECONDS:
-                    self._fail(ab._FREEBUFF_FOLDER_MESSAGE)
+                    self._fail(tr(ab._FREEBUFF_FOLDER_MESSAGE))
                     return
                 # Again each second: a click while it is still painting is lost.
                 if now - folder_clicked_at >= 1.0:
@@ -418,8 +430,11 @@ class FreebuffWorker(_TurnWorker):
                     # silent substitution keep-up must not swallow.
                     self._on_activity(
                         "notice",
-                        f"FreeBuff no longer offers {self._model}; "
-                        "using the model it recommends instead",
+                        tr(
+                            "FreeBuff no longer offers {model}; "
+                            "using the model it recommends instead",
+                            model=self._model,
+                        ),
                     )
                     self._write(ab._KEY_ENTER)
                     accepted_recommended_model = True
@@ -456,7 +471,7 @@ class FreebuffWorker(_TurnWorker):
                         boot_hold_started = ab.time.monotonic()
                         self._on_activity(
                             "notice",
-                            "FreeBuff is still starting; holding the message until it is ready",
+                            tr("FreeBuff is still starting; holding the message until it is ready"),
                         )
                     if ab.time.monotonic() - boot_hold_started < ab._FREEBUFF_BOOT_HOLD_SECONDS:
                         continue
@@ -473,7 +488,7 @@ class FreebuffWorker(_TurnWorker):
                     log_offset = len(ab._freebuff_log_tail(chat_path).encode())
                 self._tell_swapped_model(last_visible)
                 if not self._submit_text(self._typed):
-                    self._fail("Could not send the prompt to FreeBuff")
+                    self._fail(tr("Could not send the prompt to FreeBuff"))
                     return
                 sent = True
                 started = True
@@ -493,7 +508,7 @@ class FreebuffWorker(_TurnWorker):
             now = ab.time.monotonic()
             if not sent and now - screen_changed_at >= ab._FREEBUFF_STARTUP_SILENCE_SECONDS:
                 if ab._freebuff_dropped_new_chat(before, self._cwd, getattr(self._pty, "pid", 0)):
-                    self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                    self._fail(tr(ab._FREEBUFF_REJOIN_MESSAGE))
                     return
                 self._fail(
                     ab._freebuff_startup_silence(last_visible, ab._FREEBUFF_STARTUP_SILENCE_SECONDS)
@@ -545,9 +560,9 @@ class FreebuffWorker(_TurnWorker):
                     for agent_id, name, status, log in agents:
                         previous_status = agent_states.get(agent_id)
                         if previous_status is None:
-                            self._on_activity("tool", f"FreeBuff started {name}")
+                            self._on_activity("tool", tr("FreeBuff started {name}", name=name))
                         elif previous_status != status and status in ("complete", "completed"):
-                            self._on_activity("result", f"FreeBuff finished {name}")
+                            self._on_activity("result", tr("FreeBuff finished {name}", name=name))
                         agent_states[agent_id] = status
                         # The window's list: new lines of the log, then the
                         # state, so an agent that finished says so last.
@@ -572,7 +587,7 @@ class FreebuffWorker(_TurnWorker):
                 if log_grew:
                     run_status = ab._freebuff_run_status(chat_path, log_offset)
                 if run_status == "cancelled":
-                    self._fail("FreeBuff reported that the response was interrupted")
+                    self._fail(tr("FreeBuff reported that the response was interrupted"))
                     return
                 if run_status == "disconnected":
                     # Not failed on sight: the session can rejoin on its own,
@@ -583,11 +598,13 @@ class FreebuffWorker(_TurnWorker):
                         disconnected_since = now
                         self._on_activity(
                             "notice",
-                            "FreeBuff's session dropped mid-turn; "
-                            "waiting to see whether it rejoins",
+                            tr(
+                                "FreeBuff's session dropped mid-turn; "
+                                "waiting to see whether it rejoins"
+                            ),
                         )
                     elif now - disconnected_since >= ab._FREEBUFF_DROP_PATIENCE_SECONDS:
-                        self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                        self._fail(tr(ab._FREEBUFF_REJOIN_MESSAGE))
                         return
                 elif disconnected_since is not None:
                     disconnected_since = None
@@ -610,14 +627,17 @@ class FreebuffWorker(_TurnWorker):
                 )
                 if waited >= patience and not ab._freebuff_run_started(chat_path, log_offset):
                     if not command:
-                        self._fail(ab._FREEBUFF_REJOIN_MESSAGE)
+                        self._fail(tr(ab._FREEBUFF_REJOIN_MESSAGE))
                         return
                     ran_locally = True
                     break
 
             if sent and now >= next_heartbeat:
                 elapsed = max(1, int(now - (turn_started_at or now)))
-                self._on_activity("notice", f"FreeBuff is still working; {elapsed} seconds elapsed")
+                self._on_activity(
+                    "notice",
+                    tr("FreeBuff is still working; {elapsed} seconds elapsed", elapsed=elapsed),
+                )
                 next_heartbeat = now + 30
             # The screen is the only place the answer appears as it is written:
             # the chat file is not saved until the reply is finished. So the
@@ -643,7 +663,7 @@ class FreebuffWorker(_TurnWorker):
         if self._cancelled:
             return
         if not sent:
-            self._fail("FreeBuff did not become ready for input")
+            self._fail(tr("FreeBuff did not become ready for input"))
             return
 
         self._accepting_input.clear()
@@ -685,23 +705,30 @@ class FreebuffWorker(_TurnWorker):
                 # first, so it is not mistaken for the end of the answer.
                 self._on_activity(
                     "notice",
-                    "BlindPilot stopped listening to FreeBuff an hour after the message "
-                    "was sent. What follows is as far as it had got, not a finished answer.",
+                    tr(
+                        "BlindPilot stopped listening to FreeBuff an hour after the message "
+                        "was sent. What follows is as far as it had got, not a finished answer."
+                    ),
                 )
             self._on_complete(response)
         elif timed_out:
             self._fail(
-                "FreeBuff was still working an hour after the message was sent and had "
-                "produced no answer, so BlindPilot stopped waiting for it."
+                tr(
+                    "FreeBuff was still working an hour after the message was sent and had "
+                    "produced no answer, so BlindPilot stopped waiting for it."
+                )
             )
         elif ran_locally:
             self._fail(
-                f"FreeBuff gave no answer to {self._typed.split()[0]}. It may need a request "
-                "after it, or work only in FreeBuff's own terminal."
+                tr(
+                    "FreeBuff gave no answer to {command}. It may need a request "
+                    "after it, or work only in FreeBuff's own terminal.",
+                    command=self._typed.split()[0],
+                )
             )
             return
         else:
-            self._fail("No response received from FreeBuff")
+            self._fail(tr("No response received from FreeBuff"))
             return
 
         session = self._adopt_new_chat(before) or self._session_id
@@ -775,8 +802,12 @@ class FreebuffWorker(_TurnWorker):
             return
         self._tell_model_once(
             (self._model, shown.group(1)),
-            f"FreeBuff is using {shown.group(1)}, not {self._model}. "
-            "It keeps one model for a whole session, and drops models between releases.",
+            tr(
+                "FreeBuff is using {used}, not {wanted}. "
+                "It keeps one model for a whole session, and drops models between releases.",
+                used=shown.group(1),
+                wanted=self._model,
+            ),
         )
 
     def _press(self, key: str, times: int = 1) -> None:

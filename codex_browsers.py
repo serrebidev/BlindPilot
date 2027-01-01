@@ -75,7 +75,7 @@ def _codex_cli(*arguments: str, timeout: int = 180, cwd: Optional[str] = None) -
     """Run one of Codex's own management commands; raise with what it said."""
     binary = ab.find_backend_cli(ab.BACKEND_CODEX)
     if not binary:
-        raise ab.CodexRefused("Codex is not installed")
+        raise ab.CodexRefused(tr("Codex is not installed"))
     try:
         done = subprocess.run(
             [ab._codex_app_server_binary(binary), *arguments],
@@ -90,10 +90,10 @@ def _codex_cli(*arguments: str, timeout: int = 180, cwd: Optional[str] = None) -
             **process_utils.no_window_kwargs(),
         )
     except subprocess.TimeoutExpired:
-        raise ab.CodexRefused("Codex took too long") from None
+        raise ab.CodexRefused(tr("Codex took too long")) from None
     if done.returncode:
         said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-        raise ab.CodexRefused(said[-1] if said else "Codex refused")
+        raise ab.CodexRefused(said[-1] if said else tr("Codex refused"))
     return done.stdout
 
 
@@ -111,6 +111,7 @@ def _upsert(ask: ab.CodexAsk, key: str, value: dict) -> None:
 # ----- MCP servers -----
 
 _MCP_SIGN_IN = {
+    # Keys of the catalog: mcp_rows translates them.
     "notLoggedIn": "not signed in",
     "oAuth": "signed in",
     "bearerToken": "uses a token",
@@ -126,25 +127,26 @@ def mcp_rows(statuses: Sequence[dict], config: dict) -> list[Row]:
         status, spec = by_name.get(name, {}), _dict(set_up.get(name))
         enabled = spec.get("enabled") is not False and (name in by_name or bool(spec))
         tools = _dict(status.get("tools"))
-        sign_in = _MCP_SIGN_IN.get(str(status.get("authStatus") or ""), "")
+        sign_in = tr(_MCP_SIGN_IN.get(str(status.get("authStatus") or ""), ""))
         error = str(status.get("toolsError") or "")
-        parts = [name, "on" if enabled else "off"]
+        parts = [name, tr("on") if enabled else tr("off")]
         if sign_in:
             parts.append(sign_in)
         if enabled:
-            parts.append(f"{len(tools)} tool{'' if len(tools) == 1 else 's'}")
+            count = len(tools)
+            parts.append(tr("1 tool") if count == 1 else tr("{count} tools", count=count))
         if error:
-            parts.append("not working")
+            parts.append(tr("not working"))
         if status.get("pluginId"):
-            parts.append(f"from plugin {status['pluginId']}")
-        details = [f"Error: {error}"] if error else []
+            parts.append(tr("from plugin {plugin}", plugin=status["pluginId"]))
+        details = [tr("Error: {error}", error=error)] if error else []
         for tool, about in sorted(tools.items()):
             said = " ".join(str(_dict(about).get("description") or "").split())
             details.append(f"{tool}: {said}" if said else str(tool))
         rows.append(
             Row(
                 ", ".join(parts),
-                "\n".join(details) or "No tools listed.",
+                "\n".join(details) or tr("No tools listed."),
                 {
                     "name": name,
                     "configured": name in set_up,
@@ -202,7 +204,7 @@ def _mcp_sign_in(ask: ab.CodexAsk, row: Row) -> str:
     reply = ask("mcpServer/oauth/login", {"name": name, "timeoutSecs": SIGN_IN_SECONDS}, timeout=60)
     url = str(reply.get("authorizationUrl") or "")
     if not url.lower().startswith(("https://", "http://")):
-        raise ab.CodexRefused("Codex gave no sign-in address")
+        raise ab.CodexRefused(tr("Codex gave no sign-in address"))
     if not _may_open(name, url):
         return tr("Sign-in page not opened")
     webbrowser.open(url)
@@ -213,14 +215,14 @@ def _mcp_sign_in(ask: ab.CodexAsk, row: Row) -> str:
         for status in _rows(ask("mcpServerStatus/list", asked, 60).get("data")):
             if status.get("name") == name and status.get("authStatus") == "oAuth":
                 ask("config/mcpServer/reload", {})
-                return f"Signed in to {name}"
-    raise ab.CodexRefused("The sign-in was not finished in time")
+                return tr("Signed in to {name}", name=name)
+    raise ab.CodexRefused(tr("The sign-in was not finished in time"))
 
 
 def _mcp_sign_out(ask: ab.CodexAsk, row: Row) -> str:
     _codex_cli("mcp", "logout", row.data["name"])
     ask("config/mcpServer/reload", {})
-    return f"Signed out of {row.data['name']}"
+    return tr("Signed out of {name}", name=row.data["name"])
 
 
 def _mcp_switch(on: bool) -> Callable[[ab.CodexAsk, Row], str]:
@@ -228,7 +230,7 @@ def _mcp_switch(on: bool) -> Callable[[ab.CodexAsk, Row], str]:
         name = row.data["name"]
         _upsert(ask, "mcp_servers", {name: {"enabled": on}})
         ask("config/mcpServer/reload", {})
-        return f"{name} turned {'on' if on else 'off'}"
+        return tr("{name} turned on", name=name) if on else tr("{name} turned off", name=name)
 
     return run
 
@@ -237,8 +239,8 @@ def _not_in_config(row: Row) -> str:
     if row.data["configured"]:
         return ""
     if row.data.get("plugin"):
-        return "This server belongs to a plugin. Turn the plugin on or off in Codex Plugins"
-    return "Codex runs this server itself; it has no setting to change"
+        return tr("This server belongs to a plugin. Turn the plugin on or off in Codex Plugins")
+    return tr("Codex runs this server itself; it has no setting to change")
 
 
 MCP_ACTIONS = (
@@ -247,14 +249,14 @@ MCP_ACTIONS = (
         _mcp_sign_in,
         working="Opening the sign-in page in your browser. BlindPilot waits up to five minutes",
         refuse=lambda row: (
-            "This server has no sign-in" if row.data["sign_in"] == "unsupported" else ""
+            tr("This server has no sign-in") if row.data["sign_in"] == "unsupported" else ""
         ),
     ),
     Action(
         "Sign &Out",
         _mcp_sign_out,
-        confirm=lambda row: f"Sign out of {row.data['name']}?",
-        refuse=lambda row: "" if row.data["sign_in"] == "oAuth" else "Not signed in here",
+        confirm=lambda row: tr("Sign out of {name}?", name=row.data["name"]),
+        refuse=lambda row: "" if row.data["sign_in"] == "oAuth" else tr("Not signed in here"),
     ),
     Action("Turn O&n", _mcp_switch(True), refuse=_not_in_config),
     Action("Turn O&ff", _mcp_switch(False), refuse=_not_in_config),
@@ -281,13 +283,13 @@ def plugin_rows(result: dict) -> list[Row]:
                 continue
             shown = _dict(plugin.get("interface"))
             name = str(shown.get("displayName") or plugin.get("name") or plugin_id)
-            state = "not installed"
+            state = tr("not installed")
             if installed:
-                state = "installed, on" if plugin.get("enabled") else "installed, off"
-            details = [f"From: {market}"]
+                state = tr("installed, on") if plugin.get("enabled") else tr("installed, off")
+            details = [tr("From: {source}", source=market)]
             version = plugin.get("localVersion") or plugin.get("version")
             if version:
-                details.append(f"Version: {version}")
+                details.append(tr("Version: {version}", version=version))
             if shown.get("shortDescription"):
                 details.append(str(shown["shortDescription"]))
             remote = str(plugin.get("remotePluginId") or "")
@@ -318,29 +320,37 @@ def load_plugins(cwd: str) -> Work:
 
 def _plugin_install(ask: ab.CodexAsk, row: Row) -> str:
     ask("plugin/install", row.data["install"], 180)
-    return (
-        f"{row.data['name']} installed. Start a new conversation to use it. "
-        "If it needs an account, sign in under Codex MCP Servers"
+    return tr(
+        "{name} installed. Start a new conversation to use it. "
+        "If it needs an account, sign in under Codex MCP Servers",
+        name=row.data["name"],
     )
 
 
 def _plugin_remove(ask: ab.CodexAsk, row: Row) -> str:
     ask("plugin/uninstall", {"pluginId": row.data["uninstall"]}, 60)
-    return f"{row.data['name']} removed"
+    return tr("{name} removed", name=row.data["name"])
 
 
 def _plugin_switch(on: bool) -> Callable[[ab.CodexAsk, Row], str]:
     def run(ask: ab.CodexAsk, row: Row) -> str:
         _upsert(ask, "plugins", {row.data["id"]: {"enabled": on}})
-        return f"{row.data['name']} turned {'on' if on else 'off'}, for new conversations"
+        name = row.data["name"]
+        if on:
+            return tr("{name} turned on, for new conversations", name=name)
+        return tr("{name} turned off, for new conversations", name=name)
 
     return run
 
 
 def _marketplace_add(ask: ab.CodexAsk, row: Row) -> str:
     reply = ask("marketplace/add", {"source": row.data["typed"]}, timeout=180)
-    name = reply.get("marketplaceName") or "The marketplace"
-    return f"{name} was already there" if reply.get("alreadyAdded") else f"{name} added"
+    name = reply.get("marketplaceName") or tr("The marketplace")
+    return (
+        tr("{name} was already there", name=name)
+        if reply.get("alreadyAdded")
+        else tr("{name} added", name=name)
+    )
 
 
 def _marketplace_update(ask: ab.CodexAsk, _row: Row) -> str:
@@ -350,34 +360,36 @@ def _marketplace_update(ask: ab.CodexAsk, _row: Row) -> str:
         raise ab.CodexRefused(
             "; ".join(str(row.get("message") or row.get("marketplaceName")) for row in errors)
         )
-    return "Marketplaces updated"
+    return tr("Marketplaces updated")
 
 
 def _marketplace_remove(ask: ab.CodexAsk, row: Row) -> str:
     ask("marketplace/remove", {"marketplaceName": row.data["marketplace"]}, timeout=60)
-    return f"Marketplace {row.data['marketplace']} removed"
+    return tr("Marketplace {marketplace} removed", marketplace=row.data["marketplace"])
 
 
 def _needs_installed(row: Row) -> str:
-    return "" if row.data["installed"] else "This plugin is not installed"
+    return "" if row.data["installed"] else tr("This plugin is not installed")
 
 
 PLUGIN_ACTIONS = (
     Action(
         "&Install",
         _plugin_install,
-        confirm=lambda row: (
-            f"Install {row.data['name']} from {row.data['marketplace']}?\n\n"
+        confirm=lambda row: tr(
+            "Install {name} from {marketplace}?\n\n"
             "A plugin can add skills, tools and hooks, which are commands that run by themselves. "
-            "Install only plugins you trust."
+            "Install only plugins you trust.",
+            name=row.data["name"],
+            marketplace=row.data["marketplace"],
         ),
-        refuse=lambda row: "Already installed" if row.data["installed"] else "",
+        refuse=lambda row: tr("Already installed") if row.data["installed"] else "",
         working="Installing",
     ),
     Action(
         "&Remove",
         _plugin_remove,
-        confirm=lambda row: f"Remove {row.data['name']}?",
+        confirm=lambda row: tr("Remove {name}?", name=row.data["name"]),
         refuse=_needs_installed,
     ),
     Action("Turn O&n", _plugin_switch(True), refuse=_needs_installed),
@@ -398,8 +410,9 @@ PLUGIN_ACTIONS = (
     Action(
         "Remove &Marketplace",
         _marketplace_remove,
-        confirm=lambda row: (
-            f"Remove the marketplace {row.data['marketplace']}, with every plugin it offers?"
+        confirm=lambda row: tr(
+            "Remove the marketplace {marketplace}, with every plugin it offers?",
+            marketplace=row.data["marketplace"],
         ),
     ),
 )
@@ -420,14 +433,16 @@ def app_rows(installed: Sequence[dict], metadata: Sequence[dict]) -> list[Row]:
         app_id = str(app.get("id") or "")
         told = about.get(app_id, {})
         name = str(told.get("name") or app.get("runtimeName") or app_id)
-        state = "on" if app.get("enabled") else "off"
+        state = tr("on") if app.get("enabled") else tr("off")
         if app.get("enabled") and not app.get("callable"):
-            state = "on, but not usable here"
+            state = tr("on, but not usable here")
         said = " ".join(str(told.get("description") or "").split())
         rows.append(
             Row(
                 f"{name}, {state}" + (f": {said[:120]}" if said else ""),
-                f"{said or 'No description.'}\nType ${app_slug(name)} in a message to use it.",
+                (said or tr("No description."))
+                + "\n"
+                + tr("Type {mention} in a message to use it.", mention=f"${app_slug(name)}"),
                 {"id": app_id, "name": name},
             )
         )
@@ -450,7 +465,8 @@ def load_apps(_cwd: str) -> Work:
 def _app_switch(on: bool) -> Callable[[ab.CodexAsk, Row], str]:
     def run(ask: ab.CodexAsk, row: Row) -> str:
         _upsert(ask, "apps", {row.data["id"]: {"enabled": on}})
-        return f"{row.data['name']} turned {'on' if on else 'off'}"
+        name = row.data["name"]
+        return tr("{name} turned on", name=name) if on else tr("{name} turned off", name=name)
 
     return run
 
@@ -477,19 +493,21 @@ def hook_rows(result: dict) -> list[Row]:
         for hook in _rows(entry.get("hooks")):
             event = re.sub(r"(?<!^)(?=[A-Z])", " ", str(hook.get("eventName") or "")).lower()
             what = str(hook.get("command") or hook.get("prompt") or hook.get("handlerType") or "")
-            trust = _HOOK_TRUST.get(str(hook.get("trustStatus") or ""), "")
-            state = "on" if hook.get("enabled") else "off"
+            trust = tr(_HOOK_TRUST.get(str(hook.get("trustStatus") or ""), ""))
+            state = tr("on") if hook.get("enabled") else tr("off")
             rows.append(
                 Row(
                     f"{event}: {' '.join(what.split())[:120]}, {state}, {trust}",
                     "\n".join(
                         [
-                            f"Runs: {what}",
-                            f"When: {event}",
-                            f"For: {hook.get('matcher') or 'everything'}",
-                            f"From: {hook.get('pluginId') or hook.get('source')}",
-                            f"File: {hook.get('sourcePath')}",
-                            f"Time limit: {hook.get('timeoutSec')} seconds",
+                            tr("Runs: {command}", command=what),
+                            tr("When: {event}", event=event),
+                            tr("For: {what}", what=hook["matcher"])
+                            if hook.get("matcher")
+                            else tr("For: everything"),
+                            tr("From: {source}", source=hook.get("pluginId") or hook.get("source")),
+                            tr("File: {name}", name=hook.get("sourcePath")),
+                            tr("Time limit: {seconds} seconds", seconds=hook.get("timeoutSec")),
                         ]
                     ),
                     {
@@ -501,7 +519,13 @@ def hook_rows(result: dict) -> list[Row]:
                 )
             )
         for problem in _rows(entry.get("errors")):
-            rows.append(Row(f"Error: {problem.get('message')}", str(problem.get("path") or ""), {}))
+            rows.append(
+                Row(
+                    tr("Error: {error}", error=problem.get("message")),
+                    str(problem.get("path") or ""),
+                    {},
+                )
+            )
     return rows
 
 
@@ -515,29 +539,39 @@ def load_hooks(cwd: str) -> Work:
 def _hook_write(value: Callable[[Row], dict], said: str) -> Callable[[ab.CodexAsk, Row], str]:
     def run(ask: ab.CodexAsk, row: Row) -> str:
         _upsert(ask, "hooks.state", {row.data["key"]: value(row)})
-        return f"{said}, for new conversations"
+        return tr(said)
 
     return run
 
 
 def _hook_fixed(row: Row) -> str:
     if not row.data.get("key"):
-        return "This line is an error, not a hook"
-    return "Your organization manages this hook" if row.data["managed"] else ""
+        return tr("This line is an error, not a hook")
+    return tr("Your organization manages this hook") if row.data["managed"] else ""
 
 
 HOOK_ACTIONS = (
     Action(
-        "&Trust",
-        _hook_write(lambda row: {"trusted_hash": row.data["hash"]}, "Trusted"),
-        confirm=lambda row: (
-            "Trust this hook? Codex will run it by itself, outside its sandbox:\n\n"
-            f"{row.data['what']}"
+        "T&rust",
+        _hook_write(
+            lambda row: {"trusted_hash": row.data["hash"]}, "Trusted, for new conversations"
+        ),
+        confirm=lambda row: tr(
+            "Trust this hook? Codex will run it by itself, outside its sandbox:\n\n{what}",
+            what=row.data["what"],
         ),
         refuse=_hook_fixed,
     ),
-    Action("Turn O&n", _hook_write(lambda _row: {"enabled": True}, "On"), refuse=_hook_fixed),
-    Action("Turn O&ff", _hook_write(lambda _row: {"enabled": False}, "Off"), refuse=_hook_fixed),
+    Action(
+        "Turn O&n",
+        _hook_write(lambda _row: {"enabled": True}, "On, for new conversations"),
+        refuse=_hook_fixed,
+    ),
+    Action(
+        "Turn O&ff",
+        _hook_write(lambda _row: {"enabled": False}, "Off, for new conversations"),
+        refuse=_hook_fixed,
+    ),
 )
 
 
@@ -573,10 +607,10 @@ def import_rows(result: dict, source: str) -> list[Row]:
                 if text:
                     named.append(str(text))
         count = f", {len(named)}" if named else ""
-        where = f" in {item['cwd']}" if item.get("cwd") else ""
+        where = tr(" in {folder}", folder=item["cwd"]) if item.get("cwd") else ""
         rows.append(
             Row(
-                f"{source}: {_IMPORT_NAMES.get(kind, kind)}{count}{where}",
+                f"{source}: {tr(_IMPORT_NAMES.get(kind, kind))}{count}{where}",
                 "\n".join([str(item.get("description") or ""), *named]).strip(),
                 {"item": item, "source": source},
             )
@@ -614,13 +648,20 @@ def _import_items(ask: ab.CodexAsk, items: list[dict], label: str) -> str:
         for past in _rows(told.get("data")):
             if past.get("importId") == import_id:
                 worked, failed = _rows(past.get("successes")), _rows(past.get("failures"))
-                said = f"Imported {len(worked)} item{'' if len(worked) == 1 else 's'}"
+                count = len(worked)
+                said = (
+                    tr("Imported 1 item")
+                    if count == 1
+                    else tr("Imported {count} items", count=count)
+                )
                 if failed:
-                    why = "; ".join(str(row.get("message") or "no reason given") for row in failed)
-                    said += f". {len(failed)} failed: {why}"
+                    why = "; ".join(
+                        str(row.get("message") or tr("no reason given")) for row in failed
+                    )
+                    said += tr(". {count} failed: {why}", count=len(failed), why=why)
                 return said
         time.sleep(2)
-    return "The import is still running in Codex"
+    return tr("The import is still running in Codex")
 
 
 def _import_one(ask: ab.CodexAsk, row: Row) -> str:
@@ -631,8 +672,10 @@ IMPORT_ACTIONS = (
     Action(
         "&Import",
         _import_one,
-        confirm=lambda row: (
-            f"Import this into Codex? The original is left as it is.\n\n{row.label}\n{row.details}"
+        confirm=lambda row: tr(
+            "Import this into Codex? The original is left as it is.\n\n{label}\n{details}",
+            label=row.label,
+            details=row.details,
         ),
         working="Importing",
     ),
@@ -689,6 +732,8 @@ def show_browser(
     """
     import wx
 
+    title, list_label, empty = tr(title), tr(list_label), tr(empty)
+
     class Browser(wx.Dialog):
         def __init__(self) -> None:
             super().__init__(panel, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -719,13 +764,13 @@ def show_browser(
             outer.Add(self.status, 0, wx.ALL, pad)
             buttons = wx.WrapSizer(wx.HORIZONTAL)
             if use is not None:
-                chosen = wx.Button(self, label=use[0])
+                chosen = wx.Button(self, label=tr(use[0]))
                 chosen.Bind(wx.EVT_BUTTON, lambda _e: self._use())
                 chosen.SetDefault()
                 buttons.Add(chosen, 0, wx.RIGHT | wx.BOTTOM, pad)
             self.action_buttons = []
             for action in actions:
-                button = wx.Button(self, label=action.label)
+                button = wx.Button(self, label=tr(action.label))
 
                 def on_button(_event: wx.CommandEvent, picked: Action = action) -> None:
                     self._act(picked)
@@ -751,7 +796,7 @@ def show_browser(
         def _load(self, after: str) -> None:
             self.busy = True
             if not after:
-                self._say("Loading")
+                self._say(tr("Loading"))
 
             def work() -> None:
                 post(self._loaded, *load(), after)
@@ -763,13 +808,14 @@ def show_browser(
                 return
             self.busy = False
             if error:
-                self._say(f"{after}. Error: {error}" if after else f"Error: {error}")
+                said = tr("Error: {error}", error=error)
+                self._say(f"{after}. {said}" if after else said)
                 return
             self.rows = rows if isinstance(rows, list) else []
             count = len(self.rows)
             self._refresh()
-            said = f"{count} item{'' if count == 1 else 's'}" if count else empty
-            self._say(after or said)
+            said = tr("1 item") if count == 1 else tr("{count} items", count=count)
+            self._say(after or (said if count else empty))
 
         def _refresh(self) -> None:
             kept = self._row()
@@ -782,9 +828,13 @@ def show_browser(
                 self.list.SetSelection(index)
             more = len(found) - len(self.shown)
             self.status.SetLabel(
-                f"First {SHOWN_LIMIT} of {len(found)}. Type in Filter to narrow the list."
+                tr(
+                    "First {limit} of {count}. Type in Filter to narrow the list.",
+                    limit=SHOWN_LIMIT,
+                    count=len(found),
+                )
                 if more
-                else f"{len(found)} listed"
+                else tr("{count} listed", count=len(found))
             )
             self._show_details()
 
@@ -827,7 +877,7 @@ def show_browser(
                 self._say(why)
                 return
             if action.asks:
-                with wx.TextEntryDialog(self, action.asks, title) as dialog:
+                with wx.TextEntryDialog(self, tr(action.asks), title) as dialog:
                     typed = dialog.GetValue().strip() if dialog.ShowModal() == wx.ID_OK else ""
                 if not typed:
                     return
@@ -839,7 +889,7 @@ def show_browser(
             ):
                 return
             self.busy = True
-            self._say(action.working)
+            self._say(tr(action.working))
 
             def work() -> None:
                 post(self._acted, *run(lambda ask: action.run(ask, target)))
@@ -853,7 +903,7 @@ def show_browser(
                 return
             if error:
                 self.busy = False
-                self._say(f"Error: {error}")
+                self._say(tr("Error: {error}", error=error))
                 return
             self._load(str(said))
 

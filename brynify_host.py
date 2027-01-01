@@ -8,9 +8,9 @@ re-asking it in a tight loop is how accounts get rate-limited. Held
 watches are re-checked every inbox tick and answered the moment their
 conversation changes, or when their wait runs out.
 
-Backend errors are the reply's error, word for word: a controller in
-another room reads them out as-is, so they must already be sentences a
-person can act on.
+Backend errors are the reply's error, word for word: they must
+already be sentences a person can act on. They travel in English, and the
+controller looks them up in its own language.
 
 Copyright (c) 2026 BlindPilot contributors.
 SPDX-License-Identifier: MIT
@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional, Protocol
 import remote_protocol as rp
 from brynify import BrynifyClient
 from remote_protocol import HostView
+from localization import tr
 
 _UPLOAD_ID = re.compile(r"^[A-Za-z0-9]{16,64}$")
 
@@ -137,7 +138,7 @@ class BrynifyHost:
 
     def _run(self) -> None:
         self._upload_dir.mkdir(parents=True, exist_ok=True)
-        self._status(f"Listening as {self._device_name}")
+        self._status(tr("Listening as {device_name}", device_name=self._device_name))
         while not self._cancel.is_set():
             self._tick_held()
             wait = 1 if self._held else 20
@@ -146,7 +147,7 @@ class BrynifyHost:
                 break
             if not result.ok:
                 if result.signed_out:
-                    self._status("BlindPilot remote sign-in expired. Sign in again to listen.")
+                    self._status(tr("BlindPilot remote sign-in expired. Sign in again to listen."))
                     return
                 # A dropped connection is not fatal: wait a breath and retry.
                 self._cancel.wait(3)
@@ -158,7 +159,7 @@ class BrynifyHost:
                         break
                     if isinstance(request, dict):
                         self._dispatch(request)
-        self._status("Not listening")
+        self._status(tr("Not listening"))
 
     def _tick_held(self) -> None:
         if not self._held:

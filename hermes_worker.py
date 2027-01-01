@@ -25,6 +25,7 @@ from agent_backends import (
     SUBAGENT_COMPLETED,
     SUBAGENT_RUNNING,
     SubagentReport,
+    subagent_finished_line,
     subagent_line,
     subagent_status,
 )
@@ -43,6 +44,7 @@ from hermes_backend import (
     hermes_installed,
 )
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 # How long a single read may block. Short enough that cancel is felt promptly,
 # long enough not to spin: the loop simply re-reads until the turn ends.
@@ -109,8 +111,8 @@ def _how_long(seconds: float) -> str:
     """A wait in words a listener can take in, to the minute."""
     minutes = int(seconds // 60)
     if not minutes:
-        return "under a minute"
-    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+        return tr("under a minute")
+    return tr("1 minute") if minutes == 1 else tr("{minutes} minutes", minutes=minutes)
 
 
 # Hermes advertises its permission surface as slash commands and config rather
@@ -210,7 +212,7 @@ def _size_text(size: int) -> str:
         return f"{size / (1024 * 1024):.1f} MB"
     if size >= 1024:
         return f"{size / 1024:.0f} KB"
-    return f"{size} bytes"
+    return tr("{size} bytes", size=size)
 
 
 def _same_directory(left: str, right: str) -> bool:
@@ -243,13 +245,20 @@ def check_attachment(path: str) -> int:
     try:
         size = os.path.getsize(path)
     except OSError as exc:
-        raise AttachmentError(f"{name} could not be read: {exc.strerror or exc}") from exc
+        raise AttachmentError(
+            tr("{name} could not be read: {error}", name=name, error=exc.strerror or exc)
+        ) from exc
     if size == 0:
-        raise AttachmentError(f"{name} is empty")
+        raise AttachmentError(tr("{name} is empty", name=name))
     if size > ATTACHMENT_MAX_BYTES:
         mb = ATTACHMENT_MAX_BYTES // (1024 * 1024)
         raise AttachmentError(
-            f"{name} is too large to send ({size // (1024 * 1024)} MB; the limit is {mb} MB)"
+            tr(
+                "{name} is too large to send ({size} MB; the limit is {mb} MB)",
+                name=name,
+                size=size // (1024 * 1024),
+                mb=mb,
+            )
         )
     return size
 
@@ -394,18 +403,18 @@ def _describe_tool_result(result: object) -> str:
         # they are present, so they are reported even alongside output.
         error = result.get("error")
         if isinstance(error, str) and error.strip():
-            parts.append(f"error: {error.strip()}")
+            parts.append(tr("error: {error}", error=error.strip()))
         exit_code = result.get("exit_code")
         if isinstance(exit_code, int) and exit_code != 0:
-            parts.append(f"exit code {exit_code}")
+            parts.append(tr("exit code {exit_code}", exit_code=exit_code))
         if parts:
             return "\n".join(parts)
         # Nothing recognisable: say what came back rather than staying silent,
         # because a tool that ran and reported nothing reads as a hang.
         keys = ", ".join(sorted(str(k) for k in result)[:8])
-        return f"finished ({keys})" if keys else "finished"
+        return tr("finished ({keys})", keys=keys) if keys else tr("finished")
     if isinstance(result, list):
-        return f"{len(result)} {'item' if len(result) == 1 else 'items'}"
+        return tr("1 item") if len(result) == 1 else tr("{count} items", count=len(result))
     if result is None:
         return ""
     return str(result).strip()
@@ -446,7 +455,7 @@ def _replay_rows(messages: list) -> list[tuple[str, str]]:
                 rows.append(("assistant", text))
             continue
         if role == "tool":
-            name = str(message.get("name") or "tool")
+            name = str(message.get("name") or tr("tool"))
             context = str(message.get("context") or "").strip()
             rows.append(("tool", f"{name}: {context}" if context else name))
     return rows
@@ -744,7 +753,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             # already reported -- must not be announced as failed
             # because the completion callback raised.
             if not self._clean_end and not self._ended:
-                self._on_failed(f"Hermes turn failed: {exc}")
+                self._on_failed(tr("Hermes turn failed: {error}", error=exc))
         finally:
             self._accepting_input.clear()
             transport = self._transport
@@ -866,7 +875,9 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         else:
             if not hermes_installed():
                 self._on_failed(
-                    "Hermes Agent is not installed. See https://hermes-agent.nousresearch.com/docs"
+                    tr(
+                        "Hermes Agent is not installed. See https://hermes-agent.nousresearch.com/docs"
+                    )
                 )
                 return False
             transport = local_transport(self._cwd)
@@ -880,7 +891,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
 
     def _do_run(self) -> None:
         if self._compact and not self._session_id:
-            self._on_failed("There is no Hermes conversation to compact yet")
+            self._on_failed(tr("There is no Hermes conversation to compact yet"))
             return
         if not self._open_transport():
             return
@@ -966,7 +977,13 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
                 if isinstance(error, dict):
                     self._on_activity(
                         "tool",
-                        f"Hermes refused {command}: {error.get('message') or 'no reason given'}",
+                        tr(
+                            "Hermes refused {command}: {reason}",
+                            command=command,
+                            reason=error["message"],
+                        )
+                        if error.get("message")
+                        else tr("Hermes refused {command}: no reason given", command=command),
                     )
                 else:
                     self._session_model = self._model
@@ -978,7 +995,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             return True
         if not self._cancelled and not self._ended:
             detail = self._transport.failure_detail() if self._transport else ""
-            self._on_failed(detail or "Hermes did not become ready in time")
+            self._on_failed(detail or tr("Hermes did not become ready in time"))
         return False
 
     def _advertise_server_requests(self) -> bool:
@@ -1014,21 +1031,21 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             return
         target = self._gateway_session
         if not target:
-            self._on_failed("There is no conversation id to reopen")
+            self._on_failed(tr("There is no conversation id to reopen"))
             return
         result = self._call(
             "session.resume",
             {"session_id": target, "omit_messages": False},
             120.0,
-            "Hermes did not answer the resume request",
-            "Hermes could not reopen that conversation",
+            tr("Hermes did not answer the resume request"),
+            tr("Hermes could not reopen that conversation"),
         )
         if result is None:
             return
         self._live_session = str(result.get("session_id") or "")
         stored = self._durable_id(result)
         if not self._live_session:
-            self._on_failed("Hermes did not return a session id")
+            self._on_failed(tr("Hermes did not return a session id"))
             return
         self._on_session(stored)
         self._accepting_input.set()
@@ -1086,8 +1103,8 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             method,
             params,
             120.0,
-            "Hermes did not answer the session request",
-            "Hermes could not start a session",
+            tr("Hermes did not answer the session request"),
+            tr("Hermes could not start a session"),
         )
         if result is None:
             return False
@@ -1097,7 +1114,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         self._live_session = str(result.get("session_id") or "")
         stored = self._durable_id(result)
         if not self._live_session:
-            self._on_failed("Hermes did not return a session id")
+            self._on_failed(tr("Hermes did not return a session id"))
             return False
         self._on_session(stored or self._live_session)
         # session.create carried the pick, so the session runs it. A resumed
@@ -1110,7 +1127,11 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if landed and self._cwd and not _same_directory(landed, self._cwd):
             self._on_activity(
                 "note",
-                f"Hermes could not use {self._cwd}, so this conversation is running in {landed}.",
+                tr(
+                    "Hermes could not use {cwd}, so this conversation is running in {landed}.",
+                    cwd=self._cwd,
+                    landed=landed,
+                ),
             )
         self._answer_open_requests(result)
         return True
@@ -1203,11 +1224,11 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if reply is None:
             if not self._cancelled and not self._ended and self._transport is not None:
                 self._on_failed(
-                    self._transport.failure_detail() or "Hermes did not accept the prompt"
+                    self._transport.failure_detail() or tr("Hermes did not accept the prompt")
                 )
             return
         if reply.get("error"):
-            self._on_failed(self._error_text(reply["error"], "Hermes could not start the turn"))
+            self._on_failed(self._error_text(reply["error"], tr("Hermes could not start the turn")))
             return
         # "queued" means another turn is still running and ours follows it,
         # unless that turn's end was already read while waiting for the reply.
@@ -1266,7 +1287,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         the reply IS the end of this turn.
         """
         name = text.split()[0]
-        self._on_activity("tool", f"Running Hermes command {name}")
+        self._on_activity("tool", tr("Running Hermes command {name}", name=name))
         # The parameter is "command"; a frame carrying "text" instead is
         # answered with "empty command" (error 4004). The wait is generous
         # because /update downloads a release, /init scans a repository, and
@@ -1275,8 +1296,8 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             "slash.exec",
             {"session_id": self._live_session, "command": text},
             600.0,
-            f"Hermes did not answer {name}",
-            f"Hermes could not run {name}",
+            tr("Hermes did not answer {name}", name=name),
+            tr("Hermes could not run {name}", name=name),
         )
         if result is None:
             return
@@ -1285,7 +1306,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         # turn that finishes with nothing said is indistinguishable from one
         # that failed.
         self._clean_end = True
-        self._on_complete(output or f"{name} finished with no output.")
+        self._on_complete(output or tr("{name} finished with no output.", name=name))
 
     def _upload_attachments(self) -> Optional[list[tuple[str, str]]]:
         """Send each attached file's bytes to Hermes, before the prompt goes out.
@@ -1310,9 +1331,22 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
                 self._on_failed(str(exc))
                 return None
             except OSError as exc:
-                self._on_failed(f"{display} could not be read: {exc.strerror or exc}")
+                self._on_failed(
+                    tr(
+                        "{display} could not be read: {error}",
+                        display=display,
+                        error=exc.strerror or exc,
+                    )
+                )
                 return None
-            self._on_activity("tool", f"Sending {display} ({_size_text(size)}) to Hermes")
+            self._on_activity(
+                "tool",
+                tr(
+                    "Sending {display} ({size_text}) to Hermes",
+                    display=display,
+                    size_text=_size_text(size),
+                ),
+            )
             # The name is given separately on purpose: a Linux gateway handed
             # "D:\\dir\\report.xlsx" stores one file with that whole string as
             # its name.
@@ -1320,16 +1354,18 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
                 "file.attach",
                 {"session_id": self._live_session, "name": display, "data_url": data_url},
                 300.0,
-                f"Hermes did not confirm receiving {display}",
-                f"Hermes could not accept {display}",
+                tr("Hermes did not confirm receiving {display}", display=display),
+                tr("Hermes could not accept {display}", display=display),
             )
             if result is None:
                 return None
             stored = str(result.get("path") or "")
             if not stored:
-                self._on_failed(f"Hermes accepted {display} but did not say where it put it")
+                self._on_failed(
+                    tr("Hermes accepted {display} but did not say where it put it", display=display)
+                )
                 return None
-            self._on_activity("result", f"{display} received by Hermes")
+            self._on_activity("result", tr("{display} received by Hermes", display=display))
             sent.append((display, stored))
         return sent
 
@@ -1361,15 +1397,15 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             "session.compress",
             {"session_id": self._live_session},
             600.0,
-            "Hermes did not finish compacting the conversation",
-            "Hermes could not compact",
+            tr("Hermes did not finish compacting the conversation"),
+            tr("Hermes could not compact"),
         )
         if result is None:
             return
         # Compaction produces no answer of its own, so say what happened rather
         # than finishing in silence - a silent end reads as a failed turn.
         self._clean_end = True
-        self._on_complete("Conversation compacted.")
+        self._on_complete(tr("Conversation compacted."))
 
     def _consume_turn(self) -> None:
         """Read events until the answer is complete, failed, or interrupted.
@@ -1428,7 +1464,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             # the listener is told what it probably is.
             if quiet >= _SILENCE_DIAGNOSTIC_SECONDS and not self._silence_diagnosed:
                 self._silence_diagnosed = True
-                self._on_activity("tool", _SILENCE_DIAGNOSTIC_MESSAGE)
+                self._on_activity("tool", tr(_SILENCE_DIAGNOSTIC_MESSAGE))
             if quiet >= next_notice:
                 next_notice = quiet + _PROGRESS_NOTICE_SECONDS
                 self._announce_still_working(quiet)
@@ -1436,8 +1472,10 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
                 # The connection was checked above and is open. Nothing closed;
                 # the turn simply produced nothing for the whole limit.
                 self._on_failed(
-                    f"Hermes has been silent for {_how_long(_IDLE_LIMIT)}, "
-                    "so this turn was given up."
+                    tr(
+                        "Hermes has been silent for {how_long}, so this turn was given up.",
+                        how_long=_how_long(_IDLE_LIMIT),
+                    )
                 )
                 return
 
@@ -1451,9 +1489,16 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         """
         how_long = _how_long(waited)
         if self._last_step:
-            self._on_activity("tool", f"Still working, {how_long} on {self._last_step}")
+            self._on_activity(
+                "tool",
+                tr(
+                    "Still working, {how_long} on {last_step}",
+                    how_long=how_long,
+                    last_step=self._last_step,
+                ),
+            )
         else:
-            self._on_activity("tool", f"Still working, {how_long} so far")
+            self._on_activity("tool", tr("Still working, {how_long} so far", how_long=how_long))
 
     # -- events into accessible rows --------------------------------------
 
@@ -1478,15 +1523,18 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             self._subagents[agent_id] = SUBAGENT_RUNNING
             if first:
                 self._on_subagent(
-                    agent_id, goal or "Subagent", SUBAGENT_RUNNING, f"Task: {goal}" if goal else ""
+                    agent_id,
+                    goal or tr("Subagent"),
+                    SUBAGENT_RUNNING,
+                    tr("Task: {task}", task=goal) if goal else "",
                 )
         elif kind == "tool":
-            tool = str(payload.get("tool_name") or "tool")
+            tool = str(payload.get("tool_name") or tr("tool"))
             line = f"{tool}: {text}" if text and text != tool else tool
             self._on_subagent(agent_id, goal, "", line)
         elif kind == "thinking":
             if text:
-                self._on_subagent(agent_id, goal, "", f"Thinking: {text}")
+                self._on_subagent(agent_id, goal, "", tr("Thinking: {text}", text=text))
         elif kind == "progress":
             if text:
                 self._on_subagent(agent_id, goal, "", text)
@@ -1494,7 +1542,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             status = subagent_status(payload.get("status")) or SUBAGENT_COMPLETED
             self._subagents[agent_id] = status
             summary = subagent_line(payload.get("summary") or payload.get("text"))
-            self._on_subagent(agent_id, goal, status, summary or f"Finished: {status}")
+            self._on_subagent(agent_id, goal, status, summary or subagent_finished_line(status))
 
     @staticmethod
     def _event_type(frame: dict) -> str:
@@ -1576,7 +1624,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             text = _first_text(payload.get("text"), payload.get("kind"))
             if text:
                 kind = str(payload.get("kind") or "")
-                label = "Summarising the conversation" if kind == "compacting" else text
+                label = tr("Summarising the conversation") if kind == "compacting" else text
                 label = _clean_status_text(label)
                 self._last_step = label
                 self._on_activity("tool", label)
@@ -1713,7 +1761,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             self._answer_streamer.flush()
 
     def _tool_start(self, payload: dict) -> None:
-        name = str(payload.get("name") or "tool")
+        name = str(payload.get("name") or tr("tool"))
         tool_id = str(payload.get("tool_id") or "")
         if tool_id:
             self._tool_names[tool_id] = name
@@ -1725,7 +1773,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
 
     def _tool_complete(self, payload: dict) -> None:
         tool_id = str(payload.get("tool_id") or "")
-        name = str(payload.get("name") or self._tool_names.pop(tool_id, "") or "tool")
+        name = str(payload.get("name") or self._tool_names.pop(tool_id, "") or tr("tool"))
         # Prefer Hermes' own one-line summary when it sends one: it is written
         # for a human. Otherwise fall back to the result itself, which arrives
         # as a decoded object for most tools rather than a string.
@@ -1745,9 +1793,9 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         if len(lines) > _RESULT_MAX_LINES:
             omitted = len(lines) - _RESULT_MAX_LINES
             detail = "\n".join(lines[:_RESULT_MAX_LINES])
-            detail += f"\n[{omitted} more lines not shown]"
+            detail += tr("\n[{omitted} more lines not shown]", omitted=omitted)
         elif len(detail) > _RESULT_MAX_CHARS:
-            detail = detail[:_RESULT_MAX_CHARS] + " […truncated]"
+            detail = detail[:_RESULT_MAX_CHARS] + tr(" […truncated]")
         self._on_activity("result", f"{name}: {detail}")
 
     def _answer_clarify(self, payload: dict, response_id: object = None) -> None:
@@ -1765,7 +1813,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         questions = _clarify_questions(payload)
         if not questions:
             self._on_activity(
-                "tool", "Hermes asked a question that could not be read; it was answered empty."
+                "tool", tr("Hermes asked a question that could not be read; it was answered empty.")
             )
             if response_id is not None:
                 self._reply(response_id, {"answer": ""})
@@ -1830,7 +1878,11 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         sudo = event in ("sudo", "sudo.request")
         asked = _first_text(
             payload.get("question"), payload.get("prompt"), payload.get("message")
-        ) or ("Hermes needs the administrator password" if sudo else "Hermes needs a secret value")
+        ) or (
+            tr("Hermes needs the administrator password")
+            if sudo
+            else tr("Hermes needs a secret value")
+        )
         question = Question(question=asked, secret=True)
         answers = self._on_question([question]) if self._on_question else None
         self._on_activity("tool", question_summary([question], answers))
@@ -1867,35 +1919,55 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         command = _first_text(payload.get("command"), payload.get("summary"))
         allowed = _MODE_TO_YOLO.get(self._permission_mode, False)
         choice = ""
+        if command:
+            declined = tr(
+                "Declined {command} — the permission mode does not allow it. "
+                "Switch the permission mode to allow it.",
+                command=command,
+            )
+        else:
+            declined = tr(
+                "Declined a command — the permission mode does not allow it. "
+                "Switch the permission mode to allow it."
+            )
         if self._permission_mode == "dontAsk":
             # The picker's text for this mode: prompts are declined
             # instead of interrupting the run, the same answer Codex
             # gives. Asking here would interrupt it.
             self._on_activity(
                 "tool",
-                f"Declined {command or 'a command'} — the permission mode "
-                "does not allow it. Switch the permission mode to allow it.",
+                declined,
             )
             choice = "deny"
         elif allowed:
-            self._on_activity("tool", f"Approved automatically: {command or 'a command'}")
+            self._on_activity(
+                "tool",
+                tr("Approved automatically: {command}", command=command)
+                if command
+                else tr("Approved automatically: a command"),
+            )
             choice = "once"
         elif self._on_question is not None:
             choices = [str(c) for c in (payload.get("choices") or []) if str(c).strip()]
             if not choices:
                 choices = ["once", "session", "always", "deny"]
+            # Shown in the person's language; the gateway gets its own word back.
+            shown = {tr(c): c for c in choices}
             question = Question(
-                question=f"Allow Hermes to run: {command or 'a command'}?",
-                options=tuple(QuestionOption(c) for c in choices),
+                question=tr("Allow Hermes to run: {command}?", command=command)
+                if command
+                else tr("Allow Hermes to run: a command?"),
+                options=tuple(QuestionOption(c) for c in shown),
                 allow_custom=False,
             )
             answers = self._on_question([question])
             self._on_activity("tool", question_summary([question], answers))
             if answers and answers[0]:
                 # The person picked one of the offered choices; the gateway
-                # expects the label back as-is. Anything typed instead of
+                # expects its own word for it. Anything typed instead of
                 # picked cannot be matched to a choice, so it counts as no.
-                said = str(answers[0][0]).strip().lower()
+                picked = str(answers[0][0]).strip()
+                said = shown.get(picked, picked).lower()
                 if said in [c.lower() for c in choices]:
                     choice = said
         if not choice:
@@ -1910,8 +1982,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             else:
                 self._on_activity(
                     "tool",
-                    f"Declined {command or 'a command'} — the permission mode does not allow it. "
-                    "Switch the permission mode to allow it.",
+                    declined,
                 )
             choice = "deny"
         if response_id is not None:
@@ -1927,7 +1998,7 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
             self._own_turn = True
         text = _first_text(payload.get("text"), payload.get("error"))
         if text:
-            self._on_activity("result", f"Hermes, about earlier work: {text.strip()}")
+            self._on_activity("result", tr("Hermes, about earlier work: {text}", text=text.strip()))
 
     def _turn_complete(self, payload: dict) -> Optional[bool]:
         if self._ended or self._clean_end:
@@ -1955,11 +2026,11 @@ class HermesWorker(JsonRpcCalls, threading.Thread):
         self._reasoning = ""
         if status in ("interrupted", "cancelled"):
             if not self._cancelled:
-                self._on_failed("Hermes stopped before finishing the answer")
+                self._on_failed(tr("Hermes stopped before finishing the answer"))
             return True
         if status in ("error", "failed"):
             self._on_failed(
-                _first_text(payload.get("error"), payload.get("text")) or "Hermes turn failed"
+                _first_text(payload.get("error"), payload.get("text")) or tr("Hermes turn failed")
             )
             return True
         self._clean_end = True

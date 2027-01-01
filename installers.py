@@ -29,6 +29,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
+import backend_gate
 import backend_pool
 import install_path
 import process_utils
@@ -57,6 +58,7 @@ from agent_backends import (
     subprocess_env,
 )
 from claude_session import _find_claude, _native_bin_dir
+from localization import tr
 from muse_backend import (
     muse_cli_path,
     muse_installed,
@@ -132,13 +134,16 @@ def _hermes_install_argv() -> Optional[List[str]]:
     return _script_installer_argv(f"iex (irm {HERMES_INSTALL_PS1_URL})", HERMES_INSTALL_SH_URL)
 
 
-def _missing_prereq_message(installer: str = "the installer") -> str:
-    missing = "PowerShell" if platform.system() == "Windows" else "curl and bash"
-    return f"Could not find {missing} on this computer, so {installer} cannot be run automatically."
+def _missing_prereq_message(installer: str = "") -> str:
+    return tr(
+        "Could not find {missing} on this computer, so {installer} cannot be run automatically.",
+        missing="PowerShell" if platform.system() == "Windows" else tr("curl and bash"),
+        installer=installer or tr("the installer"),
+    )
 
 
 def _hermes_missing_prereq_message() -> str:
-    return _missing_prereq_message("Hermes' installer")
+    return _missing_prereq_message(tr("Hermes' installer"))
 
 
 # Where uv -- the tool Hermes' installer bootstraps a Python with -- keeps the
@@ -272,9 +277,9 @@ def _hermes_installer_env(log: Callable[[str], None]) -> Optional[dict[str, str]
     local = _uv_local_python_dir()
     if _folder_is_cloud_synced(local):
         log(
-            "Both of the usual folders for Hermes' Python sit inside a folder that a "
-            "cloud-sync program owns, and Windows will not put a program there. Set "
-            "UV_PYTHON_INSTALL_DIR to a folder outside every synced folder, then try again."
+            tr(
+                "Both of the usual folders for Hermes' Python sit inside a folder that a cloud-sync program owns, and Windows will not put a program there. Set UV_PYTHON_INSTALL_DIR to a folder outside every synced folder, then try again."
+            )
         )
         return None
     if _folder_is_cloud_synced(_uv_roaming_python_dir()):
@@ -285,14 +290,17 @@ def _hermes_installer_env(log: Callable[[str], None]) -> Optional[dict[str, str]
         try:
             _remember_windows_env_var(UV_PYTHON_DIR_ENV, str(local))
             log(
-                "Your roaming AppData is inside a synced folder, which Windows will not "
-                f"put Hermes' Python in. It will go in {local} instead, and Windows has "
-                "been told so that Hermes' own updater finds it again."
+                tr(
+                    "Your roaming AppData is inside a synced folder, which Windows will not put Hermes' Python in. It will go in {local} instead, and Windows has been told so that Hermes' own updater finds it again.",
+                    local=local,
+                )
             )
         except OSError as exc:
             log(
-                "Hermes' Python will go in the local app-data folder for this install, "
-                f"but Windows could not be told to keep doing so: {exc}"
+                tr(
+                    "Hermes' Python will go in the local app-data folder for this install, but Windows could not be told to keep doing so: {exc}",
+                    exc=exc,
+                )
             )
     return {UV_PYTHON_DIR_ENV: str(local)}
 
@@ -310,11 +318,8 @@ def _hermes_bootstrap_failure(lines: Sequence[str]) -> str:
     text = "\n".join(lines).lower()
     if "os error 448" not in text and "minor version link" not in text:
         return ""
-    return (
-        "Windows refused to put the Python Hermes needs inside a folder owned by a "
-        "cloud-sync program. BlindPilot uses the local app-data folder for it instead; if "
-        "this still fails, set UV_PYTHON_INSTALL_DIR to a folder outside every synced "
-        "folder and try again."
+    return tr(
+        "Windows refused to put the Python Hermes needs inside a folder owned by a cloud-sync program. BlindPilot uses the local app-data folder for it instead; if this still fails, set UV_PYTHON_INSTALL_DIR to a folder outside every synced folder and try again."
     )
 
 
@@ -355,7 +360,9 @@ def install_hermes(log: Callable[[str], None]) -> Optional[str]:
         return None
 
     log(
-        "Downloading and running the official Hermes installer. This usually takes a minute or two."
+        tr(
+            "Downloading and running the official Hermes installer. This usually takes a minute or two."
+        )
     )
     heard: List[str] = []
 
@@ -369,20 +376,25 @@ def install_hermes(log: Callable[[str], None]) -> Optional[str]:
 
     binary = _hermes_binary_after_install()
     if binary is None:
-        log(f"The installer finished with exit code {rc} but `hermes` was not found afterwards.")
+        log(
+            tr(
+                "The installer finished with exit code {rc} but `hermes` was not found afterwards.",
+                rc=rc,
+            )
+        )
         problem = _hermes_bootstrap_failure(heard)
         if problem:
             log(problem)
         return None
 
-    log(f"Installed: {binary}")
+    log(tr("Installed: {binary}", binary=binary))
     folder = Path(binary).parent
     try:
         changed = install_path.ensure_on_path(folder)
         if changed:
-            log(f"Added {folder} to {changed}.")
+            log(tr("Added {folder} to {changed}.", folder=folder, changed=changed))
     except OSError as exc:
-        log(f"Installed, but adding it to PATH failed: {exc}")
+        log(tr("Installed, but adding it to PATH failed: {exc}", exc=exc))
     return binary
 
 
@@ -413,25 +425,32 @@ def install_antigravity(log: Callable[[str], None]) -> Optional[str]:
         f"irm {ANTIGRAVITY_INSTALL_PS1_URL} | iex", ANTIGRAVITY_INSTALL_SH_URL
     )
     if argv is None:
-        log(_missing_prereq_message("Antigravity's installer"))
+        log(_missing_prereq_message(tr("Antigravity's installer")))
         return None
     log(
-        "Downloading and running the official Antigravity CLI installer. This usually takes under a minute."
+        tr(
+            "Downloading and running the official Antigravity CLI installer. This usually takes under a minute."
+        )
     )
     rc = portable_node._run_logged_process(argv, log)
     if rc is None:
         return None
     binary = find_backend_cli(BACKEND_ANTIGRAVITY)
     if binary is None:
-        log(f"The installer finished with exit code {rc} but `agy` was not found afterwards.")
+        log(
+            tr(
+                "The installer finished with exit code {rc} but `agy` was not found afterwards.",
+                rc=rc,
+            )
+        )
         return None
-    log(f"Installed: {binary}")
+    log(tr("Installed: {binary}", binary=binary))
     try:
         changed = install_path.ensure_on_path(Path(binary).parent)
         if changed:
-            log(f"Added {Path(binary).parent} to {changed}.")
+            log(tr("Added {folder} to {changed}.", folder=Path(binary).parent, changed=changed))
     except OSError as exc:
-        log(f"Installed, but adding it to PATH failed: {exc}")
+        log(tr("Installed, but adding it to PATH failed: {exc}", exc=exc))
     return binary
 
 
@@ -445,7 +464,7 @@ def _muse_install_argv() -> Optional[List[str]]:
 
 
 def _muse_missing_prereq_message() -> str:
-    return _missing_prereq_message("Muse's installer")
+    return _missing_prereq_message(tr("Muse's installer"))
 
 
 def install_muse(log: Callable[[str], None]) -> Optional[str]:
@@ -462,8 +481,9 @@ def install_muse(log: Callable[[str], None]) -> Optional[str]:
         return None
 
     log(
-        "Downloading and running the official Muse Code installer. "
-        "This usually takes under a minute."
+        tr(
+            "Downloading and running the official Muse Code installer. This usually takes under a minute."
+        )
     )
     rc = portable_node._run_logged_process(argv, log)
     if rc is None:
@@ -471,18 +491,23 @@ def install_muse(log: Callable[[str], None]) -> Optional[str]:
 
     reset_muse_discovery()
     if not muse_installed():
-        log(f"The installer finished with exit code {rc} but `muse` was not found afterwards.")
+        log(
+            tr(
+                "The installer finished with exit code {rc} but `muse` was not found afterwards.",
+                rc=rc,
+            )
+        )
         return None
     path = muse_cli_path()
-    log(f"Installed: {path}")
+    log(tr("Installed: {path}", path=path))
     return path
 
 
 def _path_shells() -> str:
     """The shells worth naming when telling the user to open a new terminal."""
     if platform.system() == "Windows":
-        return "cmd, PowerShell, pwsh and Windows Terminal"
-    return "Terminal and iTerm"
+        return tr("cmd, PowerShell, pwsh and Windows Terminal")
+    return tr("Terminal and iTerm")
 
 
 def install_claude(log: Callable[[str], None]) -> Optional[str]:
@@ -497,7 +522,7 @@ def install_claude(log: Callable[[str], None]) -> Optional[str]:
         log(_missing_prereq_message())
         return None
 
-    log("Downloading and running the Claude Code installer. This usually takes under a minute.")
+    log(tr("Downloading and running the Claude Code installer. This usually takes under a minute."))
     rc = portable_node._run_logged_process(argv, log)
     if rc is None:
         return None
@@ -507,31 +532,41 @@ def install_claude(log: Callable[[str], None]) -> Optional[str]:
     install_path._add_to_process_path(_native_bin_dir())
     binary = _find_claude()
     if binary is None:
-        log(f"The installer finished with exit code {rc} but `claude` was not found afterwards.")
+        log(
+            tr(
+                "The installer finished with exit code {rc} but `claude` was not found afterwards.",
+                rc=rc,
+            )
+        )
         return None
 
-    log(f"Installed: {binary}")
+    log(tr("Installed: {binary}", binary=binary))
     folder = Path(binary).parent
     try:
         changed = install_path.ensure_on_path(folder)
         if changed:
             log(
-                f"Added {folder} to {changed}. Open a new terminal window for "
-                f"{_path_shells()} to see it."
+                tr(
+                    "Added {folder} to {changed}. Open a new terminal window for {shells} to see it.",
+                    folder=folder,
+                    changed=changed,
+                    shells=_path_shells(),
+                )
             )
         else:
-            log(f"Already on your PATH. `claude` will work in {_path_shells()}.")
+            log(tr("Already on your PATH. `claude` will work in {shells}.", shells=_path_shells()))
     except OSError as exc:
-        log(f"Installed, but adding it to PATH failed: {exc}")
+        log(tr("Installed, but adding it to PATH failed: {exc}", exc=exc))
     return binary
 
 
 def _install_failure_message(backend: str) -> str:
     """What to hear when an install did not complete: the command, unspliced."""
     info = BACKENDS[normalize_backend(backend)]
-    return (
-        "The install did not complete. Read the installer output, or install "
-        f"{info.label} yourself. {info.install_command} Then click Check Again."
+    return tr(
+        "The install did not complete. Read the installer output, or install {label} yourself. {install_command} Then click Check Again.",
+        label=info.label,
+        install_command=tr(info.install_command),
     )
 
 
@@ -547,7 +582,7 @@ def _install_uv(log: Callable[[str], None]) -> bool:
     argv = _script_installer_argv(f"irm {UV_INSTALL_PS1_URL} | iex", UV_INSTALL_SH_URL)
     if argv is None:
         return False
-    log("Installing uv, the tool manager muse-cli is installed with...")
+    log(tr("Installing uv, the tool manager muse-cli is installed with..."))
     if portable_node._run_logged_process(argv, log) is None:
         return False
     return find_uv() is not None
@@ -576,21 +611,22 @@ def _ensure_museai_cookie_reader(log: Callable[[str], None]) -> None:
     argv = portable_node.agent_browser_install_argv() if npm is not None else None
     if npm is None or argv is None:
         log(
-            "The Chrome sign-in reader (agent-browser) could not be installed, "
-            "so signing in to muse.ai from Chrome will not work yet. Signing "
-            "in in Firefox instead needs nothing extra."
+            tr(
+                "The Chrome sign-in reader (agent-browser) could not be installed, so signing in to muse.ai from Chrome will not work yet. Signing in in Firefox instead needs nothing extra."
+            )
         )
         return
-    log("Installing agent-browser, the reader muse-cli signs in from Chrome with...")
+    log(tr("Installing agent-browser, the reader muse-cli signs in from Chrome with..."))
     rc = portable_node._run_logged_process(argv, log, env=portable_node._npm_environment(npm))
     if rc is None:
         return
     install_path._add_to_process_path(portable_node._managed_npm_bin_dir())
     if portable_node.find_agent_browser() is None:
         log(
-            "agent-browser was not found after its install (exit code "
-            f"{rc}), so signing in to muse.ai from Chrome will not work yet. "
-            "Signing in in Firefox instead needs nothing extra."
+            tr(
+                "agent-browser was not found after its install (exit code {rc}), so signing in to muse.ai from Chrome will not work yet. Signing in in Firefox instead needs nothing extra.",
+                rc=rc,
+            )
         )
 
 
@@ -611,19 +647,29 @@ def install_museai(log: Callable[[str], None], upgrade: bool = False) -> Optiona
         if _install_uv(log):
             argv = museai_install_argv(upgrade=upgrade)
     if argv is None:
-        log(MUSEAI_MISSING_PREREQ)
+        log(tr(MUSEAI_MISSING_PREREQ))
         return None
-    log(f"{'Updating' if upgrade else 'Installing'} {label}'s command line, muse-cli...")
+    log(
+        tr("Updating {label}'s command line, muse-cli...", label=label)
+        if upgrade
+        else tr("Installing {label}'s command line, muse-cli...", label=label)
+    )
     rc = portable_node._run_logged_process(argv, log)
     binary = find_backend_cli(BACKEND_MUSEAI)
     if binary is None:
-        log(f"muse-cli was not found afterwards (exit code {rc}).")
+        log(tr("muse-cli was not found afterwards (exit code {rc}).", rc=rc))
         return None
     if upgrade and rc != 0:
         # The old copy is still there, so finding it proves nothing.
-        log(f"{label} update failed (exit code {rc}). The version you had is still installed.")
+        log(
+            tr(
+                "{label} update failed (exit code {rc}). The version you had is still installed.",
+                label=label,
+                rc=rc,
+            )
+        )
         return None
-    log(f"muse-cli is ready at {binary}. Sign in with muse-cli auth export.")
+    log(tr("muse-cli is ready at {binary}. Sign in with muse-cli auth export.", binary=binary))
     _ensure_museai_cookie_reader(log)
     return binary
 
@@ -643,11 +689,21 @@ def _install_npm_backend(backend: str, log: Callable[[str], None]) -> Optional[s
     if npm is None:
         npm = portable_node.install_portable_node(log)
     if npm is None:
-        log(f"npm could not be installed, so BlindPilot cannot install {label} automatically.")
+        log(
+            tr(
+                "npm could not be installed, so BlindPilot cannot install {label} automatically.",
+                label=label,
+            )
+        )
         return None
     argv = portable_node._npm_install_argv(backend)
     if argv is None:
-        log(f"npm could not be installed, so BlindPilot cannot install {label} automatically.")
+        log(
+            tr(
+                "npm could not be installed, so BlindPilot cannot install {label} automatically.",
+                label=label,
+            )
+        )
         return None
     if backend == BACKEND_CODEX:
         _drop_codex_server(log)
@@ -658,39 +714,52 @@ def _install_npm_backend(backend: str, log: Callable[[str], None]) -> Optional[s
         # the opencode launcher beside the new @opencode/cli package.
         if not portable_node._remove_managed_opencode_v1(log):
             log(
-                "The old managed opencode-ai package could not be removed, so "
-                "opencode 2 was not installed over it. Remove it and try again."
+                tr(
+                    "The old managed opencode-ai package could not be removed, so opencode 2 was not installed over it. Remove it and try again."
+                )
             )
             return None
-    log(f"Installing {label} with npm. This can take a minute.")
+    log(tr("Installing {label} with npm. This can take a minute.", label=label))
     rc = portable_node._run_logged_process(argv, log, env=portable_node._npm_environment(npm))
     if rc is None:
         return None
     install_path._add_to_process_path(portable_node._managed_npm_bin_dir())
     binary = portable_node._managed_backend_binary(backend) or find_backend_cli(backend)
     if binary is None:
-        log(f"npm finished with exit code {rc}, but {label} was not found afterwards.")
+        log(
+            tr(
+                "npm finished with exit code {rc}, but {label} was not found afterwards.",
+                rc=rc,
+                label=label,
+            )
+        )
         return None
     try:
         changed = install_path.ensure_on_path(Path(binary).parent)
         if changed:
-            log(f"Added {Path(binary).parent} to {changed}.")
+            log(tr("Added {folder} to {changed}.", folder=Path(binary).parent, changed=changed))
     except OSError as exc:
-        log(f"Installed, but adding it to PATH failed: {exc}")
+        log(tr("Installed, but adding it to PATH failed: {exc}", exc=exc))
 
     # Freebuff's npm package is only a launcher. Asking every backend for its
     # version both verifies it can start and makes Freebuff download and verify
     # the native binary before the setup wizard advances to sign-in.
-    log(f"Verifying the {label} installation...")
+    log(tr("Verifying the {label} installation...", label=label))
     verify_rc = portable_node._run_logged_process(
         [binary, "--version"], log, env=portable_node._npm_environment(npm)
     )
     if verify_rc is None:
         return None
     if verify_rc != 0:
-        log(f"{label} was installed but failed its startup check (exit code {verify_rc}).")
+        log(
+            tr(
+                "{label} was installed but failed its startup check (exit code {verify_rc}).",
+                label=label,
+                verify_rc=verify_rc,
+            )
+        )
         return None
-    log(f"Installed and verified: {binary}")
+    log(tr("Installed and verified: {binary}", binary=binary))
     return binary
 
 
@@ -762,13 +831,19 @@ def _repair_claude_native_update(binary: str, log: Callable[[str], None]) -> boo
     try:
         shutil.copy2(newest, binary)
     except OSError as exc:
-        log(f"Claude downloaded {newest.name}, but its launcher could not be updated: {exc}")
+        log(
+            tr(
+                "Claude downloaded {name}, but its launcher could not be updated: {exc}",
+                name=newest.name,
+                exc=exc,
+            )
+        )
         return False
     verified = version_tuple(_executable_version(binary))
     if verified < newest_version:
-        log("Claude's launcher still reports an older version after updating.")
+        log(tr("Claude's launcher still reports an older version after updating."))
         return False
-    log(f"Activated Claude Code {newest.name} in the launcher.")
+    log(tr("Activated Claude Code {name} in the launcher.", name=newest.name))
     return True
 
 
@@ -779,7 +854,7 @@ def _drop_codex_server(log: Callable[[str], None]) -> None:
     per ChatGPT-plan Account, so this reaches every Account's process: leaving
     one behind fails the update exactly as one left behind used to.
     """
-    log("Stopping Codex's app-server so its executable can be replaced...")
+    log(tr("Stopping Codex's app-server so its executable can be replaced..."))
     backend_pool.pool().drop_backend(BACKEND_CODEX)
 
 
@@ -794,14 +869,14 @@ Updater = Callable[[str, Callable[[str], None]], bool]
 def _update_claude(binary: str, log: Callable[[str], None]) -> bool:
     label = backend_label(BACKEND_CLAUDE)
     argv = [binary, "update"]
-    log(f"Checking for {label} updates...")
+    log(tr("Checking for {label} updates...", label=label))
     rc = portable_node._run_logged_process(argv, log)
     if rc != 0:
-        log(f"{label} update exited with code {rc}.")
+        log(tr("{label} update exited with code {rc}.", label=label, rc=rc))
         return False
     if not _repair_claude_native_update(binary, log):
         return False
-    log(f"{label} is up to date.")
+    log(tr("{label} is up to date.", label=label))
     return True
 
 
@@ -813,11 +888,26 @@ def _update_npm_backend(backend: str, binary: str, log: Callable[[str], None]) -
     if backend == BACKEND_FREEBUFF:
         _models, previous_freebuff_model, _error = freebuff_model_options()
     if portable_node._find_npm() is None and portable_node.install_portable_node(log) is None:
-        log(f"npm could not be installed, so BlindPilot cannot update {label} automatically.")
+        log(
+            tr(
+                "npm could not be installed, so BlindPilot cannot update {label} automatically.",
+                label=label,
+            )
+        )
         return False
-    argv = portable_node._npm_update_argv(backend)
+    prefix = portable_node._own_npm_prefix(backend, binary)
+    argv = (
+        portable_node._npm_update_argv(backend, prefix)
+        if prefix
+        else portable_node._npm_update_argv(backend)
+    )
     if argv is None:
-        log(f"npm could not be found, so BlindPilot cannot update {label} automatically.")
+        log(
+            tr(
+                "npm could not be found, so BlindPilot cannot update {label} automatically.",
+                label=label,
+            )
+        )
         return False
     if backend == BACKEND_CODEX:
         _drop_codex_server(log)
@@ -825,43 +915,57 @@ def _update_npm_backend(backend: str, binary: str, log: Callable[[str], None]) -
         # The server BlindPilot has been talking to *is* the executable npm is
         # about to replace, and Windows will not overwrite one that is running.
         # It is started again by the next thing that needs it.
-        log("Stopping opencode's server so its executable can be replaced...")
+        log(tr("Stopping opencode's server so its executable can be replaced..."))
         stop_opencode_server()
         # Updating a managed version 1 copy means replacing it with opencode
         # 2: the old opencode-ai package leaves the managed prefix first, so
         # the two packages never own the opencode launcher together.
         if not portable_node._remove_managed_opencode_v1(log):
             log(
-                "The old managed opencode-ai package could not be removed, so "
-                "opencode was not updated over it. Remove it and try again."
+                tr(
+                    "The old managed opencode-ai package could not be removed, so opencode was not updated over it. Remove it and try again."
+                )
             )
             return False
-    log(f"Checking for {label} updates...")
+    log(tr("Checking for {label} updates...", label=label))
     npm = portable_node._find_npm()
     rc = portable_node._run_logged_process(
         argv, log, env=portable_node._npm_environment(npm) if npm else None
     )
     if rc != 0:
-        log(f"{label} update exited with code {rc}.")
+        log(tr("{label} update exited with code {rc}.", label=label, rc=rc))
         return False
-    install_path._add_to_process_path(portable_node._managed_npm_bin_dir())
-    managed_binary = portable_node._managed_backend_binary(backend)
+    if prefix is None:
+        install_path._add_to_process_path(portable_node._managed_npm_bin_dir())
+    managed_binary = binary if prefix else portable_node._managed_backend_binary(backend)
     if managed_binary is None:
-        log(f"{label} updated, but its executable was not found afterwards.")
+        log(tr("{label} updated, but its executable was not found afterwards.", label=label))
         return False
     try:
         changed = install_path.ensure_on_path(Path(managed_binary).parent)
         if changed:
-            log(f"Added {Path(managed_binary).parent} to {changed}.")
+            log(
+                tr(
+                    "Added {folder} to {changed}.",
+                    folder=Path(managed_binary).parent,
+                    changed=changed,
+                )
+            )
     except OSError as exc:
-        log(f"{label} updated, but adding it to PATH failed: {exc}")
+        log(tr("{label} updated, but adding it to PATH failed: {exc}", label=label, exc=exc))
     verify_rc = portable_node._run_logged_process(
         [managed_binary, "--version"], log, env=portable_node._npm_environment(npm or "")
     )
     if verify_rc is None:
         return False
     if verify_rc != 0:
-        log(f"{label} updated but failed its startup check (exit code {verify_rc}).")
+        log(
+            tr(
+                "{label} updated but failed its startup check (exit code {verify_rc}).",
+                label=label,
+                verify_rc=verify_rc,
+            )
+        )
         return False
     if backend == BACKEND_FREEBUFF:
         invalidate_backend_cache(BACKEND_FREEBUFF)
@@ -878,21 +982,30 @@ def _update_npm_backend(backend: str, binary: str, log: Callable[[str], None]) -
         try:
             set_freebuff_model(selected)
         except OSError as exc:
-            log(f"{label} updated, but its model selection could not be restored: {exc}")
+            log(
+                tr(
+                    "{label} updated, but its model selection could not be restored: {exc}",
+                    label=label,
+                    exc=exc,
+                )
+            )
             return False
-    log(f"{label} is up to date.")
+    log(tr("{label} is up to date.", label=label))
     return True
 
 
 def _update_hermes(binary: str, log: Callable[[str], None]) -> bool:
-    # Not on npm: its official installer is the update path too. It upgrades in
-    # place, and success is measured by the launcher afterwards, not the exit
-    # code.
+    # Not on npm. Its installer keeps a copy that is already there and leaves
+    # moving it to `hermes update`; success is measured by the launcher
+    # afterwards, not the exit code.
     label = backend_label(BACKEND_HERMES)
-    hermes_argv = _hermes_install_argv()
-    if hermes_argv is None:
-        log(_hermes_missing_prereq_message())
-        return False
+    env = _hermes_installer_env(log)
+    said: list[str] = []
+    log(tr("Checking for {label} updates...", label=label))
+    checked = portable_node._run_logged_process([binary, "update", "--check"], said.append, env=env)
+    if checked == 0 and said and not any("available" in line.casefold() for line in said):
+        log(tr("{label} is up to date.", label=label))
+        return True
     # The iex'd PowerShell installer never exits on its own -- install.ps1 says
     # so deliberately, so it cannot close the user's window -- so the process
     # exit code is whatever the last native command inside the installer
@@ -903,28 +1016,28 @@ def _update_hermes(binary: str, log: Callable[[str], None]) -> bool:
     # The exit code says nothing about the update; the version the launcher
     # reports afterwards is the only fact that does.
     before = version_tuple(_executable_version(binary))
-    log(f"Running the official {label} installer to update...")
-    rc = portable_node._run_logged_process(hermes_argv, log, env=_hermes_installer_env(log))
+    log(tr("Updating {label}...", label=label))
+    rc = portable_node._run_logged_process([binary, "update", "--yes"], log, env=env)
     if rc is None:
         return False
     found = _hermes_binary_after_install()
     if found is None:
         if rc != 0:
-            log(f"{label} update exited with code {rc}.")
-        log(f"{label} update finished, but `hermes` was not found afterwards.")
+            log(tr("{label} update exited with code {rc}.", label=label, rc=rc))
+        log(tr("{label} update finished, but `hermes` was not found afterwards.", label=label))
         return False
     text = _executable_version(found)
     if version_tuple(text) > before:
-        log(f"{label} updated. It now reports {text}.")
+        log(tr("{label} updated. It now reports {text}.", label=label, text=text))
     elif rc != 0:
         log(
-            f"{label} is still at its current version and the installer did not "
-            "finish cleanly, so the update may not have completed. Read the "
-            "installer output above, or try the update again -- running it "
-            "again is safe."
+            tr(
+                "{label} is still at its current version and the installer did not finish cleanly, so the update may not have completed. Read the installer output above, or try the update again -- running it again is safe.",
+                label=label,
+            )
         )
         return False
-    log(f"{label} is up to date.")
+    log(tr("{label} is up to date.", label=label))
     return True
 
 
@@ -937,17 +1050,23 @@ def _update_muse(binary: str, log: Callable[[str], None]) -> bool:
         log(_muse_missing_prereq_message())
         return False
     before = muse_version()
-    log(f"Running the official {label} installer to update...")
+    log(tr("Running the official {label} installer to update...", label=label))
     rc = portable_node._run_logged_process(muse_argv, log)
     if rc is None:
         return False
     if not muse_installed():
-        log(f"{label} update finished, but `muse` was not found afterwards.")
+        log(tr("{label} update finished, but `muse` was not found afterwards.", label=label))
         return False
     if rc != 0 and version_tuple(muse_version()) <= version_tuple(before):
-        log(f"{label} update failed (exit code {rc}). The version you had is still installed.")
+        log(
+            tr(
+                "{label} update failed (exit code {rc}). The version you had is still installed.",
+                label=label,
+                rc=rc,
+            )
+        )
         return False
-    log(f"{label} is up to date.")
+    log(tr("{label} is up to date.", label=label))
     return True
 
 
@@ -955,7 +1074,7 @@ def _update_museai(binary: str, log: Callable[[str], None]) -> bool:
     import museai_call
 
     if museai_call.engine_running():
-        log("muse-cli is on a call to Muse. Update it after the call.")
+        log(tr("muse-cli is on a call to Muse. Update it after the call."))
         return False
     return install_museai(log, upgrade=True) is not None
 
@@ -963,13 +1082,13 @@ def _update_museai(binary: str, log: Callable[[str], None]) -> bool:
 def _update_antigravity(binary: str, log: Callable[[str], None]) -> bool:
     # Google's own installer put it there, so npm knows nothing of it.
     label = backend_label(BACKEND_ANTIGRAVITY)
-    log(f"Updating {label}...")
+    log(tr("Updating {label}...", label=label))
     rc = portable_node._run_logged_process([binary, "update"], log)
     if rc != 0:
         if rc is not None:
-            log(f"{label} update failed with exit code {rc}.")
+            log(tr("{label} update failed with exit code {rc}.", label=label, rc=rc))
         return False
-    log(f"{label} is up to date.")
+    log(tr("{label} is up to date.", label=label))
     return True
 
 
@@ -988,15 +1107,26 @@ UPDATERS: dict[str, Updater] = {
 }
 
 
-def update_backend(backend: str, log: Callable[[str], None]) -> bool:
-    """Update an installed provider CLI and stream accessible progress."""
+def updated_by_system(binary: str) -> bool:
+    """SerrebiOS keeps its own agents current; a second copy here would hide them."""
+    return os.path.basename(os.path.realpath(binary)) == "serrebios-tool"
+
+
+def update_backend(
+    backend: str, log: Callable[[str], None], only_if_free: bool = False
+) -> Optional[bool]:
+    """Update an installed provider CLI and stream accessible progress.
+
+    None when `only_if_free` was asked and a turn is using it.
+    """
     backend = normalize_backend(backend)
     label = backend_label(backend)
     binary = _find_claude() if backend == BACKEND_CLAUDE else find_backend_cli(backend)
     if binary is None:
-        log(f"{label} is not installed yet.")
+        log(tr("{label} is not installed yet.", label=label))
         return False
     updater = UPDATERS.get(backend)
     if updater is None:
         raise KeyError(f"no updater for {backend}")
-    return updater(binary, log)
+    with backend_gate.update(backend, only_if_free) as free:
+        return updater(binary, log) if free else None

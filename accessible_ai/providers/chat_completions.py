@@ -62,6 +62,9 @@ def is_gemini_chat_model(model_id: str) -> bool:
 class GeminiProvider(ChatCompletionsProvider):
     def list_models(self) -> list[str]:
         models = {normalize_gemini_model(model) for model in super().list_models()}
+        self._model_details = {
+            normalize_gemini_model(model): details for model, details in self._model_details.items()
+        }
         chat = {model for model in models if is_gemini_chat_model(model)}
         # Never leave the picker empty because Google renamed a family: an
         # account whose list holds nothing recognisable still gets it all.

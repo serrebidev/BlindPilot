@@ -25,6 +25,7 @@ import threading
 import time
 
 from computer_use import ComputerUseError, ControlRef, png_size
+from localization import tr
 
 # AXError codes worth naming in words.
 _AX_ERRORS: dict[int, str] = {
@@ -338,7 +339,9 @@ class MacAXSession:
         _require_trusted()
         if app_path:
             if not os.path.exists(app_path):
-                raise ComputerUseError(f"That app was not found: {app_path}") from None
+                raise ComputerUseError(
+                    tr("That app was not found: {app_path}", app_path=app_path)
+                ) from None
             self._process = subprocess.Popen(["open", "-a", app_path])
         from AppKit import NSWorkspace
 
@@ -365,7 +368,9 @@ class MacAXSession:
                 return name
             time.sleep(0.25)
         if app_path:
-            raise ComputerUseError(f"The app did not open a window: {app_path}") from None
+            raise ComputerUseError(
+                tr("The app did not open a window: {app_path}", app_path=app_path)
+            ) from None
         raise ComputerUseError(
             "No matching window was found."
             + (f" Last one seen was {last_name!r}." if last_name else "")

@@ -27,6 +27,7 @@ import time
 from typing import Any
 
 from computer_use import ComputerUseError, ControlRef, picture_size
+from localization import tr
 
 # Controls listed per window; a huge document tree is cut off here.
 CONTROL_LIMIT = 400
@@ -264,7 +265,7 @@ class LinuxAtspiSession:
         """Launch an app or find the matching one. Returns its name."""
         if app_path:
             if not os.path.exists(app_path):
-                raise ComputerUseError(f"That app was not found: {app_path}")
+                raise ComputerUseError(tr("That app was not found: {app_path}", app_path=app_path))
             self._process = subprocess.Popen([app_path])
         deadline = time.monotonic() + wait_seconds
         last_name = ""
@@ -295,7 +296,9 @@ class LinuxAtspiSession:
             time.sleep(0.25)
         if app_path:
             self.close()
-            raise ComputerUseError(f"The app did not open a window: {app_path}")
+            raise ComputerUseError(
+                tr("The app did not open a window: {app_path}", app_path=app_path)
+            )
         raise ComputerUseError(
             "No matching window was found."
             + (f" Last one seen was {last_name!r}." if last_name else "")

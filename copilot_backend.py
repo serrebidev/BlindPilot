@@ -72,6 +72,7 @@ from process_utils import (
     windows_shutdown_words,
 )
 from markdown_rows import SentenceStreamer
+from localization import tr
 
 # Copilot's --reasoning-effort values, from `copilot --help` at 1.0.104.
 COPILOT_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -144,13 +145,16 @@ def copilot_auth_ok(timeout: int = 20) -> bool:
 def copilot_account_lines() -> list[str]:
     account = copilot_account()
     if account:
-        return ["Signed in: yes", f"Account: {account}"]
+        return [tr("Signed in: yes"), tr("Account: {account}", account=account)]
     variable = _token_variable()
     if variable:
-        return ["Signed in: yes", f"Sign-in method: the {variable} environment variable"]
+        return [
+            tr("Signed in: yes"),
+            tr("Sign-in method: the {variable} environment variable", variable=variable),
+        ]
     if _gh_signed_in(20):
-        return ["Signed in: yes", "Sign-in method: the GitHub CLI (gh) sign-in"]
-    return ["Signed in: no"]
+        return [tr("Signed in: yes"), tr("Sign-in method: the GitHub CLI (gh) sign-in")]
+    return [tr("Signed in: no")]
 
 
 def _quota_request(message_id: int, method: str) -> bytes:
@@ -224,20 +228,35 @@ def copilot_balance_lines(binary: str, timeout: int = 20) -> list[str]:
     quota = (copilot_quota(binary, timeout) or {}).get("premium_interactions")
     if not isinstance(quota, dict):
         return []
-    unit = "AI credits" if quota.get("tokenBasedBilling") else "premium requests"
+    in_credits = bool(quota.get("tokenBasedBilling"))
     included = agent_backends._as_number(quota.get("entitlementRequests"))
     used = agent_backends._as_number(quota.get("usedRequests"))
     if quota.get("isUnlimitedEntitlement") is True or (included is not None and included < 0):
-        return [f"Credit balance: unlimited {unit}"]
+        if in_credits:
+            return [tr("Credit balance: unlimited AI credits")]
+        return [tr("Credit balance: unlimited premium requests")]
     if included is None or used is None:
         return []
     if included == 0:
-        line = f"Credit balance: this plan includes no {unit}"
+        line = (
+            tr("Credit balance: this plan includes no AI credits")
+            if in_credits
+            else tr("Credit balance: this plan includes no premium requests")
+        )
     else:
-        line = f"Credit balance: {max(0.0, included - used):,.10g} of {included:,.10g} {unit} left"
+        left, whole = f"{max(0.0, included - used):,.10g}", f"{included:,.10g}"
+        line = (
+            tr("Credit balance: {left} of {included} AI credits left", left=left, included=whole)
+            if in_credits
+            else tr(
+                "Credit balance: {left} of {included} premium requests left",
+                left=left,
+                included=whole,
+            )
+        )
     extra = agent_backends._as_number(quota.get("overage"))
     if extra:
-        line += f", {extra:,.10g} extra used"
+        line += tr(", {extra} extra used", extra=f"{extra:,.10g}")
     return [line]
 
 
@@ -248,7 +267,7 @@ def copilot_model_options() -> tuple[list[str], list[str], str, str, str]:
     and a model id typed into the picker is passed straight through.
     """
     if find_backend_cli(BACKEND_COPILOT) is None:
-        return [], [], "", "", "GitHub Copilot CLI was not found."
+        return [], [], "", "", tr("GitHub Copilot CLI was not found.")
     models = ["auto"]
     current = copilot_configured_model() or "auto"
     if current not in models:
@@ -266,13 +285,13 @@ def readable_error(text: object) -> str:
         return ""
     message = _REQUEST_ID.sub("", first[0].removeprefix("Error:").strip())
     if "access denied by policy" in message.casefold():
-        message += (
+        message += tr(
             ". This GitHub account has no Copilot plan that allows Copilot CLI, or an "
             "organization turned it off. Check https://github.com/settings/copilot "
             "(Copilot Free is enough)."
         )
     elif "not logged in" in message.casefold() or "authenticat" in message.casefold():
-        message += (
+        message += tr(
             ". Sign in: choose Model, Manage Backends, pick GitHub Copilot CLI, and choose Sign In."
         )
     return message[:600]
@@ -406,7 +425,9 @@ class CopilotWorker(_TurnWorker):
             return
         binary = find_backend_cli(BACKEND_COPILOT)
         if not binary:
-            self._fail("GitHub Copilot CLI is not installed. Run: npm install -g @github/copilot")
+            self._fail(
+                tr("GitHub Copilot CLI is not installed. Run: npm install -g @github/copilot")
+            )
             return
         try:
             proc = owned_popen(  # noqa: S603 - fixed argv, no shell
@@ -424,7 +445,7 @@ class CopilotWorker(_TurnWorker):
                 **no_window_kwargs(),
             )
         except (OSError, ValueError) as exc:
-            self._fail(f"Could not start GitHub Copilot CLI: {exc}")
+            self._fail(tr("Could not start GitHub Copilot CLI: {error}", error=exc))
             return
         self._proc = proc
         if self._cancelled:
@@ -516,10 +537,10 @@ class CopilotWorker(_TurnWorker):
                     "subagent.completed": SUBAGENT_COMPLETED,
                     "subagent.failed": SUBAGENT_FAILED,
                 }[kind]
-                name = str(data.get("agentDisplayName") or data.get("agentName") or "agent")
-                line = "" if status == SUBAGENT_RUNNING else "Finished"
+                name = str(data.get("agentDisplayName") or data.get("agentName") or tr("agent"))
+                line = "" if status == SUBAGENT_RUNNING else tr("Finished")
                 if status == SUBAGENT_FAILED:
-                    line = str(data.get("error") or "Failed")
+                    line = str(data.get("error") or tr("Failed"))
                 self._on_subagent(agent_id, name[:80], status, line)
         elif kind == "session.error":
             message = readable_error(data.get("message"))
@@ -530,7 +551,7 @@ class CopilotWorker(_TurnWorker):
             self._result(frame, data)
 
     def _tool_started(self, data: dict) -> None:
-        name = str(data.get("toolName") or "tool")
+        name = str(data.get("toolName") or tr("tool"))
         call_id = str(data.get("toolCallId") or "")
         if call_id:
             self._tools[call_id] = name
@@ -545,7 +566,7 @@ class CopilotWorker(_TurnWorker):
             self._on_activity("tool", label)
 
     def _tool_finished(self, data: dict) -> None:
-        name = self._tools.pop(str(data.get("toolCallId") or ""), "tool")
+        name = self._tools.pop(str(data.get("toolCallId") or ""), tr("tool"))
         if name in ("report_intent", "update_todo"):
             return
         if data.get("success") is False:
@@ -553,7 +574,10 @@ class CopilotWorker(_TurnWorker):
             message = error.get("message") if isinstance(error, dict) else error
             first = str(message or "").strip().splitlines()
             self._on_activity(
-                "tool", f"Failed: {name}: {first[0][:200]}" if first else f"Failed: {name}"
+                "tool",
+                tr("Failed: {name}: {reason}", name=name, reason=first[0][:200])
+                if first
+                else tr("Failed: {name}", name=name),
             )
             return
         output = _result_text(data.get("result"))
@@ -572,7 +596,7 @@ class CopilotWorker(_TurnWorker):
         self._streamer.flush()
         self._completed = True
         self._settled.set()
-        self._on_complete("".join(self._parts).strip() or "Finished with nothing to say.")
+        self._on_complete("".join(self._parts).strip() or tr("Finished with nothing to say."))
 
     def _finish(self, proc: subprocess.Popen) -> None:
         code: Optional[int] = None
@@ -592,7 +616,7 @@ class CopilotWorker(_TurnWorker):
             if not self._settled.is_set():
                 self._streamer.flush()
                 self._settled.set()
-                self._on_complete("".join(self._parts).strip() or "Stopped")
+                self._on_complete("".join(self._parts).strip() or tr("Stopped"))
             return
         if self._completed or self._settled.is_set():
             return
@@ -609,8 +633,8 @@ class CopilotWorker(_TurnWorker):
         if shutdown:
             message = shutdown
         else:
-            message = "GitHub Copilot CLI stopped before the turn completed"
-            message += f" (exit code {code})." if code else "."
+            message = tr("GitHub Copilot CLI stopped before the turn completed")
+            message += tr(" (exit code {code}).", code=code) if code else "."
         self._streamer.flush()
         self._fail(f"{message} {detail}".strip()[:700])
 

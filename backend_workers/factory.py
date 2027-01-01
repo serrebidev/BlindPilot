@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from importlib import import_module
-from typing import Callable, cast
+from typing import Any, Callable, cast
+
+import backend_gate
+from localization import tr
 
 from .contract import (
     _UNSET,
@@ -125,4 +128,31 @@ def create_worker(backend: str, request: WorkerRequest) -> Worker:
             worker.on_tasks = callbacks.on_tasks
         if callbacks.on_remote is not None:
             worker.on_remote = callbacks.on_remote
+    _wait_for_updates(backend, worker, callbacks.on_activity, callbacks.on_done)
     return cast(Worker, worker)
+
+
+def _wait_for_updates(
+    backend: str, worker: Any, say: Callable[[str, str], None], done: Callable[[], None]
+) -> None:
+    """Have the turn wait, on its own thread, while this agent is being updated."""
+    run = worker.run
+
+    def explain() -> None:
+        import agent_backends
+
+        label = agent_backends.backend_label(backend)
+        say("notice", tr("Updating {label} first. Your message is sent after.", label=label))
+
+    def waited() -> None:
+        with backend_gate.turn(
+            backend,
+            explain,
+            lambda: bool(getattr(worker, "_cancelled", False)),
+        ):
+            if getattr(worker, "_cancelled", False):
+                done()
+            else:
+                run()
+
+    worker.run = waited

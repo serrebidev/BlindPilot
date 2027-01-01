@@ -59,6 +59,7 @@ import process_utils
 import store_copy
 
 from markdown_rows import complete_sentences as _complete_sentences  # noqa: F401 - compatibility alias
+from localization import tr
 
 
 BACKEND_CLAUDE = "claude"
@@ -751,7 +752,7 @@ def _opencode_providers() -> list[str]:
     # covers a database opencode 2 has not upgraded yet.
     providers = sorted(set(providers) | _opencode2_credentials())
     if os.environ.get("OPENCODE_API_KEY", "").strip():
-        providers.append("OPENCODE_API_KEY in the environment")
+        providers.append(tr("OPENCODE_API_KEY in the environment"))
     return providers
 
 
@@ -832,35 +833,39 @@ def claude_auth_status(binary: str, cwd: Optional[str]) -> dict:
     return _claude_auth_payload(text) if code == 0 else {}
 
 
+def _signed_in_line(signed_in: object) -> str:
+    return tr("Signed in: yes") if signed_in else tr("Signed in: no")
+
+
 def _claude_account_lines(code: Optional[int], text: str) -> list[str]:
     """Read `claude auth status`, which answers in JSON."""
     if code is None:
-        return ["Signed in: could not ask Claude Code"]
+        return [tr("Signed in: could not ask Claude Code")]
     payload = _claude_auth_payload(text)
     if not payload:
         # A future release that stops answering in JSON still has something to
         # say, and its own words are better than a shrug.
-        return [f"Signed in: {'yes' if code == 0 else 'no'}"] + ([text] if text else [])
-    lines = [f"Signed in: {'yes' if payload.get('loggedIn') else 'no'}"]
+        return [_signed_in_line(code == 0)] + ([text] if text else [])
+    lines = [_signed_in_line(payload.get("loggedIn"))]
     for field, caption in (
-        ("email", "Account"),
-        ("subscriptionType", "Subscription"),
-        ("authMethod", "Signed in with"),
-        ("orgName", "Organisation"),
+        ("email", "Account: {value}"),
+        ("subscriptionType", "Subscription: {value}"),
+        ("authMethod", "Signed in with: {value}"),
+        ("orgName", "Organisation: {value}"),
     ):
         value = str(payload.get(field) or "").strip()
         if value:
-            lines.append(f"{caption}: {value}")
+            lines.append(tr(caption, value=value))
     return lines
 
 
 def _codex_account_lines(code: Optional[int], text: str) -> list[str]:
     """Read `codex login status`, which answers in one sentence."""
     if code is None:
-        return ["Signed in: could not ask Codex"]
-    lines = [f"Signed in: {'yes' if code == 0 else 'no'}"]
+        return [tr("Signed in: could not ask Codex")]
+    lines = [_signed_in_line(code == 0)]
     if text:
-        lines.append(f"Account: {' '.join(text.split())}")
+        lines.append(tr("Account: {account}", account=" ".join(text.split())))
     return lines
 
 
@@ -868,12 +873,12 @@ def _freebuff_account_lines() -> list[str]:
     """FreeBuff has no status command; its stored credentials are the answer."""
     account = _freebuff_account()
     if account is None:
-        return ["Signed in: no"]
-    lines = [f"Signed in: {'yes' if _freebuff_signed_in(account) else 'no'}"]
-    for field, caption in (("name", "Account"), ("email", "Email")):
+        return [tr("Signed in: no")]
+    lines = [_signed_in_line(_freebuff_signed_in(account))]
+    for field, caption in (("name", "Account: {value}"), ("email", "Email: {value}")):
         value = str(account.get(field) or "").strip()
         if value:
-            lines.append(f"{caption}: {value}")
+            lines.append(tr(caption, value=value))
     return lines
 
 
@@ -886,8 +891,11 @@ def _opencode_account_lines() -> list[str]:
     """
     providers = _opencode_providers()
     if not providers:
-        return ["Signed in: no", "Connected providers: none"]
-    return ["Signed in: yes", f"Connected providers: {', '.join(providers)}"]
+        return [tr("Signed in: no"), tr("Connected providers: none")]
+    return [
+        tr("Signed in: yes"),
+        tr("Connected providers: {providers}", providers=", ".join(providers)),
+    ]
 
 
 # ----- Plan usage limits -----
@@ -988,22 +996,31 @@ def _until_words(seconds: float) -> str:
     is now.
     """
     if seconds <= 0:
-        return "now"
+        return tr("now")
     minutes = max(1, int(seconds // 60))
     if minutes < 60:
-        return f"in {minutes} minute{'' if minutes == 1 else 's'}"
+        return tr("in 1 minute") if minutes == 1 else tr("in {minutes} minutes", minutes=minutes)
     hours, rest = divmod(minutes, 60)
     if hours < 24:
+        if hours == 1 and rest == 1:
+            return tr("in 1 hour 1 minute")
+        if hours == 1 and rest:
+            return tr("in 1 hour {minutes} minutes", minutes=rest)
+        if rest == 1:
+            return tr("in {hours} hours 1 minute", hours=hours)
         if rest:
-            return (
-                f"in {hours} hour{'' if hours == 1 else 's'} "
-                f"{rest} minute{'' if rest == 1 else 's'}"
-            )
-        return f"in {hours} hour{'' if hours == 1 else 's'}"
+            return tr("in {hours} hours {minutes} minutes", hours=hours, minutes=rest)
+        return tr("in 1 hour") if hours == 1 else tr("in {hours} hours", hours=hours)
     days, hours = divmod(hours, 24)
+    if days == 1 and hours == 1:
+        return tr("in 1 day 1 hour")
+    if days == 1 and hours:
+        return tr("in 1 day {hours} hours", hours=hours)
+    if hours == 1:
+        return tr("in {days} days 1 hour", days=days)
     if hours:
-        return f"in {days} day{'' if days == 1 else 's'} {hours} hour{'' if hours == 1 else 's'}"
-    return f"in {days} day{'' if days == 1 else 's'}"
+        return tr("in {days} days {hours} hours", days=days, hours=hours)
+    return tr("in 1 day") if days == 1 else tr("in {days} days", days=days)
 
 
 def _reset_words(epoch: Optional[float]) -> str:
@@ -1014,7 +1031,11 @@ def _reset_words(epoch: Optional[float]) -> str:
         when = datetime.datetime.fromtimestamp(epoch).astimezone()
     except (OverflowError, OSError, ValueError):
         return ""
-    return f"resets {when.strftime('%a %d %b %H:%M')} ({_until_words(epoch - time.time())})"
+    return tr(
+        "resets {when} ({wait})",
+        when=when.strftime("%a %d %b %H:%M"),
+        wait=_until_words(epoch - time.time()),
+    )
 
 
 def _percent_words(percent: float, *, left: bool = True) -> str:
@@ -1022,22 +1043,23 @@ def _percent_words(percent: float, *, left: bool = True) -> str:
     saying out loud. The left half is the part the reader came for, unless
     the line's own detail already says it (FreeBuff's "105 of 105 left")."""
     if percent <= 0:
-        return "0% used, 100% left" if left else "0% used"
+        return tr("0% used, 100% left") if left else tr("0% used")
     if percent >= 100:
-        return "100% used, 0% left" if left else "100% used"
-    left_words = ""
-    if left:
-        rest = 100 - percent
-        left_words = ", under 1% left" if rest < 1 else f", {rest:.0f}% left"
+        return tr("100% used, 0% left") if left else tr("100% used")
+    used, rest = f"{percent:.0f}", f"{100 - percent:.0f}"
     if percent < 1:
-        return f"under 1% used{left_words}"
-    return f"{percent:.0f}% used{left_words}"
+        return tr("under 1% used, {rest}% left", rest=rest) if left else tr("under 1% used")
+    if not left:
+        return tr("{used}% used", used=used)
+    if 100 - percent < 1:
+        return tr("{used}% used, under 1% left", used=used)
+    return tr("{used}% used, {rest}% left", used=used, rest=rest)
 
 
 def _usage_window_line(window: UsageWindow) -> str:
     parts = [window.detail] if window.detail else []
     if window.percent is not None:
-        parts.append(_percent_words(window.percent, left=" left" not in (window.detail or "")))
+        parts.append(_percent_words(window.percent, left=not window.detail))
     reset = _reset_words(window.resets_at)
     if reset:
         parts.append(reset)
@@ -1106,14 +1128,14 @@ def claude_limit_warning(info: object) -> str:
     _CLAUDE_LIMITS_SAID.add(key)
     used = _as_number(info.get("utilization"))
     window = UsageWindow(
-        label or "Usage limit",
+        tr(label or "Usage limit"),
         100.0 if status == "rejected" else (used * 100 if used is not None else None),
         resets,
     )
     line = _usage_window_line(window) or window.label
     if status == "rejected":
-        return f"Claude Code {line}. The limit is reached."
-    return f"Claude Code {line}."
+        return tr("Claude Code {line}. The limit is reached.", line=line)
+    return tr("Claude Code {line}.", line=line)
 
 
 def _claude_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
@@ -1137,7 +1159,7 @@ def _claude_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
         if percent is None:
             continue
         windows.append(
-            UsageWindow(label, percent, _epoch_from_iso(entry.get("resets_at")), minutes)
+            UsageWindow(tr(label), percent, _epoch_from_iso(entry.get("resets_at")), minutes)
         )
     # Weekly windows the server names itself, for the models a plan meters
     # separately. Additive, and only ever present when the server sends them.
@@ -1152,7 +1174,7 @@ def _claude_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
                 continue
             windows.append(
                 UsageWindow(
-                    f"Weekly {name} limit",
+                    tr("Weekly {name} limit", name=name),
                     percent,
                     _epoch_from_iso(entry.get("resets_at")),
                     10080.0,
@@ -1183,26 +1205,36 @@ def _claude_balance_lines(payload: Optional[dict]) -> list[str]:
         exponent = _as_number(balance.get("exponent"))
         if amount is not None:
             said.append(
-                _money_words(amount, 2 if exponent is None else exponent, balance.get("currency"))
-                + " left"
+                tr(
+                    "{amount} left",
+                    amount=_money_words(
+                        amount, 2 if exponent is None else exponent, balance.get("currency")
+                    ),
+                )
             )
     extra = limits.get("extra_usage")
     if isinstance(extra, dict):
         if not said and extra.get("disabled_reason") == "out_of_credits":
-            said.append("out of usage credits")
+            said.append(tr("out of usage credits"))
         used = _as_number(extra.get("used_credits"))
         if extra.get("is_enabled") and used is not None:
             places = _as_number(extra.get("decimal_places"))
             places = 2 if places is None else places
             currency = extra.get("currency")
-            words = f"{_money_words(used, places, currency)} used this month"
+            spent = _money_words(used, places, currency)
             cap = _as_number(extra.get("monthly_limit"))
-            if cap is not None:
-                words += f" of a {_money_words(cap, places, currency)} limit"
-            said.append(words)
+            said.append(
+                tr("{amount} used this month", amount=spent)
+                if cap is None
+                else tr(
+                    "{amount} used this month of a {limit} limit",
+                    amount=spent,
+                    limit=_money_words(cap, places, currency),
+                )
+            )
         elif not said and extra.get("is_enabled") is False:
-            said.append("usage credits are off for this account")
-    return [f"Credit balance: {', '.join(said)}"] if said else []
+            said.append(tr("usage credits are off for this account"))
+    return [tr("Credit balance: {said}", said=", ".join(said))] if said else []
 
 
 def _claude_usage_lines(binary: str, timeout: int) -> list[str]:
@@ -1210,14 +1242,14 @@ def _claude_usage_lines(binary: str, timeout: int) -> list[str]:
 
     payload = _claude_usage_payload(binary, timeout)
     windows = _claude_usage_windows(payload)
-    label = "Weekly Fable limit"
+    label = tr("Weekly Fable limit")
     recent = claude_fable.weekly_window()
     if recent is not None and not any(window.label == label for window in windows):
         percent, resets = recent
         windows.append(UsageWindow(label, percent, resets, 10080.0))
     lines = _usage_lines(windows)
     if claude_fable.on_credits():
-        lines.append("Fable turns are using Claude usage credits.")
+        lines.append(tr("Fable turns are using Claude usage credits."))
     return [*lines, *_claude_balance_lines(payload)]
 
 
@@ -1345,7 +1377,7 @@ def _claude_usage_payload(binary: str, timeout: int) -> Optional[dict]:
 _CODEX_WINDOW_FIELDS = ("primary", "secondary")
 
 
-def _codex_window_name(minutes: Optional[float], field: str = "") -> str:
+def _codex_limit_label(minutes: Optional[float], field: str = "", name: str = "") -> str:
     """What to call a window of this length.
 
     Codex names its windows only by how long they are, and which of primary
@@ -1356,19 +1388,29 @@ def _codex_window_name(minutes: Optional[float], field: str = "") -> str:
     without a duration have nothing else left to tell them apart.
     """
     if minutes is None:
-        return field.capitalize() if field else "Usage"
+        if field == "primary":
+            return tr("Primary {name} limit", name=name) if name else tr("Primary limit")
+        if field == "secondary":
+            return tr("Secondary {name} limit", name=name) if name else tr("Secondary limit")
+        return tr("Usage {name} limit", name=name) if name else tr("Usage limit")
     length = int(minutes)
     if length == 300:
-        return "Five-hour"
+        return tr("Five-hour {name} limit", name=name) if name else tr("Five-hour limit")
     if length == 10080:
-        return "Weekly"
+        return tr("Weekly {name} limit", name=name) if name else tr("Weekly limit")
     if length % 1440 == 0:
         days = length // 1440
-        return f"{days}-day"
+        if name:
+            return tr("{days}-day {name} limit", days=days, name=name)
+        return tr("{days}-day limit", days=days)
     if length % 60 == 0:
         hours = length // 60
-        return f"{hours}-hour"
-    return f"{length}-minute"
+        if name:
+            return tr("{hours}-hour {name} limit", hours=hours, name=name)
+        return tr("{hours}-hour limit", hours=hours)
+    if name:
+        return tr("{minutes}-minute {name} limit", minutes=length, name=name)
+    return tr("{minutes}-minute limit", minutes=length)
 
 
 def _codex_limit_identity(group: dict) -> tuple:
@@ -1426,11 +1468,9 @@ def _codex_usage_windows(result: object) -> list[UsageWindow]:
             if percent is None:
                 continue
             minutes = _as_number(entry.get("windowDurationMins"))
-            base = _codex_window_name(minutes, field)
-            label = f"{base} {name} limit" if name else f"{base} limit"
             windows.append(
                 UsageWindow(
-                    label,
+                    _codex_limit_label(minutes, field, name),
                     percent,
                     _as_number(entry.get("resetsAt")),
                     minutes,
@@ -1473,23 +1513,23 @@ def _codex_server_answer(
     server.expect(request_id, inbox)
     try:
         if not server.send({"method": method, "id": request_id, "params": params}):
-            return None, "Codex has closed"
+            return None, tr("Codex has closed")
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return None, "Codex did not answer"
+                return None, tr("Codex did not answer")
             try:
                 message = inbox.get(timeout=remaining)
             except queue.Empty:
-                return None, "Codex did not answer"
+                return None, tr("Codex did not answer")
             if not isinstance(message, dict):
-                return None, "Codex has closed"
+                return None, tr("Codex has closed")
             if message.get("id") != request_id:
                 continue
             error = message.get("error")
             if isinstance(error, dict):
-                return None, str(error.get("message") or "Codex refused")
+                return None, str(error.get("message") or tr("Codex refused"))
             return message.get("result"), ""
     finally:
         server.unexpect([request_id])
@@ -1557,7 +1597,7 @@ def codex_calls(
         if server is None:
             started = _start_codex_server(plan_account=account, api_key=api_key)
             if not _codex_usage_handshake(started):
-                return None, "Codex did not start"
+                return None, tr("Codex did not start")
         return work(CodexAsk(cast(CodexServer, server or started))), ""
     except (CodexRefused, OSError) as exc:
         return None, str(exc)
@@ -1599,7 +1639,7 @@ def codex_conversation_call(
         return None, str(exc)
     try:
         if not _codex_usage_handshake(started):
-            return None, "Codex did not start"
+            return None, tr("Codex did not start")
         return _codex_server_answer(started, timeout, method, params)
     finally:
         started.stop()
@@ -1761,16 +1801,16 @@ def _codex_banked_lines(result: object) -> list[str]:
     count = _codex_banked_count(result)
     if count <= 0:
         return []
-    lines = [f"Banked resets: {count} available. Type /usage reset to spend one."]
+    lines = [tr("Banked resets: {count} available. Type /usage reset to spend one.", count=count)]
     for row in _codex_banked_credits(result):
         expires = _as_number(row.get("expiresAt"))
         granted = _as_number(row.get("grantedAt"))
         title = str(row.get("title") or "").strip()
         pieces = []
         if granted is not None:
-            pieces.append(f"granted {_reset_or_granted(granted)}")
+            pieces.append(tr("granted {when}", when=_reset_or_granted(granted)))
         if expires is not None:
-            pieces.append(f"expires {_reset_or_granted(expires)}")
+            pieces.append(tr("expires {when}", when=_reset_or_granted(expires)))
         if pieces:
             lines.append(f"- {title + ' ' if title else ''}{', '.join(pieces)}")
     return lines
@@ -1799,14 +1839,16 @@ def _codex_balance_lines(result: object) -> list[str]:
         if not isinstance(extra, dict):
             continue
         if extra.get("unlimited") is True:
-            return ["Credit balance: unlimited"]
+            return [tr("Credit balance: unlimited")]
         try:
             amount = float(str(extra.get("balance")))
         except ValueError:
             if extra.get("hasCredits") is False:
-                return ["Credit balance: no credits"]
+                return [tr("Credit balance: no credits")]
             continue
-        return [f"Credit balance: {amount:,.10g} credit{'' if amount == 1 else 's'} left"]
+        if amount == 1:
+            return [tr("Credit balance: 1 credit left")]
+        return [tr("Credit balance: {credits} credits left", credits=f"{amount:,.10g}")]
     return []
 
 
@@ -1815,7 +1857,7 @@ def _codex_usage_lines(binary: str, timeout: int) -> list[str]:
     result = _codex_usage_result(binary, timeout)
     windows = _usage_lines(_codex_usage_windows(result))
     if windows and codex_plan_account() is not None:
-        windows.append("These limits are for the ChatGPT account Codex itself is signed in to.")
+        windows.append(tr("These limits are for the ChatGPT account Codex itself is signed in to."))
     return [
         *windows,
         *_codex_banked_lines(result),
@@ -1859,21 +1901,27 @@ def _codex_activity_lines(payload: object) -> list[str]:
     lines: list[str] = []
     today_tokens = next((tokens for day, tokens in buckets if day == today), None)
     if today_tokens is not None:
-        lines.append(f"Tokens today: {int(today_tokens):,}")
+        lines.append(tr("Tokens today: {today_tokens}", today_tokens=f"{int(today_tokens):,}"))
     week = [tokens for day, tokens in buckets if today - datetime.timedelta(days=6) <= day <= today]
     if week:
-        lines.append(f"Tokens, last 7 days: {int(sum(week)):,}")
+        lines.append(tr("Tokens, last 7 days: {tokens}", tokens=f"{int(sum(week)):,}"))
     lifetime = _as_number(summary.get("lifetimeTokens"))
     if lifetime is not None:
-        lines.append(f"Tokens, lifetime: {int(lifetime):,}")
+        lines.append(tr("Tokens, lifetime: {lifetime}", lifetime=f"{int(lifetime):,}"))
     if buckets:
         day, tokens = max(buckets, key=lambda item: item[1])
-        lines.append(f"Busiest day: {day.isoformat()}, {int(tokens):,} tokens")
+        lines.append(
+            tr(
+                "Busiest day: {day}, {tokens} tokens",
+                day=day.isoformat(),
+                tokens=f"{int(tokens):,}",
+            )
+        )
     else:
         # No dated buckets: the summary's own peak is all that can be said.
         peak = _as_number(summary.get("peakDailyTokens"))
         if peak is not None:
-            lines.append(f"Busiest day: {int(peak):,} tokens")
+            lines.append(tr("Busiest day: {peak} tokens", peak=f"{int(peak):,}"))
     return lines
 
 
@@ -1988,17 +2036,23 @@ def _freebuff_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
         if limit is not None and left is not None:
             found.append(
                 UsageWindow(
-                    "Freebucks today",
+                    tr("Freebucks today"),
                     (limit - left) / limit * 100.0 if limit > 0 else None,
                     _epoch_from_iso(daily.get("resetAt")),
                     1440.0,
-                    detail=f"{left:,.0f} of {limit:,.0f} left",
+                    detail=tr("{left} of {limit} left", left=f"{left:,.0f}", limit=f"{limit:,.0f}"),
                 )
             )
     wallet = bucks.get("wallet")
     saved = _as_number(wallet.get("balance")) if isinstance(wallet, dict) else None
     if saved is not None:
-        found.append(UsageWindow("Freebucks wallet", minutes=43200.0, detail=f"{saved:,.0f} left"))
+        found.append(
+            UsageWindow(
+                tr("Freebucks wallet"),
+                minutes=43200.0,
+                detail=tr("{amount} left", amount=f"{saved:,.0f}"),
+            )
+        )
     return found
 
 
@@ -2018,10 +2072,10 @@ def _hermes_limit_words(credential: dict) -> str:
     lowered = reason.lower()
     code = _as_number(credential.get("last_error_code"))
     if code == 429 or "rate" in lowered or "usage_limit" in lowered or "quota" in lowered:
-        return "rate limit reached"
+        return tr("rate limit reached")
     if "credit" in lowered or "balance" in lowered or "billing" in lowered or "payment" in lowered:
-        return "out of credits"
-    return f"unavailable ({reason})" if reason else "unavailable"
+        return tr("out of credits")
+    return tr("unavailable ({reason})", reason=reason) if reason else tr("unavailable")
 
 
 def _hermes_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
@@ -2052,7 +2106,7 @@ def _hermes_usage_windows(payload: Optional[dict]) -> list[UsageWindow]:
             # "Provider" in front of it, because these sit under the account
             # lines in the report and a bare credential name there reads as a
             # heading rather than as a limit that has been reached.
-            name = f"Provider {named}"
+            name = tr("Provider {named}", named=named)
             windows.append(
                 UsageWindow(
                     name,
@@ -2099,7 +2153,9 @@ def _hermes_balance_lines(payload: Optional[dict]) -> list[str]:
     if not isinstance(details, list):
         return []
     provider = str((payload or {}).get("provider") or "").strip()
-    name = f"Credit balance ({provider})" if provider else "Credit balance"
+    name = (
+        tr("Credit balance ({provider})", provider=provider) if provider else tr("Credit balance")
+    )
     said = []
     for detail in details:
         text = str(detail).strip()
@@ -2128,11 +2184,15 @@ _BALANCE_PAGES = {
 
 def _with_balance(backend: str, lines: list[str]) -> list[str]:
     """Lines that always say something about the credit balance."""
-    if any(line.startswith("Credit balance") for line in lines):
+    if any(line.startswith(tr("Credit balance")) for line in lines):
         return lines
     page = _BALANCE_PAGES.get(backend)
-    where = f". See {page}" if page else ""
-    return [*lines, f"Credit balance: not reported by {backend_label(backend)}{where}"]
+    label = backend_label(backend)
+    if page:
+        said = tr("Credit balance: not reported by {backend}. See {page}", backend=label, page=page)
+    else:
+        said = tr("Credit balance: not reported by {backend}", backend=label)
+    return [*lines, said]
 
 
 def backend_usage_lines(backend: str, binary: str, timeout: int = 20) -> list[str]:
@@ -2163,11 +2223,14 @@ def _hermes_account_lines() -> list[str]:
         if isinstance(credentials, list) and credentials
     )
     if not providers:
-        return ["Signed in: no", "Connected providers: none"]
-    lines = ["Signed in: yes", f"Connected providers: {', '.join(providers)}"]
+        return [tr("Signed in: no"), tr("Connected providers: none")]
+    lines = [
+        tr("Signed in: yes"),
+        tr("Connected providers: {providers}", providers=", ".join(providers)),
+    ]
     active = str((payload or {}).get("active_provider") or "").strip()
     if active:
-        lines.insert(1, f"Provider in use: {active}")
+        lines.insert(1, tr("Provider in use: {active}", active=active))
     return lines
 
 
@@ -2188,7 +2251,7 @@ def _muse_usage_windows(payload: object) -> list[UsageWindow]:
     if not isinstance(payload, dict):
         return []
     windows: list[UsageWindow] = []
-    for field, fallback in (("window", "Session"), ("weekly", "Weekly")):
+    for field, fallback in (("window", tr("Session limit")), ("weekly", tr("Weekly limit"))):
         entry = payload.get(field)
         if not isinstance(entry, dict):
             continue
@@ -2197,10 +2260,9 @@ def _muse_usage_windows(payload: object) -> list[UsageWindow]:
             continue
         resets_at = _as_number(entry.get("resetsAtMs"))
         minutes = _as_number(entry.get("windowDurationMins"))
-        base = _codex_window_name(minutes, field) if minutes is not None else fallback
         windows.append(
             UsageWindow(
-                f"{base} limit",
+                _codex_limit_label(minutes) if minutes is not None else fallback,
                 percent,
                 resets_at / 1000 if resets_at is not None else None,
                 minutes,
@@ -2234,26 +2296,26 @@ def backend_status(backend: str, timeout: int = 20) -> str:
     same way, so the report reads the same whichever backend is selected.
     """
     backend = normalize_backend(backend)
-    lines = [f"Backend: {backend_label(backend)}"]
+    lines = [tr("Backend: {backend}", backend=backend_label(backend))]
     binary = find_backend_cli(backend)
     if not binary:
-        lines.append("Command line: not installed")
+        lines.append(tr("Command line: not installed"))
         return "\n".join(lines)
-    lines.append(f"Command line: {binary}")
+    lines.append(tr("Command line: {binary}", binary=binary))
     if backend == BACKEND_MUSE:
         # Asked through muse.cmd on Windows so the launcher's hourly update
         # check keeps running; see muse_backend.muse_version.
         version = _muse_version_probe()
         if version:
-            lines.append(f"Version: {version.splitlines()[0].strip()}")
+            lines.append(tr("Version: {version}", version=version.splitlines()[0].strip()))
     else:
         _code, version = _probe_backend(binary, ["--version"], min(timeout, 20))
         if version:
-            lines.append(f"Version: {version.splitlines()[0].strip()}")
+            lines.append(tr("Version: {version}", version=version.splitlines()[0].strip()))
     account = _adapter(backend).account_lines(binary, timeout)
     lines.extend(account)
     usage = backend_usage_lines(backend, binary, timeout)
-    lines.extend(usage if "Signed in: no" in account else _with_balance(backend, usage))
+    lines.extend(usage if tr("Signed in: no") in account else _with_balance(backend, usage))
     return "\n".join(lines)
 
 
@@ -2357,127 +2419,141 @@ def settings_files(cwd: Optional[str] = None) -> list[SettingsFile]:
     entries = [
         SettingsFile(
             BACKEND_CLAUDE,
-            "global",
+            tr("global"),
             home / ".claude" / "settings.json",
-            "Applies to every project on this machine.",
+            tr("Applies to every project on this machine."),
         ),
         SettingsFile(
             BACKEND_CODEX,
-            "global",
+            tr("global"),
             _codex_home() / "config.toml",
-            "Applies to every project. TOML rather than JSON.",
+            tr("Applies to every project. TOML rather than JSON."),
         ),
         SettingsFile(
             BACKEND_FREEBUFF,
-            "global",
+            tr("global"),
             home / ".config" / "manicode" / "settings.json",
-            "Applies to every project. BlindPilot keeps your model choice here.",
+            tr("Applies to every project. BlindPilot keeps your model choice here."),
         ),
         SettingsFile(
             BACKEND_OPENCODE,
-            "global",
+            tr("global"),
             home / ".config" / "opencode" / "opencode.json",
-            "Applies to every project.",
+            tr("Applies to every project."),
         ),
         SettingsFile(
             BACKEND_HERMES,
-            "global",
+            tr("global"),
             _hermes_home() / "config.yaml",
-            "Applies to every project. YAML rather than JSON, and it belongs to "
-            "the Hermes this backend talks to: a Hermes reached over the network "
-            "reads the file on that machine, not this one.",
+            tr(
+                "Applies to every project. YAML rather than JSON, and it belongs to "
+                "the Hermes this backend talks to: a Hermes reached over the network "
+                "reads the file on that machine, not this one."
+            ),
         ),
         SettingsFile(
             BACKEND_MUSE,
-            "global",
+            tr("global"),
             home / ".config" / "muse" / "settings.json",
-            "Muse's global settings: MCP servers and workspace trust.",
+            tr("Muse's global settings: MCP servers and workspace trust."),
         ),
         SettingsFile(
             BACKEND_MUSEAI,
-            "global",
+            tr("global"),
             home / ".config" / "muse-cli" / "config.json",
-            "muse-cli's own settings: which muse.ai machine it talks to. The "
-            "sign-in cookies sit beside it in cookies.txt. muse.ai's own "
-            "settings live on its machine and are changed in the muse.ai app.",
+            tr(
+                "muse-cli's own settings: which muse.ai machine it talks to. The "
+                "sign-in cookies sit beside it in cookies.txt. muse.ai's own "
+                "settings live on its machine and are changed in the muse.ai app."
+            ),
         ),
         SettingsFile(
             BACKEND_COMMANDCODE,
-            "global",
+            tr("global"),
             home / ".commandcode" / "config.json",
-            "Applies to every project. Holds the chosen model, provider, and reasoning effort.",
+            tr("Applies to every project. Holds the chosen model, provider, and reasoning effort."),
         ),
         SettingsFile(
             BACKEND_GEMINI,
-            "global",
+            tr("global"),
             home / ".gemini" / "settings.json",
-            "Applies to every project. Holds Gemini CLI's model, sign-in method, and tool rules.",
+            tr(
+                "Applies to every project. Holds Gemini CLI's model, sign-in method, and tool rules."
+            ),
         ),
         SettingsFile(
             BACKEND_ANTIGRAVITY,
-            "global",
+            tr("global"),
             home / ".gemini" / "antigravity-cli" / "settings.json",
-            "Applies to every project. permissions.allow lists the commands agy may run "
-            "unasked in a turn that is not bypassing permissions.",
+            tr(
+                "Applies to every project. permissions.allow lists the commands agy may run "
+                "unasked in a turn that is not bypassing permissions."
+            ),
         ),
         SettingsFile(
             BACKEND_COPILOT,
-            "global",
+            tr("global"),
             home / ".copilot" / "settings.json",
-            "Applies to every project. Holds Copilot CLI's model and its allowed web addresses.",
+            tr(
+                "Applies to every project. Holds Copilot CLI's model and its allowed web addresses."
+            ),
         ),
         SettingsFile(
             BACKEND_COPILOT,
-            "global",
+            tr("global"),
             home / ".copilot" / "mcp-config.json",
-            "Applies to every project. The MCP servers Copilot CLI starts.",
+            tr("Applies to every project. The MCP servers Copilot CLI starts."),
         ),
     ]
     if project is not None:
         entries += [
             SettingsFile(
                 BACKEND_CLAUDE,
-                "this folder",
+                tr("this folder"),
                 project / ".claude" / "settings.json",
-                "Shared: committed to this repository, so anyone who has it gets these.",
+                tr("Shared: committed to this repository, so anyone who has it gets these."),
             ),
             SettingsFile(
                 BACKEND_CLAUDE,
-                "this folder, personal",
+                tr("this folder, personal"),
                 project / ".claude" / "settings.local.json",
-                "Yours alone: normally ignored by git, so it stays on this machine.",
+                tr("Yours alone: normally ignored by git, so it stays on this machine."),
             ),
             SettingsFile(
                 BACKEND_OPENCODE,
-                "this folder",
+                tr("this folder"),
                 project / "opencode.json",
-                "Applies in this folder, and can pin a model or turn providers off.",
+                tr("Applies in this folder, and can pin a model or turn providers off."),
             ),
             SettingsFile(
                 BACKEND_MUSE,
-                "this folder",
+                tr("this folder"),
                 project / "AGENTS.md",
-                "Shared: the project rules Muse reads in this folder, written by "
-                "`muse init` and committed to this repository.",
+                tr(
+                    "Shared: the project rules Muse reads in this folder, written by "
+                    "`muse init` and committed to this repository."
+                ),
             ),
             SettingsFile(
                 BACKEND_COMMANDCODE,
-                "this folder",
+                tr("this folder"),
                 project / ".commandcode" / "settings.json",
-                "Shared: committed to this repository, so anyone who has it gets "
-                "these permission rules and default mode.",
+                tr(
+                    "Shared: committed to this repository, so anyone who has it gets "
+                    "these permission rules and default mode."
+                ),
             ),
             SettingsFile(
                 BACKEND_COMMANDCODE,
-                "this folder, personal",
+                tr("this folder, personal"),
                 project / ".commandcode" / "settings.local.json",
-                "Yours alone: normally ignored by git, so it stays on this machine.",
+                tr("Yours alone: normally ignored by git, so it stays on this machine."),
             ),
             SettingsFile(
                 BACKEND_GEMINI,
-                "this folder",
+                tr("this folder"),
                 project / ".gemini" / "settings.json",
-                "Shared: committed to this repository, and overrides your own settings here.",
+                tr("Shared: committed to this repository, and overrides your own settings here."),
             ),
         ]
     return entries
@@ -2641,7 +2717,7 @@ def codex_model_options_full(
     binary = find_backend_cli(BACKEND_CODEX)
     efforts: list[str] = []
     if not binary:
-        return [], efforts, "", "", "Codex was not found.", {}
+        return [], efforts, "", "", tr("Codex was not found."), {}
 
     stale = False
     per_model: dict[str, list[str]] = {}
@@ -2671,11 +2747,11 @@ def codex_model_options_full(
     except (OSError, ValueError):
         pass
     if not models:
-        error = "Codex returned an empty model catalog."
+        error = tr("Codex returned an empty model catalog.")
     elif stale:
         # Read from the installed release because the service could not be
         # reached, so a model removed upstream may still be listed here.
-        error = "Could not refresh Codex's model list; showing the installed release's copy."
+        error = tr("Could not refresh Codex's model list; showing the installed release's copy.")
     else:
         error = ""
     return models, efforts, current_model, current_effort, error, per_model
@@ -3134,7 +3210,7 @@ def freebuff_model_options() -> tuple[list[str], str, str]:
         pass
     if not models:
         models = [FREEBUFF_PREFERRED_MODEL]
-        error = "Could not refresh FreeBuff's model catalog; showing the preferred default."
+        error = tr("Could not refresh FreeBuff's model catalog; showing the preferred default.")
     else:
         error = ""
     # A remembered choice is only worth offering while the catalog is unknown.
@@ -3260,9 +3336,9 @@ def set_freebuff_model(model: str) -> None:
         except FileNotFoundError:
             payload = {}
         except ValueError as exc:
-            raise OSError(f"Could not read FreeBuff settings: {exc}") from exc
+            raise OSError(tr("Could not read FreeBuff settings: {error}", error=exc)) from exc
         if not isinstance(payload, dict):
-            raise OSError("FreeBuff settings must contain a JSON object")
+            raise OSError(tr("FreeBuff settings must contain a JSON object"))
         if _read_freebuff_choice() != selected:
             _write_freebuff_choice(selected)
         if key:
@@ -3402,7 +3478,7 @@ class PlanAccount:
 
     @property
     def label(self) -> str:
-        return self.name or f"account {self.account_id}"
+        return self.name or tr("account {account_id}", account_id=self.account_id)
 
 
 class PlanTokenError(OSError):
@@ -4170,7 +4246,7 @@ class CodexServer:
             # Whatever broke the pipe is the reason every turn on this server
             # is about to end, so it is carried rather than lost to a thread
             # nobody joins.
-            self._close(f"BlindPilot stopped reading Codex: {exc}")
+            self._close(tr("BlindPilot stopped reading Codex: {error}", error=exc))
             return
         self._close("")
 
@@ -4386,9 +4462,11 @@ def _run_token_command(command: Sequence[str]) -> subprocess.CompletedProcess[st
 
 
 def _plan_token_failure(account: PlanAccount, reason: str) -> str:
-    return (
-        f"The ChatGPT-plan account {account.label} could not be used for Codex: "
-        f"its token command failed. {reason}"
+    return tr(
+        "The ChatGPT-plan account {label} could not be used for Codex: "
+        "its token command failed. {reason}",
+        label=account.label,
+        reason=reason,
     )
 
 
@@ -4409,8 +4487,11 @@ def _plan_token_or_report(account: PlanAccount) -> None:
         raise PlanTokenError(
             _plan_token_failure(
                 account,
-                f"It did not answer within {PLAN_TOKEN_TIMEOUT_MS // 60_000} minutes. "
-                "The system keyring may be locked and waiting for its password.",
+                tr(
+                    "It did not answer within {minutes} minutes. "
+                    "The system keyring may be locked and waiting for its password.",
+                    minutes=PLAN_TOKEN_TIMEOUT_MS // 60_000,
+                ),
             )
         ) from exc
     except (OSError, subprocess.SubprocessError) as exc:
@@ -4422,7 +4503,8 @@ def _plan_token_or_report(account: PlanAccount) -> None:
     reason = said[-1].removeprefix("error:").strip() if said else ""
     raise PlanTokenError(
         _plan_token_failure(
-            account, reason or f"it exited with {done.returncode} and printed no token"
+            account,
+            reason or tr("it exited with {code} and printed no token", code=done.returncode),
         )
     )
 
@@ -4439,7 +4521,7 @@ def _start_codex_server(
     """
     binary = binary or find_backend_cli(BACKEND_CODEX) or ""
     if not binary:
-        raise OSError("Codex is not installed. Run: npm install -g @openai/codex")
+        raise OSError(tr("Codex is not installed. Run: npm install -g @openai/codex"))
     server_binary = _codex_app_server_binary(binary)
     plan: tuple[str, ...] = ()
     env = subprocess_env(server_binary)
@@ -4638,7 +4720,13 @@ class _TurnWorker(threading.Thread):
             # way, so anything thrown here used to end the turn exactly as a
             # finished one ends - with no answer and nothing said. The
             # traceback went to a stderr the windowed build does not have.
-            self._fail(f"BlindPilot stopped reading {backend_label(self._backend)}: {exc}")
+            self._fail(
+                tr(
+                    "BlindPilot stopped reading {backend_label}: {error}",
+                    backend_label=backend_label(self._backend),
+                    error=exc,
+                )
+            )
         finally:
             self._accepting_input.clear()
             self._teardown()
@@ -4650,6 +4738,16 @@ class _TurnWorker(threading.Thread):
 
     def _teardown(self) -> None:
         """Let go of whatever this turn borrowed, however it ended."""
+
+
+def subagent_finished_line(status: str) -> str:
+    """What an agent's log says at its end when the agent itself said nothing."""
+    said = {
+        SUBAGENT_COMPLETED: "Finished: completed",
+        SUBAGENT_FAILED: "Finished: failed",
+        SUBAGENT_STOPPED: "Finished: stopped",
+    }.get(status)
+    return tr(said) if said else tr("Finished: {status}", status=status)
 
 
 def auto_review_line(params: dict) -> str:
@@ -4664,34 +4762,36 @@ def auto_review_line(params: dict) -> str:
     if not isinstance(review, dict):
         return ""
     verdict = {
-        "approved": "approved",
-        "denied": "denied",
-        "timedOut": "timed out on",
-        "aborted": "stopped reviewing",
+        "approved": "Automatic review approved {what}",
+        "denied": "Automatic review denied {what}",
+        "timedOut": "Automatic review timed out on {what}",
+        "aborted": "Automatic review stopped reviewing {what}",
     }.get(str(review.get("status") or ""))
     if not verdict:
         return ""
-    what = "a request"
+    what = tr("a request")
     if isinstance(action, dict):
         kind = action.get("type")
         if kind == "command" and action.get("command"):
-            what = f"running {subagent_line(codex_command(action['command']), 120)}"
+            command = subagent_line(codex_command(action["command"]), 120)
+            what = tr("running {command}", command=command)
         elif kind == "execve" and action.get("program"):
-            what = f"running {action['program']}"
+            what = tr("running {command}", command=action["program"])
         elif kind == "applyPatch":
-            what = "a file change"
+            what = tr("a file change")
         elif kind == "networkAccess" and action.get("host"):
-            what = f"network access to {action['host']}"
+            what = tr("network access to {host}", host=action["host"])
         elif kind == "mcpToolCall" and action.get("toolName"):
-            what = f"the {action['toolName']} tool"
+            what = tr("the {tool} tool", tool=action["toolName"])
         elif kind == "writeStdin":
-            what = "input to a running command"
+            what = tr("input to a running command")
         elif kind == "requestPermissions":
-            what = "extra permissions"
-    line = f"Automatic review {verdict} {what}"
+            what = tr("extra permissions")
+    line = tr(verdict, what=what)
     risk = review.get("riskLevel")
     if isinstance(risk, str) and risk:
-        line += f", {risk} risk"
+        known = {"low": ", low risk", "medium": ", medium risk", "high": ", high risk"}
+        line += tr(known[risk]) if risk in known else tr(", {risk} risk", risk=risk)
     rationale = review.get("rationale")
     if isinstance(rationale, str) and rationale.strip():
         line += f": {subagent_line(rationale, 200)}"
@@ -4725,25 +4825,33 @@ def _codex_item_label(item: dict) -> str:
     """The line that says what a Codex item is doing as it starts, or nothing."""
     kind = item.get("type")
     if kind == "commandExecution":
-        return f"Running: {codex_command(item.get('command')) or 'command'}"
+        command = codex_command(item.get("command"))
+        return tr("Running: {command}", command=command) if command else tr("Running: command")
     if kind == "fileChange":
         changes = item.get("changes") or []
         paths = [str(c.get("path")) for c in changes if isinstance(c, dict) and c.get("path")]
-        return "Editing " + (", ".join(paths) or "files")
+        return tr("Editing {short}", short=", ".join(paths)) if paths else tr("Editing files")
     if kind == "mcpToolCall":
-        return f"Using {item.get('server') or 'MCP'}: {item.get('tool') or 'tool'}"
+        return tr(
+            "Using {server}: {tool}",
+            server=item.get("server") or "MCP",
+            tool=item.get("tool") or tr("tool"),
+        )
     if kind == "webSearch":
-        return f"Searching the web: {item.get('query') or ''}".strip()
+        return tr("Searching the web: {query}", query=item.get("query") or "").strip()
     if kind == "imageView":
-        return f"Viewing {item.get('path') or 'image'}"
+        path = item.get("path")
+        return tr("Viewing {path}", path=path) if path else tr("Viewing image")
     if kind == "enteredReviewMode":
-        return f"Reviewing {item.get('review') or 'changes'}"
+        review = item.get("review")
+        return tr("Reviewing {review}", review=review) if review else tr("Reviewing changes")
     if kind == "contextCompaction":
-        return "Compacting the conversation"
+        return tr("Compacting the conversation")
     if kind == "dynamicToolCall":
-        return f"Calling {item.get('tool') or 'a dynamic tool'}"
+        tool = item.get("tool")
+        return tr("Calling {tool}", tool=tool) if tool else tr("Calling a dynamic tool")
     if kind == "imageGeneration":
-        return "Generating an image"
+        return tr("Generating an image")
     return ""
 
 
@@ -4790,27 +4898,44 @@ def codex_notice_lines(method: str, params: object, *, buffering_said: bool = Fa
         came = _notice_text(params.get("fromModel") or params.get("from"))
         went = _notice_text(params.get("toModel") or params.get("to"))
         if came and went:
-            return [f"Model rerouted from {came} to {went}"]
-        return ["Model rerouted to a different model"]
+            return [tr("Model rerouted from {came} to {went}", came=came, went=went)]
+        return [tr("Model rerouted to a different model")]
     if method == "model/safetyBuffering/updated":
         if params.get("showBufferingUi") is not True or buffering_said:
             return []
         faster = _notice_text(params.get("fasterModel"))
         if faster:
-            return [f"Safety buffering: {faster} is answering while the reply is checked"]
-        return ["Safety buffering is on for this reply"]
+            return [
+                tr(
+                    "Safety buffering: {faster} is answering while the reply is checked",
+                    faster=faster,
+                )
+            ]
+        return [tr("Safety buffering is on for this reply")]
     if method == "model/verification":
         detail = _notice_text(
             params.get("summary") or params.get("verification") or params.get("status")
         )
-        return [f"Model verification: {detail}" if detail else "Model verification updated"]
+        return [
+            tr("Model verification: {detail}", detail=detail)
+            if detail
+            else tr("Model verification updated")
+        ]
     if method == "guardianWarning":
         detail = _notice_text(params.get("message") or params.get("text"))
-        return [f"Guardian warning: {detail}" if detail else "Guardian warning from Codex"]
+        return [
+            tr("Guardian warning: {detail}", detail=detail)
+            if detail
+            else tr("Guardian warning from Codex")
+        ]
     if method == "deprecationNotice":
         summary = _notice_text(params.get("summary"))
         details = _notice_text(params.get("details"))
-        line = f"Deprecation notice: {summary}" if summary else "Deprecation notice from Codex"
+        line = (
+            tr("Deprecation notice: {summary}", summary=summary)
+            if summary
+            else tr("Deprecation notice from Codex")
+        )
         if details and details != summary:
             line += f" {details}"
         return [line]
@@ -4818,10 +4943,15 @@ def codex_notice_lines(method: str, params: object, *, buffering_said: bool = Fa
         run = params.get("run")
         run = run if isinstance(run, dict) else params
         status = str(run.get("status") or "")
-        if status not in ("failed", "blocked", "stopped"):
+        said = {
+            "failed": ("Hook failed", "Hook {event} failed"),
+            "blocked": ("Hook blocked", "Hook {event} blocked"),
+            "stopped": ("Hook stopped", "Hook {event} stopped"),
+        }.get(status)
+        if said is None:
             return []
         event = _notice_text(run.get("eventName") or run.get("event") or run.get("name"))
-        line = f"Hook {event + ' ' if event else ''}{status}"
+        line = tr(said[1], event=event) if event else tr(said[0])
         message = _notice_text(run.get("statusMessage"))
         if message:
             line += f": {message}"
@@ -4841,10 +4971,14 @@ def codex_notice_lines(method: str, params: object, *, buffering_said: bool = Fa
         if str(params.get("status") or "") != "failed":
             return []
         server = _notice_text(params.get("name") or params.get("server"))
-        line = f"MCP server {server + ' ' if server else ''}failed to start"
+        line = (
+            tr("MCP server {server} failed to start", server=server)
+            if server
+            else tr("MCP server failed to start")
+        )
         reason = _notice_text(params.get("error") or params.get("message"))
         if str(params.get("failureReason") or "") == "reauthenticationRequired":
-            line += ". Sign-in is needed; use /mcp to reconnect"
+            line += tr(". Sign-in is needed; use /mcp to reconnect")
         elif reason:
             line += f": {reason}"
         return [line]
@@ -4856,7 +4990,7 @@ def codex_notice_lines(method: str, params: object, *, buffering_said: bool = Fa
         reason = _notice_text(error.get("additionalDetails")) if isinstance(error, dict) else ""
         if reason and reason != detail:
             detail = f"{detail}. {reason}" if detail else reason
-        line = "Codex hit an error and will retry"
+        line = tr("Codex hit an error and will retry")
         return [f"{line}: {detail}" if detail else line]
     return []
 
@@ -4886,14 +5020,18 @@ def _lines_phrase(added: int, removed: int) -> str:
     without adding an utterance per edit. Halves that are zero are left out,
     because "0 removed" is a word said for no reason every time.
     """
-    parts = []
-    if added:
-        parts.append(f"{added} line{'' if added == 1 else 's'} added")
-    if removed:
+    if added and removed:
         # "added" already carried the word "lines" when both are present.
-        word = "" if added else f" line{'' if removed == 1 else 's'}"
-        parts.append(f"{removed}{word} removed")
-    return ", " + ", ".join(parts) if parts else ""
+        if added == 1:
+            return tr(", 1 line added, {removed} removed", removed=removed)
+        return tr(", {added} lines added, {removed} removed", added=added, removed=removed)
+    if added:
+        return tr(", 1 line added") if added == 1 else tr(", {added} lines added", added=added)
+    if removed:
+        if removed == 1:
+            return tr(", 1 line removed")
+        return tr(", {removed} lines removed", removed=removed)
+    return ""
 
 
 def _tool_use_label(name: str, params: dict) -> str:
@@ -4920,7 +5058,7 @@ def _tool_use_label(name: str, params: dict) -> str:
         return value if isinstance(value, str) else ""
 
     if name == "Read":
-        return f"Reading {short}" if short else "Reading a file"
+        return tr("Reading {short}", short=short) if short else tr("Reading a file")
     if name in ("Edit", "NotebookEdit", "MultiEdit"):
         # How much it changed is the only sense of scale available to somebody
         # who cannot see the diff, and "changed a line" and "rewrote the file"
@@ -4938,29 +5076,38 @@ def _tool_use_label(name: str, params: dict) -> str:
                     removed += fewer
         else:
             added, removed = _line_change_counts(text("old_string"), text("new_string"))
-        where = f"Editing {short}" if short else "Editing a file"
+        where = tr("Editing {short}", short=short) if short else tr("Editing a file")
         return where + _lines_phrase(added, removed)
     if name == "Write":
-        where = f"Writing {short}" if short else "Writing a file"
+        where = tr("Writing {short}", short=short) if short else tr("Writing a file")
         written = len(text("content").splitlines())
         if not written:
             return where
-        return f"{where}, {written} line{'' if written == 1 else 's'}"
+        return where + (tr(", 1 line") if written == 1 else tr(", {lines} lines", lines=written))
     if name in ("Bash", "PowerShell"):
         cmd = first("command")
-        return f"Running: {cmd}" if cmd else f"Running a {name} command"
+        return (
+            tr("Running: {command}", command=cmd)
+            if cmd
+            else tr("Running a {name} command", name=name)
+        )
     if name in ("Grep", "Glob"):
         pattern = first("pattern")
-        return f"Searching for {pattern}" if pattern else "Searching"
+        return tr("Searching for {pattern}", pattern=pattern) if pattern else tr("Searching")
     if name in ("WebFetch", "WebSearch"):
         what = first("url", "query")
-        return f"Fetching {what}" if what else "Searching the web"
+        return tr("Fetching {what}", what=what) if what else tr("Searching the web")
     if name == "Task":
-        return f"Delegating: {first('description') or 'a subtask'}"
+        task = first("description")
+        return tr("Delegating: {task}", task=task) if task else tr("Delegating: a subtask")
     if name == "TodoWrite":
-        return "Updating the task list"
+        return tr("Updating the task list")
     detail = first("description", "command", "query", "prompt")
-    return f"Using {name}: {detail}" if detail else f"Using {name}"
+    return (
+        tr("Using {name}: {detail}", name=name, detail=detail)
+        if detail
+        else tr("Using {name}", name=name)
+    )
 
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[()][A-Z0-9])")
@@ -5563,10 +5710,10 @@ def _freebuff_chat_snapshot(
             else:
                 answer.append(content)
         elif kind == "agent":
-            name = str(block.get("agentName") or block.get("agentType") or "agent").strip()
+            name = str(block.get("agentName") or block.get("agentType") or "").strip()
             status = str(block.get("status") or "running").strip().casefold()
-            agent_id = str(block.get("agentId") or f"{index}:{name}")
-            agents.append((agent_id, name, status, _freebuff_agent_log(block)))
+            agent_id = str(block.get("agentId") or f"{index}:{name or 'agent'}")
+            agents.append((agent_id, name or tr("agent"), status, _freebuff_agent_log(block)))
     return message_id, "\n\n".join(thinking), "\n\n".join(answer), agents
 
 
@@ -5575,7 +5722,7 @@ def _freebuff_agent_log(block: dict) -> tuple[str, ...]:
     lines: list[str] = []
     task = subagent_line(block.get("initialPrompt"))
     if task:
-        lines.append(f"Task: {task}")
+        lines.append(tr("Task: {task}", task=task))
     inner = block.get("blocks")
     for step in inner if isinstance(inner, list) else []:
         if not isinstance(step, dict):
@@ -5585,7 +5732,8 @@ def _freebuff_agent_log(block: dict) -> tuple[str, ...]:
             params = step.get("input")
             lines.append(
                 _tool_use_label(
-                    str(step.get("toolName") or "tool"), params if isinstance(params, dict) else {}
+                    str(step.get("toolName") or tr("tool")),
+                    params if isinstance(params, dict) else {},
                 )
             )
         elif kind == "text":
@@ -5593,7 +5741,8 @@ def _freebuff_agent_log(block: dict) -> tuple[str, ...]:
             if text:
                 lines.append(text)
         elif kind == "agent":
-            lines.append(f"Started {step.get('agentName') or step.get('agentType') or 'an agent'}")
+            agent = step.get("agentName") or step.get("agentType")
+            lines.append(tr("Started {agent}", agent=agent) if agent else tr("Started an agent"))
     return tuple(lines)
 
 
@@ -5860,7 +6009,7 @@ def _freebuff_launch_failure(visible: str) -> str:
     """
     reason = _last_visible_line(visible)
     if not reason:
-        return (
+        return tr(
             "FreeBuff's terminal closed before it was ready for a prompt, "
             "without saying why. Check that FreeBuff runs in a terminal, then "
             "try again."
@@ -5868,12 +6017,15 @@ def _freebuff_launch_failure(visible: str) -> str:
     if "node" in reason.casefold() and "not found" in reason.casefold().replace(
         "no such file or directory", "not found"
     ):
-        return (
-            f"FreeBuff could not start: {reason}. FreeBuff runs on Node.js, and "
+        return tr(
+            "FreeBuff could not start: {reason}. FreeBuff runs on Node.js, and "
             "BlindPilot could not find it. Install Node.js, or use File \u2192 "
-            "Manage Backends to let BlindPilot install one for you."
+            "Manage Backends to let BlindPilot install one for you.",
+            reason=reason,
         )
-    return f"FreeBuff's terminal closed before it was ready for a prompt: {reason}"
+    return tr(
+        "FreeBuff's terminal closed before it was ready for a prompt: {reason}", reason=reason
+    )
 
 
 def _freebuff_startup_silence(visible: str, seconds: float) -> str:
@@ -5887,15 +6039,18 @@ def _freebuff_startup_silence(visible: str, seconds: float) -> str:
     waited = int(seconds)
     reason = _last_visible_line(visible)
     if reason:
-        return (
-            f"FreeBuff stopped short of a prompt and printed nothing for {waited} "
-            f"seconds. The last thing it showed was: {reason}"
+        return tr(
+            "FreeBuff stopped short of a prompt and printed nothing for {waited} "
+            "seconds. The last thing it showed was: {reason}",
+            waited=waited,
+            reason=reason,
         )
-    return (
-        f"FreeBuff started but printed nothing at all for {waited} seconds, so "
+    return tr(
+        "FreeBuff started but printed nothing at all for {waited} seconds, so "
         "there was never a prompt to send the message to. Run freebuff in a "
         "terminal to see what it does there: if it hangs there too, the "
-        "installed FreeBuff release is at fault rather than BlindPilot."
+        "installed FreeBuff release is at fault rather than BlindPilot.",
+        waited=waited,
     )
 
 
@@ -6804,7 +6959,7 @@ def opencode_error_text(error: object, fallback: str) -> str:
             for key in ("message", "error"):
                 if isinstance(payload.get(key), str) and payload[key]:
                     return str(payload[key])
-        return f"{fallback} (HTTP {error.code})"
+        return tr("{fallback} (HTTP {code})", fallback=fallback, code=error.code)
     if isinstance(error, dict):
         data = error.get("data")
         if isinstance(data, dict) and isinstance(data.get("message"), str):
@@ -6914,7 +7069,7 @@ def _backup_opencode_database() -> Path:
     try:
         source_connection = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, timeout=5)
     except (sqlite3.Error, ValueError) as exc:
-        raise OSError(f"could not open the database to back it up: {exc}") from exc
+        raise OSError(tr("could not open the database to back it up: {error}", error=exc)) from exc
     destination_connection = None
     try:
         destination_connection = sqlite3.connect(str(destination))
@@ -6927,7 +7082,7 @@ def _backup_opencode_database() -> Path:
             destination.unlink(missing_ok=True)
         except OSError:
             pass
-        raise OSError(f"could not back up the database: {exc}") from exc
+        raise OSError(tr("could not back up the database: {error}", error=exc)) from exc
     finally:
         source_connection.close()
         if destination_connection is not None:
@@ -6948,12 +7103,16 @@ def _guard_opencode_database() -> Optional[Path]:
     tables, error = _opencode_database_state()
     if error is not None:
         raise OSError(
-            "BlindPilot could not read your opencode database at "
-            f"{path}, so it will not start opencode 2 against it. "
-            f"opencode said the file could not be read as a database: {error}. "
-            "Nothing has been changed or deleted. Close opencode everywhere, "
-            "then check that file, or move it aside yourself and start again "
-            "so opencode 2 creates a fresh database."
+            tr(
+                "BlindPilot could not read your opencode database at "
+                "{path}, so it will not start opencode 2 against it. "
+                "opencode said the file could not be read as a database: {error}. "
+                "Nothing has been changed or deleted. Close opencode everywhere, "
+                "then check that file, or move it aside yourself and start again "
+                "so opencode 2 creates a fresh database.",
+                path=path,
+                error=error,
+            )
         )
     if not opencode2.database_needs_upgrade(tables):
         return None
@@ -6961,10 +7120,14 @@ def _guard_opencode_database() -> Optional[Path]:
         return _backup_opencode_database()
     except OSError as exc:
         raise OSError(
-            "BlindPilot found an opencode database that opencode 2 is about "
-            "to upgrade, but it could not back it up first, so it will not "
-            f"start opencode 2. {exc} Free space beside the database, or back "
-            f"it up yourself, then try again. The database is at {path}."
+            tr(
+                "BlindPilot found an opencode database that opencode 2 is about "
+                "to upgrade, but it could not back it up first, so it will not "
+                "start opencode 2. {error} Free space beside the database, or back "
+                "it up yourself, then try again. The database is at {path}.",
+                error=exc,
+                path=path,
+            )
         ) from exc
 
 
@@ -6981,7 +7144,7 @@ def _is_managed_opencode(binary: str) -> bool:
 def _opencode_v1_message(binary: str) -> str:
     """What to say when the opencode found is version 1 and v2 is the only path."""
     if _is_managed_opencode(binary):
-        return (
+        return tr(
             "BlindPilot found opencode version 1, and it is BlindPilot's own "
             "managed copy. BlindPilot now uses opencode 2 only, so it will not "
             "start version 1. Use BlindPilot's Install or Update for opencode, "
@@ -6989,12 +7152,13 @@ def _opencode_v1_message(binary: str) -> str:
             "@opencode/cli package, removing the old opencode-ai package. Or "
             "upgrade it yourself in a terminal with: opencode upgrade --major"
         )
-    return (
-        f"BlindPilot found opencode version 1 at {binary}. BlindPilot now "
+    return tr(
+        "BlindPilot found opencode version 1 at {binary}. BlindPilot now "
         "uses opencode 2 only, so it will not start version 1. Upgrade it in "
         "a terminal with: opencode upgrade --major. Or use BlindPilot's "
         "Install or Update for opencode, which installs opencode 2 from the "
-        "@opencode/cli package."
+        "@opencode/cli package.",
+        binary=binary,
     )
 
 
@@ -7066,7 +7230,7 @@ class OpencodeServer:
             # has no reason to print the password it was started with, but if
             # some version ever does, it stops here.
             detail = detail.replace(password, "[password]")
-            raise OSError(detail or "opencode's server did not start.")
+            raise OSError(detail or tr("opencode's server did not start."))
 
     # The reader doubles as the thing that keeps the pipe from filling up, so
     # it runs for the life of the process rather than only until start-up.
@@ -7213,7 +7377,7 @@ def opencode_server() -> OpencodeServer:
         binary = find_backend_cli(BACKEND_OPENCODE)
         if not binary:
             _opencode_server_path = ""
-            raise OSError("opencode is not installed. Run: npm install -g @opencode/cli")
+            raise OSError(tr("opencode is not installed. Run: npm install -g @opencode/cli"))
         _opencode_server_path = _opencode_server_binary(binary)
         _opencode_server = _start_opencode_server(binary, _opencode_server_path)
         return _opencode_server
@@ -7262,9 +7426,13 @@ def _start_opencode_server(binary: str, launch: str) -> OpencodeServer:
     except OSError as exc:
         if backup is not None:
             raise OSError(
-                f"{exc} BlindPilot backed up your opencode database before "
-                f"starting opencode 2. The backup is at {backup}. Your "
-                "database has not been deleted."
+                tr(
+                    "{error} BlindPilot backed up your opencode database before "
+                    "starting opencode 2. The backup is at {backup}. Your "
+                    "database has not been deleted.",
+                    error=exc,
+                    backup=backup,
+                )
             ) from exc
         raise
 
@@ -7370,13 +7538,19 @@ def opencode_model_options(
     except (OSError, ValueError) as exc:
         models = _opencode_models_from_cli()
         if not models:
-            return [], [], "", "", opencode_error_text(exc, "opencode's model list is unavailable.")
+            return (
+                [],
+                [],
+                "",
+                "",
+                opencode_error_text(exc, tr("opencode's model list is unavailable.")),
+            )
         return (
             models,
             list(_OPENCODE_EFFORT_ORDER),
             "",
             "",
-            "Could not reach opencode's server; showing the list its CLI prints.",
+            tr("Could not reach opencode's server; showing the list its CLI prints."),
         )
 
     models = []
@@ -7399,7 +7573,7 @@ def opencode_model_options(
     known = [effort for effort in _OPENCODE_EFFORT_ORDER if effort in efforts]
     efforts = known + sorted(effort for effort in efforts if effort not in known)
     if not models:
-        return [], efforts, "", "", "opencode has no connected providers yet. Type /connect."
+        return [], efforts, "", "", tr("opencode has no connected providers yet. Type /connect.")
     return models, efforts, opencode_default_model(catalog=catalog), "", ""
 
 
@@ -7463,9 +7637,9 @@ def opencode_providers() -> tuple[list[tuple[str, str]], set[str], str]:
     try:
         server = opencode_server()
         listed, linked = opencode2.providers(server.request("GET", "/api/integration", timeout=60))
-        return listed, linked, "" if listed else "opencode listed no providers."
+        return listed, linked, "" if listed else tr("opencode listed no providers.")
     except (OSError, ValueError) as exc:
-        error = opencode_error_text(exc, "Could not read opencode's provider list.")
+        error = opencode_error_text(exc, tr("Could not read opencode's provider list."))
         _log_opencode_failure("could not read opencode's provider list", error)
         return [], set(), _opencode_providers_failure(error)
 
@@ -7496,9 +7670,10 @@ def _log_opencode_failure(what: str, error: str) -> None:
 
 def _opencode_providers_failure(error: str) -> str:
     """The dialog's explanation of an empty list, with opencode's words kept."""
-    return (
+    return tr(
         "The provider list is empty because opencode did not start or did not answer. "
-        f"opencode said: {error}\n\nThe full error is in BlindPilot's log."
+        "opencode said: {error}\n\nThe full error is in BlindPilot's log.",
+        error=error,
     )
 
 
@@ -7513,9 +7688,9 @@ def opencode_auth_methods(provider_id: str) -> list[dict]:
         offered = opencode2.auth_methods(
             server.request("GET", f"/api/integration/{_path_part(provider_id)}", timeout=60)
         )
-        return offered or [{"type": "api", "label": "Manually enter API key"}]
+        return offered or [{"type": "api", "label": tr("Manually enter API key")}]
     except (OSError, ValueError):
-        return [{"type": "api", "label": "Manually enter API key"}]
+        return [{"type": "api", "label": tr("Manually enter API key")}]
 
 
 def _opencode_write(
@@ -7548,7 +7723,9 @@ def opencode_connect_api_key(provider_id: str, key: str, metadata: Optional[dict
     try:
         opencode_server()
     except OSError as exc:
-        return opencode_error_text(exc, f"Could not connect {provider_id}.")
+        return opencode_error_text(
+            exc, tr("Could not connect {provider_id}.", provider_id=provider_id)
+        )
     answers = {str(k): str(v) for k, v in (metadata or {}).items() if v}
     body: dict = {"key": key}
     if answers:
@@ -7558,13 +7735,13 @@ def opencode_connect_api_key(provider_id: str, key: str, metadata: Optional[dict
         f"/api/integration/{_path_part(provider_id)}/connect/key",
         body,
         60,
-        f"Could not connect {provider_id}.",
+        tr("Could not connect {provider_id}.", provider_id=provider_id),
     )
 
 
 def opencode_disconnect(provider_id: str) -> str:
     """Forget a provider's credentials. Returns "" on success, else the error."""
-    failure = f"Could not disconnect {provider_id}."
+    failure = tr("Could not disconnect {provider_id}.", provider_id=provider_id)
     try:
         server = opencode_server()
         # Credentials are listed by integration; the list of stored
@@ -7575,11 +7752,13 @@ def opencode_disconnect(provider_id: str) -> str:
         )
         if not stored:
             if environment:
-                return (
-                    f"{provider_id} is connected through {', '.join(environment)} in the "
-                    "environment, not a stored sign-in. Remove it there."
+                return tr(
+                    "{provider_id} is connected through {environment} in the "
+                    "environment, not a stored sign-in. Remove it there.",
+                    provider_id=provider_id,
+                    environment=", ".join(environment),
                 )
-            return f"{provider_id} has no stored sign-in to remove."
+            return tr("{provider_id} has no stored sign-in to remove.", provider_id=provider_id)
         for credential in stored:
             error = _opencode_write(
                 "DELETE", f"/api/credential/{_path_part(credential)}", None, 60, failure
@@ -7604,7 +7783,9 @@ def opencode_oauth_start(
         server = opencode_server()
         return _opencode2_oauth_start(server, provider_id, method, inputs)
     except (OSError, ValueError) as exc:
-        return {}, opencode_error_text(exc, f"Could not start sign-in for {provider_id}.")
+        return {}, opencode_error_text(
+            exc, tr("Could not start sign-in for {provider_id}.", provider_id=provider_id)
+        )
 
 
 # The OAuth attempt opencode 2 started for each integration, kept between the
@@ -7626,7 +7807,9 @@ def _opencode2_oauth_start(
     chosen = methods[method] if 0 <= method < len(methods) else {}
     method_id = str(chosen.get("methodID") or "")
     if not method_id:
-        return {}, f"opencode offers no browser sign-in for {provider_id}."
+        return {}, tr(
+            "opencode offers no browser sign-in for {provider_id}.", provider_id=provider_id
+        )
     body: dict = {"methodID": method_id}
     answers = {str(k): str(v) for k, v in (inputs or {}).items() if v}
     if answers:
@@ -7635,7 +7818,9 @@ def _opencode2_oauth_start(
         server.request("POST", f"{path}/connect/oauth", body=body, timeout=120)
     )
     if not authorization.get("attemptID"):
-        return {}, f"opencode did not start a sign-in for {provider_id}."
+        return {}, tr(
+            "opencode did not start a sign-in for {provider_id}.", provider_id=provider_id
+        )
     with _OPENCODE2_ATTEMPTS_LOCK:
         _OPENCODE2_ATTEMPTS[provider_id] = (authorization["attemptID"], authorization["method"])
     return authorization, ""
@@ -7646,9 +7831,12 @@ def _opencode2_oauth_finish(server: OpencodeServer, provider_id: str, code: str)
     with _OPENCODE2_ATTEMPTS_LOCK:
         attempt_id, mode = _OPENCODE2_ATTEMPTS.pop(provider_id, ("", ""))
     if not attempt_id:
-        return f"There is no sign-in for {provider_id} in progress. Start it again."
+        return tr(
+            "There is no sign-in for {provider_id} in progress. Start it again.",
+            provider_id=provider_id,
+        )
     path = f"/api/integration/{_path_part(provider_id)}/connect/oauth/{_path_part(attempt_id)}"
-    failure = f"Could not finish signing in to {provider_id}."
+    failure = tr("Could not finish signing in to {provider_id}.", provider_id=provider_id)
     try:
         if code:
             server.request("POST", f"{path}/complete", body={"code": code}, timeout=120)
@@ -7666,7 +7854,7 @@ def _opencode2_oauth_finish(server: OpencodeServer, provider_id: str, code: str)
             time.sleep(1)
     except (OSError, ValueError) as exc:
         return opencode_error_text(exc, failure)
-    return f"{failure} It was not confirmed within five minutes."
+    return tr("{failure} It was not confirmed within five minutes.", failure=failure)
 
 
 def opencode_oauth_finish(provider_id: str, method: int, code: str = "") -> str:
@@ -7675,7 +7863,9 @@ def opencode_oauth_finish(provider_id: str, method: int, code: str = "") -> str:
         server = opencode_server()
         return _opencode2_oauth_finish(server, provider_id, code)
     except OSError as exc:
-        return opencode_error_text(exc, f"Could not finish signing in to {provider_id}.")
+        return opencode_error_text(
+            exc, tr("Could not finish signing in to {provider_id}.", provider_id=provider_id)
+        )
 
 
 def _opencode_tool_label(name: str, arguments: object) -> str:
@@ -7688,23 +7878,23 @@ def _opencode_tool_label(name: str, arguments: object) -> str:
             detail = " ".join(value.split())
             break
     verbs = {
-        "bash": "Running",
-        "edit": "Editing",
-        "write": "Writing",
-        "read": "Reading",
-        "glob": "Finding files",
-        "grep": "Searching",
-        "list": "Listing",
-        "webfetch": "Fetching",
-        "websearch": "Searching the web",
-        "task": "Delegating",
+        "bash": tr("Running"),
+        "edit": tr("Editing"),
+        "write": tr("Writing"),
+        "read": tr("Reading"),
+        "glob": tr("Finding files"),
+        "grep": tr("Searching"),
+        "list": tr("Listing"),
+        "webfetch": tr("Fetching"),
+        "websearch": tr("Searching the web"),
+        "task": tr("Delegating"),
         # opencode 2's names for three of those.
-        "shell": "Running",
-        "subagent": "Delegating",
-        "patch": "Editing",
-        "execute": "Running code",
+        "shell": tr("Running"),
+        "subagent": tr("Delegating"),
+        "patch": tr("Editing"),
+        "execute": tr("Running code"),
     }
-    verb = verbs.get(name, f"Using {name}")
+    verb = verbs.get(name) or tr("Using {name}", name=name)
     return f"{verb}: {detail}" if detail else verb
 
 

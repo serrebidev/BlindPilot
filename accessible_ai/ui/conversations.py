@@ -31,8 +31,8 @@ PAD_DIALOG = 12
 LIST_DIALOG_SIZE = wx.Size(680, 460)
 
 
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+def _messages(count: int) -> str:
+    return tr("1 message") if count == 1 else tr("{count} messages", count=count)
 
 
 def _when(updated_at: str) -> str:
@@ -52,7 +52,7 @@ def _when(updated_at: str) -> str:
     except ValueError:
         return text
     local = stamp.replace(tzinfo=datetime.timezone.utc).astimezone()
-    return local.strftime("%a %d %b %H:%M")
+    return local.strftime(tr("%a %d %b %H:%M"))
 
 
 class ConversationsDialog(wx.Dialog):
@@ -156,14 +156,14 @@ class ConversationsDialog(wx.Dialog):
         The title first, because that is what is being looked for; then the
         things that separate two conversations opening with the same words.
         """
-        parts = [" ".join(conversation.title.split()) or "Untitled"]
+        parts = [" ".join(conversation.title.split()) or tr("Untitled")]
         if conversation.pinned:
-            parts.insert(0, "Pinned")
-        parts.append(_plural(conversation.message_count, "message"))
+            parts.insert(0, tr("Pinned"))
+        parts.append(_messages(conversation.message_count))
         if conversation.profile_name:
-            parts.append(f"{conversation.profile_name} profile")
+            parts.append(tr("{name} profile", name=conversation.profile_name))
         else:
-            parts.append("no profile")
+            parts.append(tr("no profile"))
         if conversation.account_name:
             parts.append(conversation.account_name)
         when = _when(conversation.updated_at)
@@ -198,7 +198,12 @@ class ConversationsDialog(wx.Dialog):
         elif not self.shown:
             self.summary.SetLabel(tr("No conversations match that search."))
         else:
-            self.summary.SetLabel(f"{_plural(len(self.shown), 'conversation')} listed.")
+            count = len(self.shown)
+            self.summary.SetLabel(
+                tr("1 conversation listed.")
+                if count == 1
+                else tr("{count} conversations listed.", count=count)
+            )
         self._sync_buttons()
 
     def selected(self) -> ConversationSummary | None:
@@ -272,7 +277,7 @@ class ConversationsDialog(wx.Dialog):
             title = dialog.GetValue().strip()
         if title and title != selected.title:
             self._change(
-                selected, lambda: self.db.rename_conversation(selected.id, title), "Renamed."
+                selected, lambda: self.db.rename_conversation(selected.id, title), tr("Renamed.")
             )
 
     def on_pin(self, event: wx.Event) -> None:
@@ -283,7 +288,7 @@ class ConversationsDialog(wx.Dialog):
         self._change(
             selected,
             lambda: self.db.pin_conversation(selected.id, pinned),
-            "Pinned." if pinned else "Unpinned.",
+            tr("Pinned.") if pinned else tr("Unpinned."),
         )
 
     def on_open(self, event: wx.CommandEvent) -> None:
@@ -298,8 +303,16 @@ class ConversationsDialog(wx.Dialog):
             return
         messages = sum(conversation.message_count for conversation in self.conversations)
         answer = wx.MessageBox(
-            f"Delete all {_plural(len(self.conversations), 'conversation')} and their "
-            f"{_plural(messages, 'message')}? This cannot be undone.",
+            tr(
+                "Delete 1 conversation and its {messages}? This cannot be undone.",
+                messages=_messages(messages),
+            )
+            if len(self.conversations) == 1
+            else tr(
+                "Delete all {count} conversations and their {messages}? This cannot be undone.",
+                count=len(self.conversations),
+                messages=_messages(messages),
+            ),
             tr("Clear All Conversations"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
@@ -310,15 +323,22 @@ class ConversationsDialog(wx.Dialog):
         self.reload()
         self.listbox.SetFocus()
         if self._speak is not None:
-            self._speak(f"Deleted {_plural(deleted, 'conversation')}.")
+            self._speak(
+                tr("Deleted 1 conversation.")
+                if deleted == 1
+                else tr("Deleted {count} conversations.", count=deleted)
+            )
 
     def on_delete(self, event: wx.CommandEvent) -> None:
         conversation = self.selected()
         if conversation is None:
             return
         answer = wx.MessageBox(
-            f"Delete '{conversation.title}' and its "
-            f"{_plural(conversation.message_count, 'message')}?",
+            tr(
+                "Delete '{title}' and its {messages}?",
+                title=conversation.title,
+                messages=_messages(conversation.message_count),
+            ),
             tr("Delete Conversation"),
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
@@ -333,7 +353,11 @@ class ConversationsDialog(wx.Dialog):
         remaining = self.selected()
         if self._speak is not None:
             self._speak(
-                f"Deleted {conversation.title}."
+                tr("Deleted {name}.", name=conversation.title)
                 if remaining is None
-                else f"Deleted {conversation.title}. {remaining.title} is selected."
+                else tr(
+                    "Deleted {name}. {remaining} is selected.",
+                    name=conversation.title,
+                    remaining=remaining.title,
+                )
             )

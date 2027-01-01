@@ -31,6 +31,7 @@ import re
 
 import time
 from typing import Optional
+from localization import tr
 
 # ChatGPT's own rule for letting an assistant spend a banked reset: a main
 # allowance must be at ten percent remaining or less. OpenAI refuses the
@@ -76,6 +77,9 @@ def is_usage_limit_failure(message: str) -> bool:
 def credit_exhausted(message: str) -> bool:
     """A billing or plan rejection, not a transient rate or context limit."""
     text = message.lower().replace("_", " ").replace("\u2019", "'")
+    # BlindPilot's own words for that stop reach here in the person's language.
+    if tr("Command Code has insufficient credits for this request.").lower() in message.lower():
+        return True
     return bool(_hit_limit(text)) or any(
         phrase in text
         for phrase in (
@@ -178,13 +182,13 @@ def consume_outcome_line(outcome: object) -> str:
     unknown word is reported as itself rather than mapped to a guess.
     """
     known = {
-        "reset": "Banked usage reset spent. The limit window is open again.",
-        "alreadyRedeemed": "That banked reset was already spent. Refreshing the usage windows.",
-        "nothingToReset": "No banked reset was spent: no window needed one.",
-        "noCredit": "No banked reset was spent: the account has none available.",
+        "reset": tr("Banked usage reset spent. The limit window is open again."),
+        "alreadyRedeemed": tr("That banked reset was already spent. Refreshing the usage windows."),
+        "nothingToReset": tr("No banked reset was spent: no window needed one."),
+        "noCredit": tr("No banked reset was spent: the account has none available."),
     }
     text = str(outcome or "").strip()
-    return known.get(text, f"Banked reset outcome: {text or 'unknown'}")
+    return known.get(text, tr("Banked reset outcome: {outcome}", outcome=text or tr("unknown")))
 
 
 def consume_succeeded(outcome: object) -> bool:

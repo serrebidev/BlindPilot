@@ -14,6 +14,7 @@ import sys
 from typing import Callable
 
 import wx
+from localization import tr
 
 # Each prompt starts with the place it is in, never with words, so prose that
 # happens to start with "PS", a path or an email address is not taken for one.
@@ -115,5 +116,9 @@ def insert(box: wx.TextCtrl, text: str, announce: Callable[[str], None]) -> bool
     if follows:
         box.SetInsertionPoint(box.GetInsertionPoint() + 1)
     count = block.count("\n") - 1
-    announce(f"Pasted console output as a code block, {count} line{'' if count == 1 else 's'}")
+    announce(
+        tr("Pasted console output as a code block, 1 line")
+        if count == 1
+        else tr("Pasted console output as a code block, {count} lines", count=count)
+    )
     return True

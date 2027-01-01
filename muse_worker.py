@@ -42,6 +42,7 @@ from agent_backends import (
     SUBAGENT_RUNNING,
     SubagentReport,
     ignore_subagents,
+    subagent_finished_line,
     subagent_line,
     subagent_status,
 )
@@ -62,6 +63,7 @@ from muse_backend import (
     note_muse_usage,
     parse_muse_transcript,
 )
+from localization import tr
 
 
 # Permission-mode mapping. MSP approval modes are fixed enum values, and the
@@ -145,7 +147,7 @@ def _muse_transport(cwd: str, *, unsandboxed: bool = False) -> StdioTransport:
     """
     command = muse_command()
     if not command:
-        raise OSError("Muse Code is not installed where this process can reach it")
+        raise OSError(tr("Muse Code is not installed where this process can reach it"))
     # The shell sandbox is fixed when the host starts and cannot be changed
     # over the wire. Left on, a bypass turn's shell has proxy-only network
     # and a read-only filesystem outside the workspace ("adb connect"
@@ -321,7 +323,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             self._do_run()
         except Exception as exc:  # noqa: BLE001 - the crash IS the report
             if not self._failed and not self._clean_end:
-                self._fail(f"Muse turn failed: {exc}")
+                self._fail(tr("Muse turn failed: {error}", error=exc))
         finally:
             self._accepting_input.clear()
             transport = self._transport
@@ -373,7 +375,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         kind = error.get("data", {}).get("kind") if isinstance(error, dict) else None
         if retry and kind == "internal" and self._fire(method, params, retry=False):
             return
-        self._on_activity("tool", f"Muse Code refused: {self._error_text(error)}")
+        self._on_activity("tool", tr("Muse Code refused: {error}", error=self._error_text(error)))
 
     def _request(
         self, method: str, params: Optional[dict] = None, timeout: float = 45.0
@@ -442,7 +444,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         if not self._ensure_session():
             return
         if not self._live_session:
-            self._fail("Muse Code started a session without naming it.")
+            self._fail(tr("Muse Code started a session without naming it."))
             return
 
         self._accepting_input.set()
@@ -463,7 +465,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             timeout=60.0,
         )
         if reply is None:
-            self._fail(self._detail() or "Muse Code did not answer its initialize request.")
+            self._fail(self._detail() or tr("Muse Code did not answer its initialize request."))
             return False
         if "error" in reply:
             self._fail(self._error_text(reply["error"]))
@@ -499,8 +501,10 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             # window keeps its session id either way; saying so beats
             # silently starting a different conversation in its place.
             self._fail(
-                "Muse could not reopen this conversation. "
-                "Start a new one, or pick it from Recent Conversations again."
+                tr(
+                    "Muse could not reopen this conversation. "
+                    "Start a new one, or pick it from Recent Conversations again."
+                )
             )
             return False
         params: dict = {"commandId": _uuid(), "workspaceRoot": self._workspace_root()}
@@ -510,7 +514,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             params["modelId"] = self._model
         reply = self._request("session/start", params, timeout=60.0)
         if reply is None:
-            self._fail(self._detail() or "Muse Code refused to start a session.")
+            self._fail(self._detail() or tr("Muse Code refused to start a session."))
             return False
         if "error" in reply:
             self._fail(self._error_text(reply["error"]))
@@ -533,8 +537,8 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             },
         )
         if reply is None or "error" in reply:
-            reason = self._error_text(reply["error"]) if reply else "no answer"
-            self._on_activity("tool", f"Muse Code kept its model ({reason})")
+            reason = self._error_text(reply["error"]) if reply else tr("no answer")
+            self._on_activity("tool", tr("Muse Code kept its model ({reason})", reason=reason))
 
     def _sync_approval_mode(self, session: dict) -> None:
         """Bring a resumed session onto the window's permission mode.
@@ -559,8 +563,8 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         )
         if reply is not None and "error" not in reply:
             return
-        reason = self._error_text(reply["error"]) if reply else "no answer"
-        self._on_activity("tool", f"Muse Code kept its approval mode ({reason})")
+        reason = self._error_text(reply["error"]) if reply else tr("no answer")
+        self._on_activity("tool", tr("Muse Code kept its approval mode ({reason})", reason=reason))
 
     def _drain_pending(self) -> None:
         """Answer whatever the conversation was parked on when it was reopened.
@@ -598,7 +602,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         if not parts:
             # An empty prompt would be rejected, and the turn loop would sit
             # waiting for an end that never comes.
-            self._fail("Muse was given an empty prompt.")
+            self._fail(tr("Muse was given an empty prompt."))
             return False
         params: dict = {
             "commandId": _uuid(),
@@ -611,7 +615,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             params["reasoningEffort"] = self._effort
         reply = self._request("turn/start", params, timeout=60.0)
         if reply is None:
-            self._fail(self._detail() or "Muse Code did not accept the prompt.")
+            self._fail(self._detail() or tr("Muse Code did not accept the prompt."))
             return False
         if "error" in reply:
             self._fail(self._error_text(reply["error"]))
@@ -619,7 +623,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         result = reply.get("result") or {}
         self._turn_id = str(result.get("turnId") or "")
         if not self._turn_id:
-            self._fail("Muse Code started a turn without naming it.")
+            self._fail(tr("Muse Code started a turn without naming it."))
             return False
         # A "steered" disposition means the input joined a turn that was
         # already running; the transcript is streaming either way.
@@ -664,7 +668,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             names = ", ".join(
                 _file_name(path) for path in self._attachments if str(path or "").strip()
             )
-            suffix = f"[Attached: {names}]" if names else "[Attached files]"
+            suffix = tr("[Attached: {names}]", names=names) if names else tr("[Attached files]")
             original = (self._prompt or "").strip()
             display = f"{original}\n{suffix}" if original else suffix
         return parts, display
@@ -701,7 +705,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
                 if not transport.connected():
                     self._fail(
                         self._detail()
-                        or "Muse Code closed the connection before the turn finished."
+                        or tr("Muse Code closed the connection before the turn finished.")
                     )
                     return
                 self._release_streamed()
@@ -768,15 +772,18 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             self._turn_completed(params)
             return True
         elif method == "turn/retryScheduled":
-            self._on_activity("tool", "Muse Code is retrying the turn")
+            self._on_activity("tool", tr("Muse Code is retrying the turn"))
         elif method == "turn/retracted":
-            self._on_activity("tool", "The turn was retracted before anything was sent")
+            self._on_activity("tool", tr("The turn was retracted before anything was sent"))
         elif method == "turn/unqueued":
-            self._on_activity("tool", "The queued turn was removed")
+            self._on_activity("tool", tr("The queued turn was removed"))
         elif method == "session/approvalModeChanged":
             mode = str(params.get("mode") or "")
             self._on_activity(
-                "tool", f"Approval mode is now {mode}" if mode else "Approval mode changed"
+                "tool",
+                tr("Approval mode is now {mode}", mode=mode)
+                if mode
+                else tr("Approval mode changed"),
             )
         elif method == "usage/changed":
             note_muse_usage(params.get("usage"))
@@ -824,7 +831,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         kind = str(item.get("kind") or "")
         item_id = str(item.get("itemId") or "")
         if kind == "toolCall":
-            name = str(item.get("tool") or "tool")
+            name = str(item.get("tool") or tr("tool"))
             self._tool_names[item_id] = name
             # The command the tool will run, when the tool has one, is the
             # part a listener needs; its verbatim args JSON is not readable
@@ -900,7 +907,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
                 self._recover_truncated_answer()
             self._release_all()
         elif kind == "toolCall":
-            name = self._tool_names.get(item_id, str(item.get("tool") or "tool"))
+            name = self._tool_names.get(item_id, str(item.get("tool") or tr("tool")))
             result_text = (
                 _item_text(item)
                 or str(item.get("visibleOutput") or "")
@@ -919,7 +926,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             if text:
                 self._on_activity("thinking", text)
         elif kind == "compaction":
-            self._on_activity("tool", "Conversation compacted")
+            self._on_activity("tool", tr("Conversation compacted"))
         elif kind == "userShell":
             text = _item_text(item).strip() or str(item.get("visibleOutput") or "").strip()
             full = self._full_output(item)
@@ -988,9 +995,11 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             served = result.get("byteLen")
             total = ref.get("byteLen")
             if isinstance(served, int) and isinstance(total, int):
-                text += f"\n[showing the first {served} of {total} bytes]"
+                text += tr(
+                    "\n[showing the first {served} of {total} bytes]", served=served, total=total
+                )
             else:
-                text += "\n[the rest of the output was not fetched]"
+                text += tr("\n[the rest of the output was not fetched]")
         return text
 
     def _recover_truncated_answer(self) -> None:
@@ -1022,12 +1031,12 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         self._track_children(item)
         kind = str(item.get("kind") or "")
         if kind == "toolCall" and item.get("background"):
-            name = str(item.get("tool") or "tool")
-            self._on_activity("tool", f"{name}: running in the background")
+            name = str(item.get("tool") or tr("tool"))
+            self._on_activity("tool", tr("{name}: running in the background", name=name))
         elif kind == "subagent":
             status = str(item.get("controlStatus") or item.get("status") or "").strip()
             if status:
-                self._on_activity("tool", f"Subagent {status}")
+                self._on_activity("tool", tr("Subagent {status}", status=status))
 
     def _track_children(self, item: dict) -> None:
         """Report a native subagent or a workflow's children to the window.
@@ -1049,23 +1058,23 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             known = agent_id in self._subagents
             if not known or status:
                 self._subagents[agent_id] = status or SUBAGENT_RUNNING
-            name = subagent_line(item.get("role") or item.get("objective") or "Subagent", 80)
+            name = subagent_line(item.get("role") or item.get("objective") or tr("Subagent"), 80)
             lines: list[str] = []
             if not known:
                 objective = subagent_line(item.get("objective"))
-                lines.append(f"Task: {objective}" if objective else "Started")
+                lines.append(tr("Task: {task}", task=objective) if objective else tr("Started"))
             control = str(item.get("controlStatus") or "")
             if control and control != self._subagent_control.get(agent_id):
                 self._subagent_control[agent_id] = control
                 if known:
-                    lines.append(f"State: {control}")
+                    lines.append(tr("State: {state}", state=control))
             if status and status != SUBAGENT_RUNNING:
                 result = item.get("result")
                 summary = ""
                 if isinstance(result, dict):
                     summary = subagent_line(result.get("summary") or result.get("text"))
                 reason = subagent_line(item.get("failureReason"))
-                lines.append(summary or reason or f"Finished: {status}")
+                lines.append(summary or reason or subagent_finished_line(status))
             if not lines:
                 lines.append("")
             # The name goes with the first line and the state with the last,
@@ -1099,9 +1108,9 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
                 name = subagent_line(child.get("label") or child_id, 80)
                 line = phase if phase and previous is not None else ""
                 if previous is None:
-                    line = f"Started{f': {phase}' if phase else ''}"
+                    line = tr("Started: {phase}", phase=phase) if phase else tr("Started")
                 elif current != previous and current != SUBAGENT_RUNNING:
-                    line = f"Finished: {current}"
+                    line = subagent_finished_line(current)
                 self._on_subagent(agent_id, name, current, line)
             self._workflows[run_id] = SUBAGENT_RUNNING if running else "done"
 
@@ -1130,14 +1139,20 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             if state in ("rejected", "failed", "error"):
                 self._subagents[agent_id] = SUBAGENT_FAILED
                 self._on_subagent(
-                    agent_id, "Subagent", SUBAGENT_FAILED, f"Could not start: {state}"
+                    agent_id,
+                    tr("Subagent"),
+                    SUBAGENT_FAILED,
+                    tr("Could not start: {state}", state=state),
                 )
                 return
             self._subagents[agent_id] = SUBAGENT_RUNNING
-            name = subagent_line(args.get("role") or args.get("objective") or "Subagent", 80)
+            name = subagent_line(args.get("role") or args.get("objective") or tr("Subagent"), 80)
             objective = subagent_line(args.get("objective"))
             self._on_subagent(
-                agent_id, name, SUBAGENT_RUNNING, f"Task: {objective}" if objective else "Started"
+                agent_id,
+                name,
+                SUBAGENT_RUNNING,
+                tr("Task: {task}", task=objective) if objective else tr("Started"),
             )
             return
         summary = subagent_line(output.get("summary"))
@@ -1186,7 +1201,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         error = params.get("error")
         terminal = str(params.get("terminal") or "completed")
         if terminal == "failed":
-            message = "Muse turn failed"
+            message = tr("Muse turn failed")
             if isinstance(error, dict):
                 message = str(error.get("message") or message)
             self._fail(message)
@@ -1196,9 +1211,9 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         # finished answer must not have the turn re-announced as failed.
         self._clean_end = True
         if terminal == "cancelled":
-            self._on_complete(text or "Stopped")
+            self._on_complete(text or tr("Stopped"))
             return
-        self._on_complete(text or "Finished with nothing to say.")
+        self._on_complete(text or tr("Finished with nothing to say."))
 
     # -- mid-run questions --------------------------------------------------
 
@@ -1221,8 +1236,12 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         if isinstance(origin, dict) and origin.get("subagentId"):
             # A child's approval, projected onto this session so it can be
             # answered here. Its log says what it asked for.
-            tool = str(params.get("toolName") or self._approval_tools.get(approval_id) or "a tool")
-            self._on_subagent(str(origin["subagentId"]), "", "", f"Asked permission for {tool}")
+            tool = str(
+                params.get("toolName") or self._approval_tools.get(approval_id) or tr("a tool")
+            )
+            self._on_subagent(
+                str(origin["subagentId"]), "", "", tr("Asked permission for {tool}", tool=tool)
+            )
         if params.get("toolName"):
             self._approval_tools[approval_id] = str(params["toolName"])
         if self._cancelled:
@@ -1241,7 +1260,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             # on an approval nobody can see.
             self._decide_approval(params, _refusal(params))
             return
-        tool = self._approval_tools.get(approval_id, "A tool")
+        tool = self._approval_tools.get(approval_id, tr("A tool"))
         subject = params.get("subject") or {}
         detail = ""
         if isinstance(subject, dict):
@@ -1257,8 +1276,10 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         # reject -- no session scope and no "denied" -- so a fixed menu
         # mapped onto decisions sent choice ids the host does not have.
         question = Question(
-            question=f"{tool} wants permission" + (f": {detail}" if detail else ""),
-            header="Approval",
+            question=tr("{tool} wants permission: {detail}", tool=tool, detail=detail)
+            if detail
+            else tr("{tool} wants permission", tool=tool),
+            header=tr("Approval"),
             options=tuple(
                 QuestionOption(label=_label(choice), description=str(choice.get("scope") or ""))
                 for choice in choices
@@ -1402,7 +1423,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             timeout=60.0,
         )
         if reply is None:
-            self._fail(self._detail() or "Muse Code could not compact this conversation.")
+            self._fail(self._detail() or tr("Muse Code could not compact this conversation."))
             return False
         if "error" in reply:
             self._fail(self._error_text(reply["error"]))
@@ -1426,14 +1447,14 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
                 item = (frame.get("params") or {}).get("item") or {}
                 if str(item.get("kind") or "") == "compaction":
                     self._clean_end = True
-                    self._on_complete("Conversation compacted")
+                    self._on_complete(tr("Conversation compacted"))
                     return True
             if method == "turn/completed":
                 self._clean_end = True
-                self._on_complete("Conversation compacted")
+                self._on_complete(tr("Conversation compacted"))
                 return True
         self._clean_end = True
-        self._on_complete("Compaction accepted; the summary arrives with the next message.")
+        self._on_complete(tr("Compaction accepted; the summary arrives with the next message."))
         return True
 
     def _replay(self) -> None:
@@ -1444,7 +1465,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
             timeout=60.0,
         )
         if reply is None or "result" not in reply:
-            self._fail(self._detail() or "Muse could not read this conversation back.")
+            self._fail(self._detail() or tr("Muse could not read this conversation back."))
             return
         session = (reply["result"] or {}).get("session") or {}
         live = str(session.get("sessionId") or "")
@@ -1476,7 +1497,7 @@ class MuseWorker(JsonRpcCalls, threading.Thread):
         elif kind == "agentMessage" and text.strip():
             self._on_activity("assistant", text)
         elif kind == "toolCall":
-            name = str(item.get("tool") or "tool")
+            name = str(item.get("tool") or tr("tool"))
             summary = text.strip()
             self._on_activity("tool", f"{name}: {summary}" if summary else name)
 

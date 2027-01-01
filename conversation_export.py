@@ -27,9 +27,9 @@ class ExportResult:
 
 def _filename(title: str) -> str:
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title)
-    name = " ".join(name.split()).strip(" .")[:100].rstrip(" .") or "Conversation"
+    name = " ".join(name.split()).strip(" .")[:100].rstrip(" .") or tr("Conversation")
     if re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", name):
-        name = f"Conversation {name}"
+        name = f"{tr('Conversation')} {name}"
     return name
 
 
@@ -41,9 +41,9 @@ def export_many(
     on_progress: Callable[[int, str], None],
 ) -> ExportResult:
     if fmt not in {"md", "html", "txt"}:
-        raise ValueError("Choose Markdown, HTML or plain text.")
+        raise ValueError(tr("Choose Markdown, HTML or plain text."))
     if not destination.is_dir():
-        raise ValueError("Choose an existing destination folder.")
+        raise ValueError(tr("Choose an existing destination folder."))
     result = ExportResult()
     for number, entry in enumerate(entries, 1):
         if cancel.is_set():
@@ -52,7 +52,7 @@ def export_many(
         try:
             messages = entry.read()
             if not messages:
-                raise ValueError("No readable messages were found.")
+                raise ValueError(tr("No readable messages were found."))
             if fmt == "txt":
                 content = "\n\n".join(f"{role}:\n{text}" for role, text in messages)
             else:
@@ -87,7 +87,7 @@ def export_many(
                 result.paths.append(path)
                 break
             else:
-                raise OSError("Too many existing files with that name.")
+                raise OSError(tr("Too many existing files with that name."))
         except Exception as exc:
             result.errors.append(f"{entry.title}: {exc}")
         finally:
@@ -96,6 +96,15 @@ def export_many(
         on_progress(number, entry.title)
     result.cancelled = cancel.is_set()
     return result
+
+
+def _role_heading(role: str) -> str:
+    return {
+        "user": tr("User"),
+        "assistant": tr("Assistant"),
+        "system": tr("System"),
+        "tool": tr("Tool"),
+    }.get(role, role.title())
 
 
 def load_export_entries(sources=None) -> list[ExportEntry]:
@@ -110,14 +119,19 @@ def load_export_entries(sources=None) -> list[ExportEntry]:
 
         def read_agent(entry=source, expected=identity):
             if expected is not None and source_identity(entry) != expected:
-                raise ValueError("Conversation changed. Reopen Export Conversations to refresh it.")
+                raise ValueError(
+                    tr("Conversation changed. Reopen Export Conversations to refresh it.")
+                )
             turns = load_turns(entry)
             if expected is not None and source_identity(entry) != expected:
-                raise ValueError("Conversation changed while it was being read.")
+                raise ValueError(tr("Conversation changed while it was being read."))
             return [
                 (role, text)
                 for turn in turns
-                for role, text in (("User", turn.prompt), ("Assistant", turn.response))
+                for role, text in (
+                    (tr("User"), turn.prompt),
+                    (tr("Assistant"), turn.response),
+                )
                 if text
             ]
 
@@ -132,16 +146,19 @@ def load_export_entries(sources=None) -> list[ExportEntry]:
 
         def read_chat(conversation_id=conversation.id, expected=identity):
             if source_identity(reference) != expected:
-                raise ValueError("Chat history changed. Reopen Export Conversations to refresh it.")
+                raise ValueError(
+                    tr("Chat history changed. Reopen Export Conversations to refresh it.")
+                )
             messages = db.list_messages(conversation_id)
             if source_identity(reference) != expected:
-                raise ValueError("Chat history changed while it was being read.")
+                raise ValueError(tr("Chat history changed while it was being read."))
             return [
                 (
-                    message.role.title(),
+                    _role_heading(message.role),
                     message.content
                     + "".join(
-                        f"\n[Attached: {attachment.filename}]" for attachment in message.attachments
+                        "\n" + tr("[Attached: {filename}]", filename=attachment.filename)
+                        for attachment in message.attachments
                     ),
                 )
                 for message in messages
@@ -218,11 +235,17 @@ def show_export_dialog(parent, speak, sources=None) -> None:
 
         def _loaded(self, result, error):
             if error:
-                self._status(f"Could not list conversations: {error}")
+                self._status(tr("Could not list conversations: {error}", error=error))
                 return
             self._entries = result
             self._filter(None)
-            self._status(f"{len(result)} conversations. Select those you want to export.")
+            self._status(
+                tr("1 conversation. Select those you want to export.")
+                if len(result) == 1
+                else tr(
+                    "{count} conversations. Select those you want to export.", count=len(result)
+                )
+            )
 
         def _filter(self, event):
             needle = self.filter.GetValue().casefold()
@@ -249,7 +272,11 @@ def show_export_dialog(parent, speak, sources=None) -> None:
             for control in (self.filter, self.list, self.format, self.export):
                 control.Disable()
             self.cancel.Enable()
-            self._status(f"Exporting {len(selected)} conversations.")
+            self._status(
+                tr("Exporting 1 conversation.")
+                if len(selected) == 1
+                else tr("Exporting {count} conversations.", count=len(selected))
+            )
 
             def progress(number, title):
                 wx.CallAfter(self._progress, number, len(selected))
@@ -274,10 +301,14 @@ def show_export_dialog(parent, speak, sources=None) -> None:
                 control.Enable()
             self.cancel.Disable()
             if error:
-                self._status(f"Export failed: {error}")
+                self._status(tr("Export failed: {error}", error=error))
                 return
-            prefix = "Export cancelled. " if result.cancelled else ""
-            self._status(f"{prefix}{len(result.paths)} exported, {len(result.errors)} failed.")
+            said = tr(
+                "{exported} exported, {failed} failed.",
+                exported=len(result.paths),
+                failed=len(result.errors),
+            )
+            self._status(f"{tr('Export cancelled.')} {said}" if result.cancelled else said)
             if result.errors:
                 wx.MessageBox(
                     "\n".join(result.errors),
@@ -289,7 +320,7 @@ def show_export_dialog(parent, speak, sources=None) -> None:
         def _stop(self, event):
             self._cancel.set()
             self.cancel.Disable()
-            self._status("Cancelling export. Completed files are kept.")
+            self._status(tr("Cancelling export. Completed files are kept."))
 
         def _close(self, event):
             self._closed = True

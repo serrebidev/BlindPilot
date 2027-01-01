@@ -35,10 +35,10 @@ def _run(project: _Project, report) -> None:
     try:
         binary = claude_session._find_claude()
         if not binary:
-            report("Stopped. Install Claude Code first.")
+            report(tr("Stopped. Install Claude Code first."))
             return
         if not folder.is_dir() or not folder.resolve().name:
-            report("Stopped. The project folder is unavailable.")
+            report(tr("Stopped. The project folder is unavailable."))
             return
         # The Windows executable can be an npm .cmd shim. Only the display
         # name goes through its command line, never a user-supplied path.
@@ -67,18 +67,19 @@ def _run(project: _Project, report) -> None:
         )
         try:
             if not project.stop.is_set() and proc.poll() is None:
-                report("Running. Check Code in the Claude app for the connection.")
+                report(tr("Running. Check Code in the Claude app for the connection."))
             while proc.poll() is None:
                 if project.stop.wait(0.25):
                     return
             report(
-                "Stopped. Check your Claude subscription and sign-in. "
-                "Run claude in the project once to review folder trust."
+                tr(
+                    "Stopped. Check your Claude subscription and sign-in. Run claude in the project once to review folder trust."
+                )
             )
         finally:
             process_utils.end_process_group(proc)
     except (OSError, ValueError) as exc:
-        report(f"Stopped. Could not launch Claude Code. {exc}")
+        report(tr("Stopped. Could not launch Claude Code. {exc}", exc=exc))
 
 
 def _start(frame, project: _Project) -> None:
@@ -127,10 +128,14 @@ def show_settings(frame) -> None:
     import blindpilot_app
 
     projects = list(frame._project_launchers.values())
-    choices = ["Add a folder for this run", "Add a folder whenever BlindPilot starts"]
+    choices = [tr("Add a folder for this run"), tr("Add a folder whenever BlindPilot starts")]
     for project in projects:
-        action = "Stop and forget" if project.remember else "Stop"
-        choices.append(f"{action} {project.folder}. {project.status}")
+        status = tr(project.status)
+        choices.append(
+            tr("Stop and forget {folder}. {status}", folder=project.folder, status=status)
+            if project.remember
+            else tr("Stop {folder}. {status}", folder=project.folder, status=status)
+        )
     with wx.SingleChoiceDialog(
         frame,
         tr(
@@ -150,7 +155,7 @@ def show_settings(frame) -> None:
         if project.remember:
             saved.remove(str(project.folder))
             if not blindpilot_app._save_config({_KEY: saved}):
-                project.status = "Stopping. Still set to start next time."
+                project.status = tr("Stopping. Still set to start next time.")
                 frame._announce_setting(
                     tr("Could not forget the folder. It will restart next time.")
                 )
@@ -174,7 +179,7 @@ def show_settings(frame) -> None:
             tr("This folder is already listed. Stop it before adding it again.")
         )
         return
-    when = "now and whenever BlindPilot starts" if index == 1 else "until BlindPilot closes"
+    when = tr("now and whenever BlindPilot starts") if index == 1 else tr("until BlindPilot closes")
     if (
         wx.MessageBox(
             tr(

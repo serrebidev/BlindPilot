@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from earcons import MORE_CUES, cue_suffixes
+from localization import tr
 
 CUE_NAMES = ("send", "received", "in_progress", "error", *MORE_CUES)
 _MAX_PACK_BYTES = 64 * 1024 * 1024
@@ -41,14 +42,14 @@ def import_sound_pack(zip_path: Path, packs_dir: Path) -> ImportPackResult:
     """Install a sound pack zip. Raises ValueError with a spoken reason."""
     zip_path = Path(zip_path)
     if not zipfile.is_zipfile(zip_path):
-        raise ValueError("This file is not a sound-pack zip.")
+        raise ValueError(tr("This file is not a sound-pack zip."))
     packs_dir = Path(packs_dir)
     packs_dir.mkdir(parents=True, exist_ok=True)
     name = zip_path.stem or "pack"
     safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name).strip() or "pack"
     destination = packs_dir / safe
     if destination.is_dir() and any(destination.iterdir()):
-        raise ValueError(f"A sound pack named {safe!r} already exists.")
+        raise ValueError(tr("A sound pack named {safe!r} already exists.", safe=safe))
     with tempfile.TemporaryDirectory(prefix="blindpilot-pack-") as tmp:
         staged = Path(tmp) / "pack"
         staged.mkdir()
@@ -59,22 +60,26 @@ def import_sound_pack(zip_path: Path, packs_dir: Path) -> ImportPackResult:
                 raw = info.filename.replace("\\", "/")
                 parts = [p for p in raw.split("/") if p not in ("", ".")]
                 if not parts or any(p == ".." for p in parts):
-                    raise ValueError(f"Pack entry {info.filename!r} is not a safe name.")
+                    raise ValueError(
+                        tr("Pack entry {filename!r} is not a safe name.", filename=info.filename)
+                    )
                 if ((info.external_attr >> 16) & 0o170000) == 0o120000:
-                    raise ValueError(f"Pack entry {info.filename!r} is a link.")
+                    raise ValueError(
+                        tr("Pack entry {filename!r} is a link.", filename=info.filename)
+                    )
                 if info.is_dir():
                     continue
                 total += info.file_size
                 if total > _MAX_PACK_BYTES:
-                    raise ValueError("The pack is too large.")
+                    raise ValueError(tr("The pack is too large."))
                 try:
                     data = bundle.read(info)
                 except RuntimeError as exc:  # a password, or a compression zipfile lacks
                     raise ValueError(
-                        "This pack has a password or an unsupported compression."
+                        tr("This pack has a password or an unsupported compression.")
                     ) from exc
                 except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
-                    raise ValueError("This pack is damaged.") from exc
+                    raise ValueError(tr("This pack is damaged.")) from exc
                 target_name = parts[-1]
                 cue = _cue_name(target_name)
                 if not cue or Path(target_name).suffix.lower() not in cue_suffixes():
@@ -83,7 +88,9 @@ def import_sound_pack(zip_path: Path, packs_dir: Path) -> ImportPackResult:
                 staged.joinpath(f"{cue}{Path(target_name).suffix.lower()}").write_bytes(data)
         if not any(staged.iterdir()):
             kinds = ", ".join(suffix[1:].upper() for suffix in cue_suffixes())
-            raise ValueError(f"The pack has no recognizable cue sounds of these kinds: {kinds}.")
+            raise ValueError(
+                tr("The pack has no recognizable cue sounds of these kinds: {kinds}.", kinds=kinds)
+            )
         if destination.is_dir():
             shutil.rmtree(destination)
         # The temp folder may be on another filesystem (tmpfs /tmp on Linux),

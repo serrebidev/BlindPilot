@@ -82,10 +82,10 @@ def file_target(address: str, cwd: str = "") -> Path | None:
 def file_notes(path: Path) -> str:
     """What the row says about a file: missing, or why it only opens its folder."""
     if not path.exists():
-        return ", file, not found, copy only"
+        return ", " + tr("file, not found, copy only")
     if path.suffix.lower() in RUNS_CODE:
-        return ", file that runs code, folder and copy only"
-    return ", file"
+        return ", " + tr("file that runs code, folder and copy only")
+    return ", " + tr("file")
 
 
 def can_open_file(path: str) -> bool:
@@ -130,12 +130,12 @@ def collect_items(
         if not address or address in seen:
             return
         seen.add(address)
-        notes = ", in code" if in_code else ""
+        notes = ", " + tr("in code") if in_code else ""
         target = None if can_open_link(address) else file_target(address, cwd)
         if target is not None:
             notes += file_notes(target)
         elif not can_open_link(address):
-            notes += ", copy only"
+            notes += ", " + tr("copy only")
         label = f"{source}: {words + ' — ' if words else ''}{address}{notes}"
         items.append(ConversationItem(label, address, words, str(target or "")))
 
@@ -159,12 +159,10 @@ def collect_items(
         for token in _MARKDOWN.parse(text):
             if token.type in {"fence", "code_block"}:
                 if kind == "code":
-                    language = token.info.split()[0] if token.info.strip() else "code"
+                    language = token.info.split()[0] if token.info.strip() else tr("code")
                     lines = len(token.content.splitlines())
-                    unit = "line" if lines == 1 else "lines"
-                    items.append(
-                        ConversationItem(f"{source}: {language}, {lines} {unit}", token.content)
-                    )
+                    size = tr("1 line") if lines == 1 else tr("{count} lines", count=lines)
+                    items.append(ConversationItem(f"{source}: {language}, {size}", token.content))
                 else:
                     bare_links(token.content, source, True)
                     lone_path(token.content, source)
@@ -187,6 +185,24 @@ def collect_items(
     return items
 
 
+def choose_code_block(parent: wx.Window, blocks: Sequence[ConversationItem]) -> str | None:
+    """The one block's code, or the one picked from several. None: cancelled."""
+    if len(blocks) == 1:
+        return blocks[0].payload
+    with wx.SingleChoiceDialog(
+        parent,
+        tr("Choose a code block to copy:"),
+        tr("Copy Code Block"),
+        [
+            f"{number}. {' '.join(block.payload.split())[:100]}"
+            for number, block in enumerate(blocks, 1)
+        ],
+    ) as pick:
+        if pick.ShowModal() != wx.ID_OK:
+            return None
+        return blocks[pick.GetSelection()].payload
+
+
 class ConversationItemsDialog(wx.Dialog):
     """Native controls; filtering never moves focus or reads the full payload."""
 
@@ -200,7 +216,7 @@ class ConversationItemsDialog(wx.Dialog):
         copy: Callable[[str], bool],
         read: Callable[[ConversationItem], None],
         announce: Callable[[str], None],
-        read_label: str = "&Read Item",
+        read_label: str = "",
         open_file: Callable[[str], bool] | None = None,
     ):
         super().__init__(parent, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -223,7 +239,7 @@ class ConversationItemsDialog(wx.Dialog):
         self.text.SetMinSize(self.FromDIP(wx.Size(650, 140)))
         layout.Add(self.text, 1, wx.EXPAND | wx.ALL, self.FromDIP(12))
         buttons = wx.BoxSizer(wx.HORIZONTAL)
-        self.read_button = wx.Button(self, label=read_label)
+        self.read_button = wx.Button(self, label=read_label or tr("&Read Item"))
         self.read_button.SetDefault()
         self.read_button.Bind(wx.EVT_BUTTON, self._on_read)
         buttons.Add(self.read_button, 0, wx.RIGHT, self.FromDIP(8))
@@ -266,14 +282,16 @@ class ConversationItemsDialog(wx.Dialog):
             item for item in self.items if term in f"{item.label}\n{item.payload}".casefold()
         ]
         self.list.Set([item.label for item in self.visible])
-        self.list.SetName(f"Items, {len(self.visible)} of {len(self.items)}")
+        self.list.SetName(
+            tr("Items, {shown} of {count}", shown=len(self.visible), count=len(self.items))
+        )
         if self.visible:
             self.list.SetSelection(0)
         self._select()
 
     def _select(self, _event=None) -> None:
         item = self._selected()
-        self.text.ChangeValue(item.payload if item else "No matching items.")
+        self.text.ChangeValue(item.payload if item else tr("No matching items."))
         self.text.SetInsertionPoint(0)
         self.read_button.Enable(item is not None)
         self.copy_button.Enable(item is not None)

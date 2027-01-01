@@ -44,6 +44,7 @@ from hermes_backend import (
     _no_window_kwargs,
     _text_output_kwargs,
 )
+from localization import tr
 
 # Where the session index lives when Muse runs on this machine. $XDG_DATA_HOME
 # wins when set, else ~/.local/share -- which third-party indexers confirm is
@@ -304,7 +305,7 @@ def muse_session_access_error(path: str) -> str:
         except ValueError:
             continue
         if _contains_http_402(entry):
-            return (
+            return tr(
                 "Muse Spark cannot answer because Meta refused this account (HTTP 402). "
                 "Sign in with an account that has Muse Spark inference access, then try again."
             )
@@ -324,12 +325,12 @@ def muse_account_lines() -> list[str]:
     """
     payload = muse_credentials()
     if not payload:
-        return ["Signed in: no"]
-    lines = [f"Signed in: {'yes' if muse_signed_in() else 'no'}"]
+        return [tr("Signed in: no")]
+    lines = [tr("Signed in: yes") if muse_signed_in() else tr("Signed in: no")]
     providers = payload.get("providers")
     if isinstance(providers, dict) and providers:
         names = sorted(str(name) for name in providers)
-        lines.append(f"Connected providers: {', '.join(names)}")
+        lines.append(tr("Connected providers: {providers}", providers=", ".join(names)))
     return lines
 
 
@@ -487,8 +488,10 @@ def muse_model_options(
     error = (
         ""
         if models
-        else "Muse has no model list yet. It fetches one during a turn: send a "
-        "message, then open the model picker again."
+        else tr(
+            "Muse has no model list yet. It fetches one during a turn: send a "
+            "message, then open the model picker again."
+        )
     )
     return models, efforts, current, current_effort, error
 
@@ -778,7 +781,7 @@ def _muse_skills_live(cwd: Optional[str]) -> list[tuple[str, str]]:
             detail = first[0] if first else ""
         if len(detail) > 120:
             detail = detail[:119].rstrip() + "…"
-        rows.append((name, detail or f"Run Muse's {name} skill"))
+        rows.append((name, detail or tr("Run Muse's {name} skill", name=name)))
     rows.sort(key=lambda row: row[0].lower())
     return rows
 

@@ -15,6 +15,7 @@ import subprocess
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Iterable, Optional
+from localization import tr
 
 
 # A windowed app owns no console, so every child process Windows considers a
@@ -30,7 +31,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 WINDOWS_SHUTDOWN_EXIT = 0xC000013A
 
 
-def windows_shutdown_words(returncode: object, subject: str = "The backend") -> str:
+def windows_shutdown_words(returncode: object, subject: str = "") -> str:
     """Say a Windows-ended turn in words, or "" when the code is something else.
 
     A bare "exit code 3221225786" tells a listener nothing; the words name
@@ -40,9 +41,9 @@ def windows_shutdown_words(returncode: object, subject: str = "The backend") -> 
         return ""
     if returncode & 0xFFFFFFFF != WINDOWS_SHUTDOWN_EXIT:
         return ""
-    return (
-        f"{subject} was closed by Windows before it finished the turn, "
-        "as happens when Windows restarts or signs out."
+    return tr(
+        "{subject} was closed by Windows before it finished the turn, as happens when Windows restarts or signs out.",
+        subject=subject or tr("The backend"),
     )
 
 

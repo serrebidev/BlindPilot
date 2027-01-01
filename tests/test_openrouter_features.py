@@ -232,6 +232,7 @@ def _panel_for(profile: Profile):
         # profile does not change a conversation already running on it.
         current_profile=profile,
         db=SimpleNamespace(list_messages=lambda _id: []),
+        model_service=SimpleNamespace(model_details=lambda _account, _model: {}),
     )
 
 
@@ -261,7 +262,9 @@ def test_a_non_openrouter_account_is_never_given_openrouters_keys():
     from accessible_ai import web_tools
 
     assert deepseek.tools == web_tools.DEFINITIONS
-    assert deepseek.reasoning is None
+    # The effort reaches the adapter, which sends it under DeepSeek's own key
+    # and only for a model known to take it.
+    assert deepseek.reasoning == {"effort": "high"}
     assert deepseek.plugins == []
 
 

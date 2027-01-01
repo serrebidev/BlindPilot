@@ -58,7 +58,7 @@ def maybe_keep_transcript(path: str, speak: Callable[[str], None] | None = None)
         if speak is not None and (not ok or error):
             import wx
 
-            wx.CallAfter(speak, "That conversation could not be kept as a protected copy.")
+            wx.CallAfter(speak, tr("That conversation could not be kept as a protected copy."))
 
     import threading
 
@@ -97,7 +97,7 @@ def maybe_keep_current_session(
         if speak is not None and not ok:
             import wx
 
-            wx.CallAfter(speak, "That conversation could not be kept as a protected copy.")
+            wx.CallAfter(speak, tr("That conversation could not be kept as a protected copy."))
 
     import threading
 
@@ -152,7 +152,7 @@ def show_backup_dialog(parent, speak: Callable[[str], None]) -> None:
                 defaultDir=str(Path.home()),
                 defaultFile=default,
                 style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
-                wildcard="Backup files (*.zip)|*.zip",
+                wildcard=tr("Backup files (*.zip)") + "|*.zip",
             )
             try:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
@@ -257,7 +257,7 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
                 tr("Choose a backup"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard="Backup files (*.zip)|*.zip",
+                wildcard=tr("Backup files (*.zip)") + "|*.zip",
             )
             try:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
@@ -275,13 +275,22 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
                 self.detail.SetLabel(tr("Could not read that backup: {error}", error=error))
                 speak(tr("Could not read that backup: {error}", error=error))
                 return
-            summary = (
-                f"Created {preview.created_at} by BlindPilot {preview.app_version}: "
-                f"{preview.accounts} accounts, {preview.profiles} profiles, "
-                f"{preview.conversations} conversations, {preview.messages} messages."
-                + (" Includes kept transcripts." if preview.includes_kept_transcripts else "")
-                + " Your current history is kept aside before restoring."
-            )
+            sentences = [
+                tr(
+                    "Created {created} by BlindPilot {version}: {accounts} accounts, "
+                    "{profiles} profiles, {conversations} conversations, {messages} messages.",
+                    created=preview.created_at,
+                    version=preview.app_version,
+                    accounts=preview.accounts,
+                    profiles=preview.profiles,
+                    conversations=preview.conversations,
+                    messages=preview.messages,
+                )
+            ]
+            if preview.includes_kept_transcripts:
+                sentences.append(tr("Includes kept transcripts."))
+            sentences.append(tr("Your current history is kept aside before restoring."))
+            summary = " ".join(sentences)
             self.detail.SetLabel(summary)
             speak(summary)
             self.restore.Enable()
@@ -312,9 +321,8 @@ def show_restore_dialog(parent, speak: Callable[[str], None]) -> bool:
                 speak(tr("Restore failed: {error}", error=error))
                 return
             self.restored = True
-            done = (
-                "Restore finished. Your previous history was kept aside. "
-                "Restart BlindPilot to use the restored settings."
+            done = tr(
+                "Restore finished. Your previous history was kept aside. Restart BlindPilot to use the restored settings."
             )
             self.detail.SetLabel(done)
             speak(done)
@@ -377,9 +385,18 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
                 tr("Import conversation"),
                 defaultDir=str(Path.home()),
                 style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
-                wildcard="Basilisk conversations (*.bskc)|*.bskc|"
-                "BlindPilot interchange (*.json)|*.json|"
-                "VoLlama saves (*.json)|*.json|All files|*.*",
+                wildcard="|".join(
+                    (
+                        tr("Basilisk conversations (*.bskc)"),
+                        "*.bskc",
+                        tr("BlindPilot interchange (*.json)"),
+                        "*.json",
+                        tr("VoLlama saves (*.json)"),
+                        "*.json",
+                        tr("All files"),
+                        "*.*",
+                    )
+                ),
             )
             try:
                 if dialog.ShowModal() != wx.ID_OK or not dialog.GetPath():
@@ -412,7 +429,7 @@ def show_import_dialog(parent, speak: Callable[[str], None]) -> None:
                 return
             note = ""
             if report.unsupported:
-                note = " Not carried over: " + "; ".join(report.unsupported) + "."
+                note = " " + tr("Not carried over: {items}.", items="; ".join(report.unsupported))
             self.status.SetLabel(
                 tr(
                     "Imported {title}: {messages} messages, {attachments} attachments.{note}",
@@ -493,7 +510,12 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
             self.list.Clear()
             for entry in self._entries:
                 self.list.Append(
-                    f"{Path(entry.source_path).name} ({entry.size} bytes, kept {entry.kept_at})"
+                    tr(
+                        "{name} ({size} bytes, kept {time})",
+                        name=Path(entry.source_path).name,
+                        size=entry.size,
+                        time=entry.kept_at,
+                    )
                 )
             self.storage.SetLabel(
                 tr(
@@ -522,7 +544,12 @@ def show_kept_dialog(parent, speak: Callable[[str], None]) -> None:
                 return
             names = [self._entries[index].copy_name for index in selections]
             confirm = wx.MessageBox(
-                f"Delete {len(names)} kept copies? The original transcripts are not deleted.",
+                tr("Delete 1 kept copy? The original transcript is not deleted.")
+                if len(names) == 1
+                else tr(
+                    "Delete {count} kept copies? The original transcripts are not deleted.",
+                    count=len(names),
+                ),
                 tr("Delete kept copies"),
                 wx.YES_NO | wx.ICON_QUESTION,
                 self,

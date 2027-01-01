@@ -23,6 +23,9 @@ from app_updater import (
 
 ANNOUNCE_EVERY_PERCENT = 10
 
+# What the primary button can do.
+OPEN_PAGE, INSTALL, RESTART = "open_page", "install", "restart"
+
 # Sizer borders in device independent pixels. Every one goes through FromDIP.
 PAD = 8
 PAD_DIALOG = 12
@@ -92,6 +95,8 @@ class UpdateDialog(wx.Dialog):
         self._closing = False
         self._installing = False
         self._last_announced_percent = -1
+        # What the primary button does now, whatever language its label is in.
+        self._action = ""
 
         panel = wx.Panel(self)
         self.panel = panel
@@ -158,9 +163,11 @@ class UpdateDialog(wx.Dialog):
         *,
         primary: Optional[str],
         secondary: str,
+        action: str = "",
         notes: str = "",
         show_progress: bool = False,
     ) -> None:
+        self._action = action
         self.status.SetLabel(message)
         self.status.Wrap(self.FromDIP(STATUS_WRAP))
         has_notes = bool(notes)
@@ -199,63 +206,78 @@ class UpdateDialog(wx.Dialog):
 
     def _show_checking(self) -> None:
         self._set_state(
-            f"Checking for updates. BlindPilot {self.current_version} is installed.",
+            tr(
+                "Checking for updates. BlindPilot {current_version} is installed.",
+                current_version=self.current_version,
+            ),
             primary=None,
-            secondary="Cancel",
+            secondary=tr("Cancel"),
         )
 
     def _show_up_to_date(self) -> None:
         self._set_state(
-            f"BlindPilot {self.current_version} is the latest version.",
+            tr(
+                "BlindPilot {current_version} is the latest version.",
+                current_version=self.current_version,
+            ),
             primary=None,
-            secondary="Close",
+            secondary=tr("Close"),
         )
 
     def _show_available(self, release: ReleaseInfo) -> None:
         size = _format_size(release.asset_size)
-        size_text = f" The download is {size}." if size else ""
         source_run = not getattr(sys, "frozen", False)
         if source_run:
-            message = (
-                f"BlindPilot {release.version} is available. You have {self.current_version}. "
-                "This copy runs from source, so it cannot replace itself."
+            message = tr(
+                "BlindPilot {version} is available. You have {current_version}. This copy runs from source, so it cannot replace itself.",
+                version=release.version,
+                current_version=self.current_version,
             )
-            primary = "&Open release page"
-            secondary = "Close"
+            action = OPEN_PAGE
+            primary = tr("&Open release page")
+            secondary = tr("Close")
         else:
-            message = (
-                f"BlindPilot {release.version} is available. "
-                f"You have {self.current_version}.{size_text}"
+            message = tr(
+                "BlindPilot {version} is available. You have {current_version}.",
+                version=release.version,
+                current_version=self.current_version,
             )
-            primary = "&Install update"
-            secondary = "&Not now"
+            if size:
+                message += " " + tr("The download is {size}.", size=size)
+            action = INSTALL
+            primary = tr("&Install update")
+            secondary = tr("&Not now")
         self._set_state(
             message,
             primary=primary,
             secondary=secondary,
-            notes=release.notes or "This release published no notes.",
+            action=action,
+            notes=release.notes or tr("This release published no notes."),
         )
 
     def _show_downloading(self, release: ReleaseInfo) -> None:
         self.gauge.SetValue(0)
         self._last_announced_percent = -1
         self._set_state(
-            f"Downloading and verifying BlindPilot {release.version}.",
+            tr("Downloading and verifying BlindPilot {version}.", version=release.version),
             primary=None,
-            secondary="Cancel",
+            secondary=tr("Cancel"),
             show_progress=True,
         )
 
     def _show_ready(self, release: ReleaseInfo) -> None:
         self._set_state(
-            f"BlindPilot {release.version} is downloaded and verified. "
-            "Choose Restart now to install it; BlindPilot will reopen when installation finishes.",
-            primary="&Restart now",
-            secondary="&Later",
+            tr(
+                "BlindPilot {version} is downloaded and verified. Choose Restart now to install it; BlindPilot will reopen when installation finishes.",
+                version=release.version,
+            ),
+            primary=tr("&Restart now"),
+            secondary=tr("&Later"),
+            action=RESTART,
         )
 
     def _show_error(self, message: str) -> None:
-        self._set_state(message, primary=None, secondary="Close")
+        self._set_state(message, primary=None, secondary=tr("Close"))
 
     def _start(self, target) -> None:
         self.worker = threading.Thread(target=target, daemon=True)
@@ -268,7 +290,7 @@ class UpdateDialog(wx.Dialog):
             _call_after(self._check_failed, str(exc))
             return
         except Exception as exc:
-            _call_after(self._check_failed, f"Checking for updates failed: {exc}")
+            _call_after(self._check_failed, tr("Checking for updates failed: {exc}", exc=exc))
             return
         _call_after(self._check_finished, release)
 
@@ -301,7 +323,9 @@ class UpdateDialog(wx.Dialog):
             _call_after(self._download_failed, str(exc))
             return
         except Exception as exc:
-            _call_after(self._download_failed, f"The update could not be prepared: {exc}")
+            _call_after(
+                self._download_failed, tr("The update could not be prepared: {exc}", exc=exc)
+            )
             return
         _call_after(self._download_finished, archive)
 
@@ -320,7 +344,7 @@ class UpdateDialog(wx.Dialog):
 
     def _download_cancelled(self) -> None:
         if not self._closing:
-            self._show_error("The update was cancelled. Nothing was changed.")
+            self._show_error(tr("The update was cancelled. Nothing was changed."))
 
     def _download_failed(self, message: str) -> None:
         if not self._closing:
@@ -354,30 +378,29 @@ class UpdateDialog(wx.Dialog):
         self._primary_action()
 
     def _primary_action(self) -> None:
-        label = self.primary_button.GetLabel()
-        if "Open release page" in label and self.release is not None:
+        if self._action == OPEN_PAGE and self.release is not None:
             wx.LaunchDefaultBrowser(self.release.page_url)
             return
-        if "Install update" in label and self.release is not None:
+        if self._action == INSTALL and self.release is not None:
             self.cancel_event.clear()
             self._show_downloading(self.release)
             self._start(lambda: self._download_worker(self.release))
             return
-        if "Restart now" in label:
+        if self._action == RESTART:
             self._install_and_restart()
 
     def _install_and_restart(self) -> None:
         if self.archive is None:
-            self._show_error("The update is not ready. Check for updates again.")
+            self._show_error(tr("The update is not ready. Check for updates again."))
             return
         if self.confirm_install is not None and not self.confirm_install():
             self.speak(tr("Update not installed yet. Choose Restart now when you are ready."))
             return
         self._installing = True
         self._set_state(
-            "Installing the update. BlindPilot will close, and reopen shortly.",
+            tr("Installing the update. BlindPilot will close, and reopen shortly."),
             primary=None,
-            secondary="Close",
+            secondary=tr("Close"),
         )
         archive = self.archive
         self._start(lambda: self._install_worker(archive))

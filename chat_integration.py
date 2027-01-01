@@ -17,6 +17,9 @@ from typing import Callable
 
 import wx
 
+from earcons import Earcons
+from localization import tr
+
 from accessible_ai.services.generation_service import GenerationService
 from accessible_ai.services.model_service import ModelService
 from accessible_ai.storage.credentials import CredentialStore
@@ -108,6 +111,7 @@ def create_chat_panel(
     speak: Callable[[str], None],
     model_order: str = "newest",
     background: bool = False,
+    earcons: Earcons | None = None,
 ) -> ChatPanel:
     _configure_chat_logging()
     path = database_path()
@@ -124,10 +128,11 @@ def create_chat_panel(
         speak,
         model_order=model_order,
         background=background,
+        earcons=earcons,
     )
     global _IMPORT_REPORTED
     if imported is not None and not _IMPORT_REPORTED:
         # Said by the first chat only; every later Chat tab would repeat it.
         _IMPORT_REPORTED = True
-        set_status("AccessibleAI accounts, profiles, and conversations were imported.")
+        set_status(tr("AccessibleAI accounts, profiles, and conversations were imported."))
     return panel
