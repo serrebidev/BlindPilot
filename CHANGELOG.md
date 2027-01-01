@@ -2,6 +2,10 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.85.3 - 2027-01-01
+
+Polish interface translations added (HubertMeyer, #161). Claude Code conversations with transcripts over 64 MiB now open from Recent Conversations, with search, export and the task list working again; the transcript is read on a worker thread, never the GUI thread (HubertMeyer, #162). Not checked with a screen reader.
+
 ## v0.85.2 - 2026-12-31
 
 A copy installed by the SerrebiOS DNF package has `.release-tag` beside the program and leaves updates to DNF. Before, BlindPilot's updater asked for the administrator password and replaced files that belong to the package.
