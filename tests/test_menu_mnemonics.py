@@ -41,7 +41,7 @@ def _duplicates(menu: wx.Menu, path: str) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("language", ["en", "it"])
+@pytest.mark.parametrize("language", ["en", "it", "pl"])
 def test_no_menu_repeats_a_mnemonic(monkeypatch, tmp_path, language):
     monkeypatch.setattr(localization, "_catalog", {})
     localization.configure_language(language)

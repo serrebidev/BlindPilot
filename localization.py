@@ -4,9 +4,10 @@ from collections.abc import Mapping
 from typing import Final
 
 from localization_it import ITALIAN
+from localization_pl import POLISH
 
 DEFAULT_LANGUAGE: Final = "en"
-CATALOGS: dict[str, Mapping[str, str]] = {"it": ITALIAN}
+CATALOGS: dict[str, Mapping[str, str]] = {"it": ITALIAN, "pl": POLISH}
 _catalog: Mapping[str, str] = {}
 # Keys the person chose, by command name; `shortcuts` fills this in.
 chosen_keys: Mapping[str, str] = {}
