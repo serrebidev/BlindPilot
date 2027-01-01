@@ -2,8 +2,8 @@
 
 BlindPilot selects its interface language at startup from the system locale.
 Set the environment variable `BLINDPILOT_LANGUAGE` to a language code to
-override it. Use `it` for Italian or `en` for English. An unsupported language
-or an untranslated message falls back to English.
+override it. Use `it` for Italian, `pl` for Polish or `en` for English. An
+unsupported language or an untranslated message falls back to English.
 
 Use `tr("English message")` for text BlindPilot displays or speaks. For
 interpolated messages, pass named fields to `tr` so translators can move them.
