@@ -1,4 +1,4 @@
-# BlindPilot 0.86.0
+# BlindPilot 0.86.1
 
 - BlindPilot checks installed agents for updates shortly after startup and every six hours. Running tasks finish first. If you send a message during an update, it waits until the update finishes. To opt out, clear **Keep installed agents updated automatically** in Preferences, Agents. SerrebiOS continues to manage its own packages.
 - An old Codex can make GPT-6.3 Astra look unavailable on your ChatGPT account. BlindPilot checks for a newer Codex when this happens. When you hear that Codex has updated, send the message again. Manage Backends also offers manual updates for all eleven agents.

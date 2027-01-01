@@ -1,4 +1,4 @@
-# Desktop comparison for BlindPilot 0.86.0
+# Desktop comparison for BlindPilot 0.86.1
 
 The review covered [FastChat 0c506bb](https://github.com/masonasons/FastChat/tree/0c506bb0f24fed4b46f0a0dece9a6ef897350f2c) and [AIChat 34be2ae](https://github.com/TheIdeaPlace/AIChat/tree/34be2ae3fef9f09ef53fa4e9689c15d5b9e53a5a). Both revisions matched the upstream default branches at release preparation. This extends the [earlier FastChat review](fastchat-desktop-review.md).
 

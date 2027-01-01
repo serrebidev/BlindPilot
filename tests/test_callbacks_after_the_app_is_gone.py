@@ -103,6 +103,8 @@ def test_worktree_finishing_after_shutdown_does_not_post(monkeypatch):
     queued = []
     _gone_app(monkeypatch, queued)
     monkeypatch.setattr(app.threading, "Thread", _Thread)
+    # Keep Git out of this shutdown test. Windows subprocess readers also use Thread.
+    monkeypatch.setattr(app, "worktree_start", lambda *_: ("", ""))
     monkeypatch.setattr(app, "create_worktree", lambda *_: ("project", ""))
     monkeypatch.setattr(app, "announce", lambda *_: None)
     stub = type("Frame", (), {"_worktree_ready": lambda *_: None})()

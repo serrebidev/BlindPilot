@@ -2,7 +2,9 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
-## v0.86.0 - 2027-01-01
+## v0.86.1 - 2027-01-01
+
+The v0.86.0 tag did not ship. A shutdown test now isolates Git subprocesses on Windows.
 
 Installed agents update automatically after startup and every six hours. A Codex model refusal triggers an earlier check. Running turns and updates wait for each other. Preferences, Agents includes an opt-out. Manage Backends offers manual updates for all eleven agents. Hermes uses its own update command. SerrebiOS-managed tools stay with the system updater.
 
