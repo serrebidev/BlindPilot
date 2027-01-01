@@ -211,6 +211,32 @@ def test_claude_session_with_no_question_is_not_offered(home: Path) -> None:
     assert list_history("claude", CLAUDE_CWD) == []
 
 
+def test_a_large_claude_conversation_is_read_back_whole(home: Path, monkeypatch) -> None:
+    """Pasted images make the file large while the conversation stays short."""
+    image = {"type": "image", "source": {"type": "base64", "data": "A" * 1000}}
+    path = _write_claude(
+        home,
+        CLAUDE_CWD,
+        "s1",
+        [
+            _claude_user("Look at this", cwd=CLAUDE_CWD),
+            {"type": "user", "message": {"role": "user", "content": [image]}},
+            _claude_assistant("I see it."),
+            _claude_user("And now?", cwd=CLAUDE_CWD),
+            _claude_assistant("Done."),
+        ],
+    )
+    monkeypatch.setattr(session_history, "_MAX_TRANSCRIPT_BYTES", 1000)
+    assert path.stat().st_size > 1000
+
+    turns = load_turns(list_history("claude", CLAUDE_CWD)[0])
+
+    assert [(turn.prompt, turn.response) for turn in turns] == [
+        ("Look at this", "I see it."),
+        ("And now?", "Done."),
+    ]
+
+
 # ----- Codex -----
 
 

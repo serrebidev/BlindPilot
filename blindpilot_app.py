@@ -14819,7 +14819,12 @@ class SessionPanel(wx.Panel):
             row.timestamp = 0
         self._refresh_list()
 
-    def restore_history(self, entry: HistoryEntry, turns: List[HistoryTurn]) -> None:
+    def restore_history(
+        self,
+        entry: HistoryEntry,
+        turns: List[HistoryTurn],
+        tasks: Optional[TaskList] = None,
+    ) -> None:
         """Put a past conversation back in this tab, ready to be continued.
 
         Rows are rebuilt the way a live turn builds them — the user's own
@@ -14858,7 +14863,7 @@ class SessionPanel(wx.Panel):
             for index, turn in enumerate(turns)
         ]
         # The task list it left, so Task List and Turn Status pick up there.
-        self.task_list = restore_tasks(entry)
+        self.task_list = tasks or TaskList()
         remote = (
             _remote_sessions().get(entry.session_id) if entry.backend == BACKEND_CLAUDE else None
         )
@@ -24128,9 +24133,10 @@ class MainFrame(wx.Frame):
                     turns, partial = load_desktop_import(entry)
                 else:
                     turns, partial = load_turns(entry), False
+                tasks = restore_tasks(entry) if turns else None
                 error = ""
             except Exception as exc:
-                turns, partial, error = [], False, str(exc)
+                turns, partial, tasks, error = [], False, None, str(exc)
             folder = _saved_folder(entry.cwd)
             _call_after_alive(
                 self._history_open_loaded,
@@ -24143,6 +24149,7 @@ class MainFrame(wx.Frame):
                 import_desktop,
                 partial,
                 folder,
+                tasks,
             )
 
         threading.Thread(target=work, daemon=True).start()
@@ -24210,6 +24217,7 @@ class MainFrame(wx.Frame):
         import_desktop=False,
         partial=False,
         folder="",
+        tasks=None,
     ) -> None:
         if not self or serial != self._history_open_serial:
             return
@@ -24251,7 +24259,7 @@ class MainFrame(wx.Frame):
         # restore_history reports the conversation's name, which is what
         # renames the tab: that title is what tells this conversation apart
         # from the others open in the same folder.
-        panel.restore_history(entry, turns)
+        panel.restore_history(entry, turns, tasks)
         # The resumed tab took the conversation's own backend.
         self._follow_tab_backend()
         responses = "1 response" if len(turns) == 1 else f"{len(turns)} responses"
