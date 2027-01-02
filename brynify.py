@@ -123,6 +123,32 @@ def _cancelled(cancel: Any) -> bool:
     return bool(is_set()) if callable(is_set) else bool(cancel)
 
 
+def remote_error(message: str) -> str:
+    """Translate BlindPilot's English wire messages on the receiving computer."""
+    prefix = "This BlindPilot could not do that: "
+    if message.startswith(prefix):
+        return tr("This BlindPilot could not do that: {error}", error=message[len(prefix) :])
+    prefix = "Send that file again from where it stopped ("
+    suffix = " bytes received)."
+    if message.startswith(prefix) and message.endswith(suffix):
+        have = message[len(prefix) : -len(suffix)]
+        if have.isdecimal():
+            return tr(
+                "Send that file again from where it stopped ({have} bytes received).", have=have
+            )
+    prefix = "That is not allowed from here. On "
+    suffix = ", share this computer as Control to change things from another computer."
+    if message.startswith(prefix) and message.endswith(suffix):
+        device = message[len(prefix) : -len(suffix)]
+        if device != "this computer":
+            return tr(
+                "That is not allowed from here. On {device}, share this computer as Control "
+                "to change things from another computer.",
+                device=device,
+            )
+    return tr(message) if message else tr("It could not do that.")
+
+
 class BrynifyClient:
     """One account sign-in and, optionally, this computer as a device.
 
@@ -407,7 +433,7 @@ class BrynifyClient:
         if not _json_bool(request, "ok", True):
             out.code = "refused"
             # The other computer answers in English; this one shows it in its own language.
-            out.error = tr(_json_str(request, "error") or "It could not do that.")
+            out.error = remote_error(_json_str(request, "error"))
             return out
         out.ok = True
         out.data = request.get("reply") if isinstance(request, dict) else None

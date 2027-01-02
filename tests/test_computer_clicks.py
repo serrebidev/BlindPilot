@@ -260,3 +260,42 @@ def test_mac_brings_the_app_forward_before_a_picture(monkeypatch, comes_forward)
         session.capture()
     assert asked == [(5, "AXFrontmost", 1)]
     assert run.called is comes_forward
+
+
+def test_action_failure_is_localized_only_for_the_person(monkeypatch):
+    import localization
+    from computer_use import ComputerUseError
+
+    monkeypatch.setattr(
+        localization,
+        "_catalog",
+        {
+            "Control {number} is not on screen.": "Nie widać kontrolki {number}.",
+            "Could not act: {reason}": "Błąd. {reason}",
+            "Press {control}": "Naciśnij {control}",
+        },
+    )
+    session = _session()
+    session.press.side_effect = ComputerUseError("Control {number} is not on screen.", number=1)
+    spoken = []
+    executor = ComputerUseExecutor(session, Event(), speak=spoken.append)
+    assert executor.run("list_controls", {}) == "1. Button: Save"
+    assert (
+        executor.run("press_control", {"number": 1}) == "Could not act: Control 1 is not on screen."
+    )
+    assert spoken[-2:] == ["Naciśnij 1. Button: Save", "Błąd. Nie widać kontrolki 1."]
+
+
+@pytest.mark.parametrize("language", ["it", "pl"])
+def test_rehearsal_confirmation_and_tool_reply_keep_the_control_name(monkeypatch, language):
+    import localization
+
+    catalog = localization.CATALOGS[language]
+    monkeypatch.setattr(localization, "_catalog", catalog)
+    spoken = []
+    executor = ComputerUseExecutor(_session(), Event(), speak=spoken.append, rehearse=True)
+    executor.run("list_controls", {})
+    result = executor.run("click", {"number": 1, "control": "Save {file}", "button": "right"})
+    assert result == "Rehearsal. Would Right click Save {file}. No action taken."
+    action = catalog["Right click {control}"].format(control="Save {file}")
+    assert spoken[-1] == catalog["Rehearsal. Would {action}"].format(action=action)

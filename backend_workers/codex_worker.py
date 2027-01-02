@@ -935,7 +935,7 @@ class CodexWorker(_TurnWorker):
                 said = ab.auto_review_line(params)
                 if said:
                     codex_requests.remember_denial(params, said)
-                    self._on_activity("notice", said)
+                    self._on_activity("auto_review", said)
             elif method == "thread/goal/updated":
                 goal = params.get("goal")
                 self._goal_news(str(goal.get("status") or "") if isinstance(goal, dict) else "")
@@ -1614,7 +1614,7 @@ class CodexWorker(_TurnWorker):
             said = ab.auto_review_line(params)
             if said:
                 codex_requests.remember_denial(params, said)
-                self._on_activity("notice", tr("Subagent: {line}", line=said))
+                self._on_activity("auto_review", tr("Subagent: {line}", line=said))
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             status = ab.subagent_status(turn.get("status")) or ab.SUBAGENT_COMPLETED

@@ -22,7 +22,13 @@ from localization import tr
 
 
 class ComputerUseError(RuntimeError):
-    """Raised with a speakable reason when an action cannot be taken."""
+    """Keep the tool reply in English and give the person a localized reason."""
+
+    def __init__(self, message: str, **fields: object):
+        super().__init__(message.format(**fields) if fields else message)
+        if "reason" in fields:
+            fields["reason"] = tr(str(fields["reason"]))
+        self.spoken = tr(message, **fields)
 
 
 @dataclass
@@ -87,7 +93,7 @@ class ComputerUseSession:
         if app_path:
             if not os.path.isfile(app_path):
                 raise ComputerUseError(
-                    tr("That app was not found: {app_path}", app_path=app_path)
+                    "That app was not found: {app_path}", app_path=app_path
                 ) from None
             self._process = subprocess.Popen([app_path])
         deadline = time.monotonic() + wait_seconds
@@ -115,12 +121,13 @@ class ComputerUseSession:
             # Do not leave the app we launched running with no window to use.
             self.close()
             raise ComputerUseError(
-                tr("The app did not open a window: {app_path}", app_path=app_path)
+                "The app did not open a window: {app_path}", app_path=app_path
             ) from None
-        raise ComputerUseError(
-            "No matching window was found."
-            + (f" Last one seen was {last_title!r}." if last_title else "")
-        )
+        if last_title:
+            raise ComputerUseError(
+                "No matching window was found. Last one seen was {title!r}.", title=last_title
+            )
+        raise ComputerUseError("No matching window was found.")
 
     def _live_window(self) -> Any:
         """The target window, re-validated before every action."""
@@ -160,7 +167,9 @@ class ComputerUseSession:
         except Exception:
             raise ComputerUseError("The target window disappeared.") from None
         if number < 1 or number > len(descendants):
-            raise ComputerUseError(f"There is no control number {number} in that window.") from None
+            raise ComputerUseError(
+                "There is no control number {number} in that window.", number=number
+            ) from None
         return descendants[number - 1]
 
     def press(self, number: int) -> str:
@@ -182,7 +191,7 @@ class ComputerUseSession:
             return f"Selected control {number}."
         except Exception:
             raise ComputerUseError(
-                f"Control {number} cannot be pressed from its accessibility tree."
+                "Control {number} cannot be pressed from its accessibility tree.", number=number
             ) from None
 
     def set_value(self, number: int, text: str) -> str:
@@ -195,7 +204,7 @@ class ComputerUseSession:
         except Exception:
             pass
         # type_keys interprets text as shortcuts and can type in a different window.
-        raise ComputerUseError(f"Control {number} takes no text from its tree.")
+        raise ComputerUseError("Control {number} takes no text from its tree.", number=number)
 
     def window_box(self) -> tuple[int, int, int, int]:
         """Left, top, width and height of the target window on screen."""
@@ -208,7 +217,7 @@ class ComputerUseSession:
         """The centre of a numbered control, on screen."""
         rect = self._control(number).rectangle()
         if rect.width() <= 0 or rect.height() <= 0:
-            raise ComputerUseError(f"Control {number} is not on screen.")
+            raise ComputerUseError("Control {number} is not on screen.", number=number)
         return (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
 
     def capture(self) -> bytes:

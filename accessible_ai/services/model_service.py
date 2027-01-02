@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from localization import tr
+
 from accessible_ai.models import Account
 from accessible_ai.providers.factory import create_provider
 from accessible_ai.storage.credentials import CredentialStore
@@ -30,7 +32,7 @@ class ModelService:
 
     def refresh_models(self, account: Account) -> list[str]:
         if account.id is None:
-            raise ValueError("Account must be saved before refreshing models")
+            raise ValueError(tr("Account must be saved before refreshing models"))
         provider = create_provider(account, self.credentials)
         models = provider.list_models()
         self.db.replace_model_cache(

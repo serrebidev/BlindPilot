@@ -34,7 +34,7 @@ class CachedResponseError(ProviderError):
 class BaseProvider(ABC):
     def __init__(self, account: Account, credentials: CredentialStore):
         if account.id is None:
-            raise ValueError("Account must be saved before it can be used")
+            raise ValueError(tr("Account must be saved before it can be used"))
         self.account = account
         self.credentials = credentials
         self._model_details: dict[str, dict[str, Any]] = {}

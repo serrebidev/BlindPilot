@@ -258,3 +258,37 @@ def test_remove_another_device_signs_it_out_and_handles_already_removed():
     assert client.remove_other_device("other/pc").ok
     assert transport.calls[0]["method"] == "DELETE"
     assert transport.calls[0]["url"].endswith("/devices/other%2Fpc?sign_out=true")
+
+
+@pytest.mark.parametrize(
+    ("wire", "expected"),
+    [
+        ("This BlindPilot could not do that: {path}", "Błąd: {path}"),
+        ("Send that file again from where it stopped (12 bytes received).", "Odebrano: 12"),
+        (
+            "That is not allowed from here. On Ada {1}, share this computer as Control to change things from another computer.",
+            "Urządzenie: Ada {1}",
+        ),
+        (
+            "Send that file again from where it stopped (x bytes received).",
+            "Send that file again from where it stopped (x bytes received).",
+        ),
+    ],
+)
+def test_remote_refusal_is_localized_without_changing_details(monkeypatch, wire, expected):
+    import localization
+
+    monkeypatch.setattr(
+        localization,
+        "_catalog",
+        {
+            "This BlindPilot could not do that: {error}": "Błąd: {error}",
+            "Send that file again from where it stopped ({have} bytes received).": "Odebrano: {have}",
+            "That is not allowed from here. On {device}, share this computer as Control to change things from another computer.": "Urządzenie: {device}",
+        },
+    )
+    request = {"status": "replied", "ok": False, "error": wire}
+    transport = ScriptedTransport([_json({"requests": [request]})])
+    result = _client(transport, token="tok").ask("dev-2", "blindpilot.send", {})
+    assert result.code == "refused"
+    assert result.error == expected

@@ -2,6 +2,14 @@
 
 Release history for BlindPilot, newest first. Entries are short by design. The reasoning behind each change is in the commit messages.
 
+## v0.86.2 - 2027-01-01
+
+Expanded Italian and Polish translations across Chat, desktop import previews, bug reports, computer use, Remote Control, Brynify, and voice prompts.
+
+Codex automatic review decisions are now tagged structurally (`auto_review`) instead of matched by English text, so they appear in Decisions in every language.
+
+Guarded `SessionPanel.focus_prompt` against deleted panels when a queued `CallAfter` runs after closing a tab or window.
+
 ## v0.86.1 - 2027-01-01
 
 The v0.86.0 tag did not ship. A shutdown test now isolates Git subprocesses on Windows.

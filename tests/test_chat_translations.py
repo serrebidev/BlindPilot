@@ -72,3 +72,43 @@ def test_generation_status_has_no_english_left(language, sentence):
     said = localization.tr(sentence, name="Work", model="gpt")
     assert "Generating" not in said and "response" not in said
     assert "Work" in said and "gpt" in said
+
+
+def test_tool_announcements_translate_only_the_spoken_part(language, monkeypatch):
+    from accessible_ai import web_tools
+
+    monkeypatch.setattr(web_tools, "web_search", lambda query: f"Results for {query}")
+    result, announcement = web_tools.run("web_search", {"query": "wxPython"})
+    assert result == "Results for wxPython"
+    assert "wxPython" in announcement and "Searching the web" not in announcement
+    result, announcement = web_tools.run("custom_tool", {})
+    assert result == "There is no tool named custom_tool."
+    assert announcement == localization.tr(
+        "The model asked for an unknown tool, {name}", name="custom_tool"
+    )
+    assert "unknown tool" not in announcement
+    collector = protocols.ToolCallCollector()
+    spoken = collector.absorb(
+        {"tool_calls": [{"id": "a", "function": {"name": "openrouter:web_search"}}]}
+    )
+    assert spoken == [localization.tr("Running {name}", name=localization.tr("Web search"))]
+    assert "web search" not in spoken[0].casefold()
+    assert not collector.client_side_names()
+
+
+def test_plan_default_effort_is_translated_without_changing_request(language):
+    entry = {
+        "default_reasoning_level": "low",
+        "supported_reasoning_levels": [{"effort": "low"}],
+        "supports_reasoning_summary_parameter": False,
+        "support_verbosity": False,
+    }
+    for level in ("low", None):
+        entry["default_reasoning_level"] = level
+        reasoning, verbosity, notice = chatgpt.fit_to_model(
+            "m", {"effort": "high", "summary": "auto"}, "high", {"m": entry}
+        )
+        assert not reasoning and not verbosity
+        assert "low" not in notice and "high" not in notice
+        if level:
+            assert localization.tr("Low").lower() in notice

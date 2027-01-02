@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from accessible_ai.models import (
+    OPENROUTER_SERVER_TOOLS,
     PROVIDER_DEEPSEEK,
     PROVIDER_GEMINI,
     PROVIDER_KIMI,
@@ -414,6 +415,9 @@ class ToolCallCollector:
     @classmethod
     def _announcement(cls, name: str) -> str:
         if name.startswith(cls.SERVER_PREFIX):
+            for tool, label, _description in OPENROUTER_SERVER_TOOLS:
+                if name == tool:
+                    return tr("Running {name}", name=tr(label))
             spoken = name[len(cls.SERVER_PREFIX) :].replace("experimental__", "")
             return tr("Running {name}", name=spoken.replace("_", " "))
         spoken = {

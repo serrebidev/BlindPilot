@@ -25,7 +25,6 @@ import threading
 import time
 
 from computer_use import ComputerUseError, ControlRef, png_size
-from localization import tr
 
 # AXError codes worth naming in words.
 _AX_ERRORS: dict[int, str] = {
@@ -280,13 +279,6 @@ def _bring_forward(app: _Element) -> None:
     time.sleep(0.2)  # The window is drawn in front a moment after the app is.
 
 
-def _explain(error: int) -> str:
-    name = _AX_ERRORS.get(error)
-    if name:
-        return name
-    return f"Accessibility error {error}."
-
-
 def _flat(window: _Element) -> list[tuple[_Element, str, str]]:
     """(element, role, title) under the window, depth first.
 
@@ -340,7 +332,7 @@ class MacAXSession:
         if app_path:
             if not os.path.exists(app_path):
                 raise ComputerUseError(
-                    tr("That app was not found: {app_path}", app_path=app_path)
+                    "That app was not found: {app_path}", app_path=app_path
                 ) from None
             self._process = subprocess.Popen(["open", "-a", app_path])
         from AppKit import NSWorkspace
@@ -369,12 +361,13 @@ class MacAXSession:
             time.sleep(0.25)
         if app_path:
             raise ComputerUseError(
-                tr("The app did not open a window: {app_path}", app_path=app_path)
+                "The app did not open a window: {app_path}", app_path=app_path
             ) from None
-        raise ComputerUseError(
-            "No matching window was found."
-            + (f" Last one seen was {last_name!r}." if last_name else "")
-        ) from None
+        if last_name:
+            raise ComputerUseError(
+                "No matching window was found. Last one seen was {title!r}.", title=last_name
+            )
+        raise ComputerUseError("No matching window was found.")
 
     def _window(self) -> _Element:
         """The target app's front window, found again and raised for this action."""
@@ -404,7 +397,9 @@ class MacAXSession:
     def _control(self, number: int) -> _Element:
         flat = _flat(self._window())
         if number < 1 or number > len(flat):
-            raise ComputerUseError(f"There is no control number {number} in that window.")
+            raise ComputerUseError(
+                "There is no control number {number} in that window.", number=number
+            )
         return flat[number - 1][0]
 
     def press(self, number: int) -> str:
@@ -415,7 +410,7 @@ class MacAXSession:
             if error == 0:
                 return f"Pressed control {number}."
         raise ComputerUseError(
-            f"Control {number} cannot be pressed from its accessibility tree."
+            "Control {number} cannot be pressed from its accessibility tree.", number=number
         ) from None
 
     def set_value(self, number: int, text: str) -> str:
@@ -423,8 +418,14 @@ class MacAXSession:
         error = self._control(number).set_attribute("AXValue", text)
         if error == 0:
             return f"Set control {number}."
+        if error in _AX_ERRORS:
+            raise ComputerUseError(
+                "That control takes no text from its accessibility tree: {reason}",
+                reason=_AX_ERRORS[error],
+            ) from None
         raise ComputerUseError(
-            "That control takes no text from its accessibility tree: " + _explain(error)
+            "That control takes no text from its accessibility tree: Accessibility error {error}.",
+            error=error,
         ) from None
 
     def window_box(self) -> tuple[int, int, int, int]:
@@ -447,7 +448,7 @@ class MacAXSession:
         """The centre of a numbered control, in screen points."""
         left, top, width, height = self._control(number).box()
         if width <= 0 or height <= 0:
-            raise ComputerUseError(f"Control {number} is not on screen.")
+            raise ComputerUseError("Control {number} is not on screen.", number=number)
         return round(left + width / 2), round(top + height / 2)
 
     def capture(self) -> bytes:

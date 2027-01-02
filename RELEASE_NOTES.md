@@ -1,3 +1,9 @@
+# BlindPilot 0.86.2
+
+- Completed more Italian and Polish translations across Chat, desktop import previews, bug reports, computer use, Remote Control, Brynify, and voice prompts.
+- Codex automatic review decisions now appear in the Decisions list in every language, not only English.
+- Closing a tab or window no longer errors when a queued prompt-focus callback runs after the session panel has already been deleted.
+
 # BlindPilot 0.86.1
 
 - BlindPilot checks installed agents for updates shortly after startup and every six hours. Running tasks finish first. If you send a message during an update, it waits until the update finishes. To opt out, clear **Keep installed agents updated automatically** in Preferences, Agents. SerrebiOS continues to manage its own packages.

@@ -38,7 +38,7 @@ import wx
 from localization import tr
 
 import remote_protocol as rp
-from brynify import BrynifyClient, BrynifyResult
+from brynify import BrynifyClient, BrynifyResult, remote_error
 from remote_protocol import HostView
 
 PAD_DIALOG = 12
@@ -724,6 +724,14 @@ def _default_device_name() -> str:
     import socket
 
     return socket.gethostname() or "this computer"
+
+
+def _conversation_title(entry: dict) -> str:
+    """Only the host's Chat prefix is a label. The title itself is user text."""
+    title = entry["title"]
+    if entry["id"].startswith("chat-") and title.startswith("Chat: "):
+        return tr("Chat: {title}", title=title.removeprefix("Chat: "))
+    return title
 
 
 def _access_name(access: str) -> str:
@@ -1511,7 +1519,7 @@ class RemoteWindow(wx.Frame):
                 self._conversations = conversations
                 self._conversation_list.Clear()
                 for entry in self._conversations:
-                    label = entry["title"] or entry["id"]
+                    label = _conversation_title(entry) or entry["id"]
                     if entry["running"]:
                         label += " " + tr("(working)")
                     self._conversation_list.Append(label)
@@ -1555,7 +1563,7 @@ class RemoteWindow(wx.Frame):
             }
         if not field:
             with wx.SingleChoiceDialog(
-                self, entry["title"], tr("Conversation actions"), list(labels.values())
+                self, _conversation_title(entry), tr("Conversation actions"), list(labels.values())
             ) as choices:
                 if choices.ShowModal() != wx.ID_OK:
                     return
@@ -1570,7 +1578,7 @@ class RemoteWindow(wx.Frame):
                     tr(
                         "Run this action on {computer} in {title}? This may use credits.",
                         computer=device["name"],
-                        title=entry["title"],
+                        title=_conversation_title(entry),
                     ),
                     labels[field],
                     wx.YES_NO | wx.NO_DEFAULT,
@@ -1585,7 +1593,7 @@ class RemoteWindow(wx.Frame):
             with wx.TextEntryDialog(
                 self,
                 labels[field],
-                entry["title"],
+                _conversation_title(entry),
                 entry["title"].removeprefix("Chat: ")
                 if field == "name" and is_chat
                 else entry["title"]
@@ -1615,7 +1623,7 @@ class RemoteWindow(wx.Frame):
                     and self._conversations[index] is entry
                 ):
                     entry["title"] = ("Chat: " if is_chat else "") + data["name"]
-                    self._conversation_list.SetString(index, entry["title"])
+                    self._conversation_list.SetString(index, _conversation_title(entry))
                 self._service._announce(tr("Remote action accepted."))
 
             wx.CallAfter(done)
@@ -1817,13 +1825,13 @@ class RemoteWindow(wx.Frame):
             bits.append(remote.folder)
         if remote.model:
             bits.append(remote.model)
-        bits.append(tr("working") if remote.running else (remote.status or tr("ready")))
+        bits.append(tr("working") if remote.running else tr(remote.status or "ready"))
         if remote.running_tool:
             bits.append(remote.running_tool)
         if remote.outcome:
-            bits.append(remote.outcome)
+            bits.append(tr(remote.outcome))
         if remote.error:
-            bits.append(remote.error)
+            bits.append(remote_error(remote.error))
         self._status.SetLabel(", ".join(bit for bit in bits if bit))
 
     # -- sending --------------------------------------------------------------------

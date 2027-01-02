@@ -420,7 +420,7 @@ def test_what_automatic_review_decided_for_a_subagent_is_said_and_can_be_approve
         "action": {"type": "command", "command": "rm -r build", "cwd": "/w"},
     }
     worker._child_message("thr_reviewed", "item/autoApprovalReview/completed", params, {})
-    assert said[0][0] == "notice" and said[0][1].startswith("Subagent: ")
+    assert said[0][0] == "auto_review" and said[0][1].startswith("Subagent: ")
     assert "rm -r build" in said[0][1]
 
 

@@ -17,7 +17,7 @@ import httpx
 
 from localization import tr
 
-from accessible_ai.models import Account
+from accessible_ai.models import Account, PROVIDER_LABELS
 from accessible_ai.storage.credentials import CredentialStore
 
 
@@ -196,7 +196,10 @@ def format_report(report: UsageReport) -> str:
     """One readable block for a dialog or an announcement."""
     lines = [
         tr("Account: {name}", name=report.account_name),
-        tr("Provider: {provider}", provider=report.provider),
+        tr(
+            "Provider: {provider}",
+            provider=tr(PROVIDER_LABELS.get(report.provider, report.provider)),
+        ),
         tr("Checked: {time}", time=report.checked_at),
     ]
     if report.error:

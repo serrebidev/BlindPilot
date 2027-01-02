@@ -319,7 +319,7 @@ def test_a_tool_call_is_announced_once_however_many_deltas_it_takes():
     later = tools.absorb(
         {"tool_calls": [{"index": 0, "id": "call_1", "function": {"arguments": '{"q"'}}]}
     )
-    assert first == ["Running web search"]
+    assert first == ["Running Web search"]
     assert later == []
 
 
@@ -327,7 +327,7 @@ def test_two_different_tools_are_both_announced():
     tools = ToolCallCollector()
     tools.absorb({"tool_calls": [{"id": "a", "function": {"name": "openrouter:web_search"}}]})
     said = tools.absorb({"tool_calls": [{"id": "b", "function": {"name": "openrouter:datetime"}}]})
-    assert said == ["Running datetime"]
+    assert said == ["Running Date and time"]
 
 
 def test_a_tool_openrouter_does_not_run_is_named_as_one_this_window_cannot():

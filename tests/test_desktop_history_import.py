@@ -282,3 +282,27 @@ def test_history_picker_import_route_reaches_fresh_send_only_after_review(
             if progress:
                 progress.Destroy()
             frame.Destroy()
+
+
+@pytest.mark.parametrize(
+    ("language", "person", "assistant"),
+    [("en", "You", "Assistant"), ("it", "Tu", "Assistente"), ("pl", "Ty", "Asystent")],
+)
+def test_import_preview_translates_speakers_and_preserves_contents(
+    wx_app, monkeypatch, language, person, assistant, tmp_path
+):
+    import localization
+
+    monkeypatch.setattr(localization, "_catalog", localization.CATALOGS.get(language, {}))
+    frame = wx.Frame(None)
+    try:
+        turns = [session_history.HistoryTurn("Old {request}", "Old answer")]
+        with app.DesktopImportDialog(
+            frame, _entry(str(tmp_path)), turns, "codex", str(tmp_path)
+        ) as dialog:
+            _wait(lambda: dialog.context.IsEnabled())
+            assert (
+                dialog.context.GetValue() == f"{person}: Old {{request}}\n\n{assistant}: Old answer"
+            )
+    finally:
+        frame.Destroy()

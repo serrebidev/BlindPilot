@@ -19,6 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from localization import tr
+
 SEARCH_URL = "https://html.duckduckgo.com/html/"
 SEARCH_RESULTS = 8
 SEARCH_TIMEOUT = 20.0
@@ -149,12 +151,14 @@ def run(name: str, args: dict[str, Any]) -> tuple[str, str]:
 
     if name == WEB_SEARCH:
         query = str(args.get("query") or "")
-        return web_search(query), f"Searching the web for {query}"
+        return web_search(query), tr("Searching the web for {query}", query=query)
     if name == FETCH_PAGE:
         return chatgpt.run_local_tool("fetch_url", json.dumps({"url": str(args.get("url") or "")}))
     if name == CURRENT_TIME:
         return chatgpt.run_local_tool("current_time", "{}")
-    return f"There is no tool named {name}.", f"The model asked for an unknown tool, {name}"
+    return f"There is no tool named {name}.", tr(
+        "The model asked for an unknown tool, {name}", name=name
+    )
 
 
 def executor(

@@ -522,7 +522,7 @@ APP_NAME = "BlindPilot"
 # share a left edge.
 PAD = 8
 PAD_DIALOG = 12
-APP_VERSION = "0.86.1"
+APP_VERSION = "0.86.2"
 APP_MODE_AGENT = "agent"
 APP_MODE_CHAT = "chat"
 APP_MODE_LABELS = {APP_MODE_AGENT: "Agent", APP_MODE_CHAT: "Chat"}
@@ -4202,34 +4202,46 @@ class FormattedView(wx.Dialog):
 def _speech_route() -> str:
     """How announcements reach a screen reader here, for a bug report."""
     if platform.system() == "Darwin":
-        return "VoiceOver announcements" if _MAC_ANNOUNCE else "none (AppKit missing)"
+        return tr("VoiceOver announcements") if _MAC_ANNOUNCE else tr("none (AppKit missing)")
     if platform.system() == "Linux":
-        return "ATK announcements to Orca"
+        return tr("ATK announcements to Orca")
     if _SPEAKER is not None:
         return "accessible_output2"
-    return "accessible_output2 (pending)" if not _SPEAKER_INITIALIZED else "none found"
+    return tr("accessible_output2 (pending)") if not _SPEAKER_INITIALIZED else tr("none found")
 
 
 def bug_report_facts(backend: str, app_mode: str) -> str:
     """What a bug report carries besides your words. Never a prompt, an
     answer, a folder or a file name: only versions and settings."""
+
+    def enabled(value: bool) -> str:
+        return tr("Yes") if value else tr("No")
+
+    narration = next(
+        (command_name(tr(label)) for key, label, _ in NARRATION_MODES if key == SETTINGS.narration),
+        SETTINGS.narration,
+    )
     return "\n".join(
         [
             f"BlindPilot: {APP_VERSION}",
             # Empty for a local or unpackaged build (see build_info).
             *build_info_lines(),
-            f"System: {platform.platform()}",
+            tr("System: {system}", system=platform.platform()),
             f"Python: {platform.python_version()}",
             f"wxPython: {wx.version()}",
-            f"Mode: {app_mode}",
+            tr("Mode: {mode}", mode=tr("Chat") if app_mode == APP_MODE_CHAT else tr("Agent")),
             # Chat mode talks to a provider API; no agent backend is in use.
-            "Backend: none, Chat mode"
+            tr("Backend: none, Chat mode")
             if app_mode == APP_MODE_CHAT
-            else f"Backend: {backend_label(backend)}",
-            f"Narration: {SETTINGS.narration}",
-            f"Live activity: {SETTINGS.live_rows}, spoken: {SETTINGS.speak_live}",
-            f"Responses as text field: {SETTINGS.text_view}",
-            f"Screen reader output: {_speech_route()}",
+            else tr("Backend: {backend}", backend=backend_label(backend)),
+            tr("Narration: {label}", label=narration),
+            tr(
+                "Live activity: {live}, spoken: {spoken}",
+                live=enabled(SETTINGS.live_rows),
+                spoken=enabled(SETTINGS.speak_live),
+            ),
+            tr("Responses as text field: {enabled}", enabled=enabled(SETTINGS.text_view)),
+            tr("Screen reader output: {route}", route=_speech_route()),
         ]
     )
 
@@ -4238,10 +4250,10 @@ def bug_report_body(summary: str, happened: str, expected: str, steps: str, fact
     """The issue text, in the order a maintainer reads it."""
     return "\n\n".join(
         [
-            f"## What happened\n\n{happened or summary}",
-            f"## What I expected\n\n{expected or 'Not given.'}",
-            f"## Steps\n\n{steps or 'Not given.'}",
-            f"## Versions and settings\n\n```\n{facts}\n```",
+            tr("## What happened\n\n{text}", text=happened or summary),
+            tr("## What I expected\n\n{text}", text=expected or tr("Not given.")),
+            tr("## Steps\n\n{text}", text=steps or tr("Not given.")),
+            tr("## Versions and settings\n\n```\n{facts}\n```", facts=facts),
         ]
     )
 
@@ -8322,9 +8334,9 @@ class DesktopImportDialog(wx.Dialog):
             for index in selected_indices:
                 turn = self._turns[index]
                 if turn.prompt.strip():
-                    parts.append(f"You: {turn.prompt}")
+                    parts.append(tr("You: {text}", text=turn.prompt))
                 if turn.response.strip():
-                    parts.append(f"Assistant: {turn.response}")
+                    parts.append(tr("Assistant: {text}", text=turn.response))
             _call_after_alive(self._context_ready, serial, "\n\n".join(parts))
 
         threading.Thread(target=work, daemon=True).start()
@@ -10235,7 +10247,7 @@ class SessionPanel(wx.Panel):
             # screen. Guarded here rather than at the four call sites, because
             # a fifth would not know to guard itself.
             return
-        if not self.IsShownOnScreen():
+        if not self or self.IsBeingDeleted() or not self.IsShownOnScreen():
             # Chat mode hides the whole notebook, and this is called from a
             # CallAfter queued when the session was made. A control nobody can
             # see must not take focus: Tab and Shift+Tab would walk a page that
@@ -15974,6 +15986,9 @@ class SessionPanel(wx.Panel):
         if kind == "auto_route":
             SessionPanel._set_auto_route(self, text)
             return
+        if kind == "auto_review":
+            self.decisions.append((text.strip(), tr("Decided by Codex's automatic review")))
+            kind = "notice"
         if getattr(self, "_session_backend", "") == BACKEND_CODEX and (
             kind == "notice"
             or (
@@ -16006,9 +16021,6 @@ class SessionPanel(wx.Panel):
             self._replay_done = True
             return
         if kind == "notice":
-            if "Automatic review " in text[:30]:
-                # Decisions lists what was decided for the person too.
-                self.decisions.append((text.strip(), tr("Decided by Codex's automatic review")))
             if text.strip():
                 self._say(text.strip(), "notice")
             return

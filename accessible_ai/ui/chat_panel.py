@@ -443,7 +443,7 @@ class ChatPanel(wx.Panel):
 
     def _set_history_view(self, view: str) -> None:
         if view not in {"list", "text"}:
-            raise ValueError(f"Unknown history view: {view}")
+            raise ValueError(tr("Unknown history view: {view}", view=view))
         old_control = self.history_list if self.history_view == "list" else self.transcript
         new_control = self.history_list if view == "list" else self.transcript
         move_focus = old_control.HasFocus()
@@ -894,7 +894,7 @@ class ChatPanel(wx.Panel):
             if not summary:
                 raise ValueError(tr("The summary came back empty; the original is unchanged."))
             new_id = self.db.compact_conversation(
-                source_id, keep_last_n, summary, f"{source.title} (compacted)"
+                source_id, keep_last_n, summary, tr("{title} (compacted)", title=source.title)
             )
             conversation = self.db.get_conversation(new_id)
             new_messages = self.db.list_messages(new_id)
@@ -1922,7 +1922,7 @@ class ChatPanel(wx.Panel):
         exclude_message_id: int | None = None,
     ) -> GenerationSettings:
         if self.current_conversation_id is None:
-            raise RuntimeError("Conversation has not been created")
+            raise RuntimeError(tr("Conversation has not been created"))
         messages: list[dict[str, Any]] = []
         if self.current_system_prompt.strip():
             messages.append({"role": "system", "content": self.current_system_prompt})

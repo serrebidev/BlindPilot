@@ -253,6 +253,9 @@ class ComputerUseExecutor:
                 return self.session.press(number)
             return self.session.set_value(number, args["text"])
         except (ComputerUseError, OSError) as exc:
+            if self.speak and not self._stopped():
+                reason = exc.spoken if isinstance(exc, ComputerUseError) else str(exc)
+                self.speak(tr("Could not act: {reason}", reason=reason))
             return f"Could not act: {exc}"
 
 

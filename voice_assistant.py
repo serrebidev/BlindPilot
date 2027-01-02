@@ -101,7 +101,7 @@ class _Controller:
             if error or not folder:
                 self.report(tr("Could not open the Assistant folder. {error}", error=error))
                 return
-            tab = frame._add_session(str(folder), session_title="Assistant", activate=activate)
+            tab = frame._add_session(str(folder), session_title=tr("Assistant"), activate=activate)
             self.assistant = tab
             # Never inherit a project's bypass setting for the voice assistant.
             tab.mode = "plan"
@@ -188,8 +188,8 @@ class _Controller:
                 return
         if fresh or expired:
             tab.clear_conversation()
-            tab._session_title = "Assistant"
-            tab._on_title(tab, "Assistant")
+            tab._session_title = tr("Assistant")
+            tab._on_title(tab, tr("Assistant"))
             if fresh:
                 return
         if tab.deliver(text):

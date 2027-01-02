@@ -655,7 +655,7 @@ class VoiceInput:
                         if message:
                             message = tr(
                                 "Ctrl+Alt+V is unavailable. {message} Open Voice Input to start listening.",
-                                message=tr(message),
+                                message=message,
                             )
                         notify(mode, message)
 

@@ -29,6 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
+from localization import tr
+
 UPSTREAM = "https://api.openai.com/v1"
 
 # Items the plan endpoint refuses. Every one of these was sent to the live
@@ -134,7 +136,7 @@ class Relay:
     ) -> None:
         parsed = urlsplit(upstream)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError(f"not an upstream URL: {upstream}")
+            raise ValueError(tr("Invalid upstream URL: {url}", url=upstream))
         self._scheme = parsed.scheme
         self._host = parsed.hostname
         self._port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -250,7 +252,7 @@ class Relay:
             response = connection.getresponse()
         except (OSError, http.client.HTTPException):
             connection.close()
-            _fail(handler, 502, "The plan endpoint could not be reached.")
+            _fail(handler, 502, tr("The plan endpoint could not be reached."))
             return
         try:
             self._respond(handler, response)

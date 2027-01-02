@@ -27,7 +27,6 @@ import time
 from typing import Any
 
 from computer_use import ComputerUseError, ControlRef, picture_size
-from localization import tr
 
 # Controls listed per window; a huge document tree is cut off here.
 CONTROL_LIMIT = 400
@@ -265,7 +264,7 @@ class LinuxAtspiSession:
         """Launch an app or find the matching one. Returns its name."""
         if app_path:
             if not os.path.exists(app_path):
-                raise ComputerUseError(tr("That app was not found: {app_path}", app_path=app_path))
+                raise ComputerUseError("That app was not found: {app_path}", app_path=app_path)
             self._process = subprocess.Popen([app_path])
         deadline = time.monotonic() + wait_seconds
         last_name = ""
@@ -296,13 +295,12 @@ class LinuxAtspiSession:
             time.sleep(0.25)
         if app_path:
             self.close()
+            raise ComputerUseError("The app did not open a window: {app_path}", app_path=app_path)
+        if last_name:
             raise ComputerUseError(
-                tr("The app did not open a window: {app_path}", app_path=app_path)
+                "No matching window was found. Last one seen was {title!r}.", title=last_name
             )
-        raise ComputerUseError(
-            "No matching window was found."
-            + (f" Last one seen was {last_name!r}." if last_name else "")
-        )
+        raise ComputerUseError("No matching window was found.")
 
     def _window(self, tree: _Tree) -> int:
         """The target's window, found again for this action."""
@@ -342,7 +340,9 @@ class LinuxAtspiSession:
         try:
             controls = self._controls(tree)
             if number < 1 or number > len(controls):
-                raise ComputerUseError(f"There is no control number {number} in that window.")
+                raise ComputerUseError(
+                    "There is no control number {number} in that window.", number=number
+                )
             return action(tree, controls[number - 1][0])
         finally:
             tree.release()
@@ -359,7 +359,7 @@ class LinuxAtspiSession:
             if component and tree._call(tree.atspi.atspi_component_grab_focus, component):
                 return f"Focused control {number}."
             raise ComputerUseError(
-                f"Control {number} cannot be pressed from its accessibility tree."
+                "Control {number} cannot be pressed from its accessibility tree.", number=number
             )
 
         return self._act(number, press)
@@ -373,7 +373,9 @@ class LinuxAtspiSession:
                 tree.atspi.atspi_editable_text_set_text_contents, editable, text.encode("utf-8")
             ):
                 return f"Set control {number}."
-            raise ComputerUseError(f"Control {number} takes no text from its accessibility tree.")
+            raise ComputerUseError(
+                "Control {number} takes no text from its accessibility tree.", number=number
+            )
 
         return self._act(number, set_text)
 
@@ -394,7 +396,7 @@ class LinuxAtspiSession:
         def centre(tree: _Tree, control: int) -> tuple[int, int]:
             left, top, width, height = tree.extents(control)
             if width <= 0 or height <= 0:
-                raise ComputerUseError(f"Control {number} is not on screen.")
+                raise ComputerUseError("Control {number} is not on screen.", number=number)
             return left + width // 2, top + height // 2
 
         return self._act(number, centre)
@@ -471,8 +473,9 @@ def _portal_picture(box: tuple[int, int, int, int], size: tuple[int, int]) -> by
         path = portal.screenshot()
     except portal.PortalError as exc:
         raise ComputerUseError(
-            f"No picture could be taken. {exc} Install grim or ImageMagick, or allow "
-            "screenshots for BlindPilot in the desktop's privacy settings."
+            "No picture could be taken. {exc} Install grim or ImageMagick, or allow "
+            "screenshots for BlindPilot in the desktop's privacy settings.",
+            exc=exc,
         ) from None
     try:
         image = wx.Image(path, wx.BITMAP_TYPE_PNG)

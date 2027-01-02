@@ -973,13 +973,22 @@ def fit_to_model(
         reasoning.pop("effort")
         name = entry.get("display_name") or model
         label = tr(REASONING_EFFORT_LABELS.get(effort, effort))
-        default = entry.get("default_reasoning_level") or tr("its default")
-        notice = tr(
-            "{name} does not offer the thinking effort {effort}, so it used its default, {default}.",
-            name=name,
-            effort=label,
-            default=default,
-        )
+        default = entry.get("default_reasoning_level")
+        if isinstance(default, str) and default:
+            if default in REASONING_EFFORT_LABELS:
+                default = tr(REASONING_EFFORT_LABELS[default]).lower()
+            notice = tr(
+                "{name} does not offer the thinking effort {effort}, so it used its default, {default}.",
+                name=name,
+                effort=label,
+                default=default,
+            )
+        else:
+            notice = tr(
+                "{model} does not offer the thinking effort {effort}, so it used its default.",
+                model=name,
+                effort=label,
+            )
     if reasoning and not entry.get("supports_reasoning_summary_parameter", True):
         reasoning.pop("summary", None)
     if verbosity and not entry.get("support_verbosity", True):

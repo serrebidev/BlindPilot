@@ -435,3 +435,15 @@ def test_chat_access_requires_consent_and_a_successful_save(wx_app, monkeypatch)
         dialog._chat_access.SetValue(True)
         dialog._toggle_chat_access(None)
         assert not service._share_chats and not dialog._chat_access.IsChecked()
+
+
+def test_remote_chat_prefix_is_localized_only_for_display(monkeypatch):
+    import localization
+
+    monkeypatch.setattr(
+        localization, "_catalog", {"Chat: {title}": "Czat: {title}", "Ready": "Gotowe"}
+    )
+    entry = {"id": "chat-7", "title": "Chat: Ready"}
+    assert brynify_gui._conversation_title(entry) == "Czat: Ready"
+    assert entry["title"] == "Chat: Ready"
+    assert brynify_gui._conversation_title({**entry, "id": "tab-7"}) == "Chat: Ready"

@@ -16,6 +16,8 @@ import threading
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
+from localization import tr
+
 BUS_NAME = "org.freedesktop.portal.Desktop"
 OBJECT = "/org/freedesktop/portal/desktop"
 
@@ -35,11 +37,13 @@ class _Portal:
         try:
             from jeepney.io.blocking import open_dbus_connection
         except ImportError:
-            raise PortalError("This build lacks the jeepney package for desktop portals.") from None
+            raise PortalError(
+                tr("This build lacks the jeepney package for desktop portals.")
+            ) from None
         try:
             self.conn = open_dbus_connection(bus="SESSION")
         except Exception:
-            raise PortalError("The desktop session bus is not running.") from None
+            raise PortalError(tr("The desktop session bus is not running.")) from None
         self.sender = self.conn.unique_name.lstrip(":").replace(".", "_")
 
     def close(self) -> None:
@@ -71,14 +75,16 @@ class _Portal:
         with self.conn.filter(rule) as queue:
             reply = self.conn.send_and_get_reply(new_method_call(address, method, signature, body))
             if reply.header.message_type.name == "error":
-                raise PortalError(f"The desktop has no {interface.rsplit('.', 1)[-1]} portal.")
+                raise PortalError(
+                    tr("The desktop has no {name} portal.", name=interface.rsplit(".", 1)[-1])
+                )
             try:
                 response = self.conn.recv_until_filtered(queue, timeout=timeout)
             except TimeoutError:
-                raise PortalError("The desktop did not answer in time.") from None
+                raise PortalError(tr("The desktop did not answer in time.")) from None
         code, results = response.body
         if code != 0:
-            raise PortalError("The request was cancelled or refused.")
+            raise PortalError(tr("The request was cancelled or refused."))
         return {key: value[1] for key, value in results.items()}
 
 
@@ -128,7 +134,7 @@ def watch_shortcuts(
     except PortalError as exc:
         notify(None, str(exc))
     except Exception:
-        notify(None, "The desktop's global shortcuts stopped working.")
+        notify(None, tr("The desktop's global shortcuts stopped working."))
     finally:
         if session:
             _close_session(portal, session)
@@ -159,5 +165,5 @@ def screenshot() -> str:
         portal.close()
     uri = str(results.get("uri", ""))
     if not uri.startswith("file://"):
-        raise PortalError("The desktop returned no picture.")
+        raise PortalError(tr("The desktop returned no picture."))
     return unquote(urlparse(uri).path)

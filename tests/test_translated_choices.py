@@ -104,3 +104,28 @@ def test_other_machines_recognizes_a_localized_list_agents_result(language):
         _rows=[Row("tool", label, label, 1), Row("result", "Laptop", "Laptop", 1)]
     )
     assert app.SessionPanel.list_agents_results(panel) == ["Laptop"]
+
+
+def test_codex_reviews_are_saved_as_decisions_in_every_language(language):
+    import agent_backends
+
+    spoken = []
+    panel = SimpleNamespace(
+        decisions=[], _session_backend=app.BACKEND_CODEX, _say=lambda *args: spoken.append(args)
+    )
+    text = agent_backends.auto_review_line({"review": {"status": "approved"}})
+    app.SessionPanel._on_activity(panel, "auto_review", text)
+    assert panel.decisions == [(text, tr("Decided by Codex's automatic review"))]
+    assert panel._codex_notices == [text]
+    assert spoken == [(text, "notice")]
+    app.SessionPanel._on_activity(panel, "notice", "Automatic review unrelated text")
+    assert len(panel.decisions) == 1
+
+
+def test_bug_report_localizes_labels_without_altering_user_text(language):
+    facts = app.bug_report_facts(app.BACKEND_CLAUDE, app.APP_MODE_CHAT)
+    report = app.bug_report_body("User {text}", "", "", "", facts)
+    assert "User {text}" in report
+    assert tr("Backend: none, Chat mode") in report
+    assert ("## What happened" in report) == (language == "en")
+    assert ("Screen reader output:" in facts) == (language == "en")
